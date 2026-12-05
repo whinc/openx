@@ -22,17 +22,22 @@ import {
   START_BUDGET_MS,
   VERSION,
   Deadline,
+  bindWarning,
   callDaemon,
   encodePath,
   entryUrl,
   formatEntryLines,
+  isLoopbackAddress,
   isProcessAlive,
+  isWildcardAddress,
+  lanDiscovery,
   parseEnvelopes,
   prepareRuntimeDir,
   procStartTime,
   readServerRecord,
   runtimePaths,
   tryAcquireLock,
+  type LanDiscovery,
   type RuntimePaths,
   type ServerRecord,
   type StatusEntry,
@@ -122,6 +127,12 @@ export async function main(argv: string[]): Promise<number> {
   const port = parsed.port ?? envPort(runtimeEnv) ?? DEFAULT_PORT;
   const host = parsed.host ?? (parsed.lan ? "0.0.0.0" : envHost(runtimeEnv) ?? "127.0.0.1");
   const idle = parsed.idle ?? envIdle(runtimeEnv) ?? DEFAULT_IDLE;
+  // Only an explicit flag may conflict with a reachable daemon; the environment
+  // supplies defaults, which yield to whatever is already listening.
+  const explicit: ExplicitStart = {};
+  if (parsed.port !== undefined) explicit.port = parsed.port;
+  if (parsed.host !== undefined) explicit.host = parsed.host;
+  else if (parsed.lan) explicit.host = "0.0.0.0";
 
   // Validate every path before anything is registered: one bad path registers
   // nothing, because a FIFO or a device read would stall the whole daemon.
@@ -149,8 +160,9 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
-  const started = await ensureDaemon(paths, { port, host, idle, explicitPort: parsed.port }, deadline);
+  const started = await ensureDaemon(paths, { port, host, idle, explicit }, deadline);
   if (!started) return 1;
+  const record = started.record;
 
   // An explicit --idle applies to whatever daemon answers, not only to one this
   // invocation spawns: on a cold start it is already the spawn default, and the
@@ -197,6 +209,13 @@ export async function main(argv: string[]): Promise<number> {
     // A path folded into a directory entry is not a new entry of its own.
     if (entry.reused) console.error(`reused: ${entry.path}`);
   }
+
+  // A file that lands on a listener others can reach must say so, and a URL
+  // chosen without a default route names the candidates that did not make it.
+  const discovery: LanDiscovery = isWildcardAddress(record.bind)
+    ? lanDiscovery()
+    : { primary: null, extras: [] };
+  for (const line of registrationNotes(record, discovery)) console.error(line);
 
   // A follower is watching the log, not the page, so --attach takes the place
   // of the browser handoff rather than adding to it.
@@ -354,11 +373,47 @@ function noOpenEnv(env: NodeJS.ProcessEnv): boolean {
   return raw === "1" || raw === "true";
 }
 
+/** The start-up flags the caller supplied itself, as opposed to a default. */
+export interface ExplicitStart {
+  port?: number;
+  host?: string;
+}
+
 interface Wanted {
   port: number;
   host: string;
   idle: number;
-  explicitPort?: number;
+  explicit: ExplicitStart;
+}
+
+/**
+ * A reachable daemon owns the listener, so an explicit start-up flag it cannot
+ * honour is an error naming what is actually listening. Defaults never conflict:
+ * server.json is the only record of the port a reused daemon holds.
+ */
+export function startConflict(record: ServerRecord, explicit: ExplicitStart): string | null {
+  const portDiffers = explicit.port !== undefined && explicit.port !== record.port;
+  const hostDiffers = explicit.host !== undefined && explicit.host !== record.bind;
+  if (!portDiffers && !hostDiffers) return null;
+  return `openx: the running daemon listens on ${record.bind}:${record.port}; run 'openx stop' to change it`;
+}
+
+/** stderr lines for a registration, so a LAN listener is never silent. */
+export function registrationNotes(record: ServerRecord, discovery: LanDiscovery): string[] {
+  // A wildcard bind on a machine with no other IPv4 address advertises loopback,
+  // and nothing outside this host can reach it: say nothing rather than lie.
+  if (isLoopbackAddress(record.bind) || isLoopbackAddress(originHost(record.origin))) return [];
+  const lines = [`openx: serving over LAN at ${record.origin}`];
+  for (const extra of discovery.extras) lines.push(`openx: also reachable at http://${extra}:${record.port}`);
+  return lines;
+}
+
+function originHost(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return "";
+  }
 }
 
 interface Started {
@@ -426,10 +481,9 @@ function acceptRecord(record: ServerRecord, wanted: Wanted): ServerRecord | null
     console.error("openx: daemon is from another version, run `openx stop`");
     return null;
   }
-  if (wanted.explicitPort !== undefined && wanted.explicitPort !== record.port) {
-    console.error(
-      `openx: the running daemon listens on ${record.bind}:${record.port}; run 'openx stop' to change it`,
-    );
+  const conflict = startConflict(record, wanted.explicit);
+  if (conflict !== null) {
+    console.error(conflict);
     return null;
   }
   return record;
@@ -474,7 +528,11 @@ async function startDaemon(
     if (child.exitCode !== null) break;
     if (await ping(paths, Math.min(1_000, Math.max(100, startedAt + readiness - Date.now())))) {
       const started = readServerRecord(paths);
-      if (started && started.protocol === PROTOCOL_VERSION) return started;
+      if (started && started.protocol === PROTOCOL_VERSION) {
+        const warning = bindWarning(started.bind, originHost(started.origin));
+        if (warning !== null) console.error(warning);
+        return started;
+      }
     }
     // A port held by someone else is visible before this child gives up, so the
     // diagnosis does not have to wait for the bind retries to run out.
@@ -970,16 +1028,12 @@ async function urlCommand(entryId: string): Promise<number> {
   console.log(entryUrl(status.record.origin, entry, status.record.token));
   // A loopback daemon hands out a URL that only this machine can reach, which a
   // caller about to send it somewhere else has to know. stdout stays bare.
-  if (isLoopback(status.record.bind)) {
+  if (isLoopbackAddress(status.record.bind)) {
     console.error(
       "openx: this daemon is bound to loopback; the URL works on this machine only (start it with --lan for a LAN address)",
     );
   }
   return 0;
-}
-
-function isLoopback(bind: string): boolean {
-  return bind === "localhost" || bind.startsWith("127.");
 }
 
 async function closeCommand(ids: string[]): Promise<number> {

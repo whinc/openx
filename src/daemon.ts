@@ -4,6 +4,7 @@
 
 import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
+import { ASSET_BUILD, loadAsset } from "./assets.ts";
 import {
   baseHeaders,
   contentDisposition,
@@ -19,8 +20,11 @@ import {
   PROTOCOL_VERSION,
   RotatingLog,
   VERSION,
+  bindWarning,
   encodeSegment,
   entryUrlFor,
+  isWildcardAddress,
+  lanDiscovery,
   mintNonce,
   uniqueId,
   parseEnvelopes,
@@ -102,8 +106,11 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
 
   state.server = await bindWithRetry(state);
   state.port = state.server.port ?? state.port;
-  state.origin = `http://${advertisedHost(state)}:${state.port}`;
+  const advertised = advertisedHost(state);
+  state.origin = `http://${advertised}:${state.port}`;
   log(state, `serving ${state.origin}`);
+  const warning = bindWarning(state.bind, advertised);
+  if (warning !== null) log(state, warning);
 
   // A socket that still answers belongs to a daemon that never exited: this
   // generation lost the port and must not unlink a live path.
@@ -172,10 +179,14 @@ function mintToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * The origin is the address the caller can reach. A wildcard bind advertises the
+ * default route interface rather than 0.0.0.0, falling back to loopback only when
+ * this machine has no other IPv4 address at all.
+ */
 function advertisedHost(state: State): string {
-  // A wildcard bind still hands out a loopback URL; the LAN address is ticket 06.
-  if (state.bind === "0.0.0.0") return "127.0.0.1";
-  return state.bind;
+  if (!isWildcardAddress(state.bind)) return state.bind;
+  return lanDiscovery().primary ?? "127.0.0.1";
 }
 
 function log(state: State, message: string): void {
@@ -203,6 +214,7 @@ function handleRequest(req: Request, state: State): Response {
     state.lastActivity = Date.now();
     log(state, requestLine(req.method, url.pathname));
 
+    if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
     if (url.pathname === "/") return plain("Not Found", 404);
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
@@ -239,6 +251,30 @@ function handleRequest(req: Request, state: State): Response {
 
 function isHead(req: Request): boolean {
   return req.method === "HEAD";
+}
+
+const ASSET_PATH = /^\/__assets\/([^/]+)\/([^/]+)$/;
+
+/**
+ * The one route that is cacheable, and the only reason a generated page can
+ * carry script tags at all. The build segment is a content hash, so a year of
+ * immutable caching cannot pin a stale bundle across an upgrade; nameless or
+ * stale paths are 404, and the route is behind the same authorisation as
+ * everything else.
+ */
+function serveAsset(req: Request, byToken: boolean, state: State, pathname: string): Response {
+  const headers = baseHeaders();
+  // An asset carrying a token is a subresource request: it may set the cookie
+  // but must never redirect, or a page still loading would lose the response.
+  if (byToken && !isHead(req)) headers.set("Set-Cookie", cookieFor(state));
+  const match = ASSET_PATH.exec(pathname);
+  if (!match || match[1] !== ASSET_BUILD) return plain("Not Found", 404);
+  const asset = loadAsset(match[2]!);
+  if (!asset) return plain("Not Found", 404);
+  headers.set("Content-Type", asset.mediaType);
+  headers.set("Content-Length", String(asset.body.byteLength));
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  return new Response(isHead(req) ? null : asset.body, { status: 200, headers });
 }
 
 function entryCanonicalUrl(entry: Entry, url: URL): URL {

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { directoryPage } from "../src/page.ts";
 import { baseHeaders, contentDisposition, fileCsp, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
   test("an inline non-ASCII name survives as an RFC 5987 filename*", () => {
@@ -126,14 +131,17 @@ describe("markdownPage", () => {
 
   test("the csp nonce is the nonce on the inline script", () => {
     const html = page("# hi\n", "doc.md", "nonce-under-test");
-    const scriptNonce = /<script nonce="([^"]+)"><\/script>/.exec(html)?.[1];
+    const scriptNonce = /<script nonce="([^"]+)">/.exec(html)?.[1];
     expect(scriptNonce).toBe("nonce-under-test");
     expect(pageCsp({ nonce: scriptNonce!, images: true })).toContain(`'nonce-${scriptNonce}'`);
   });
 
   test("the page references no external script or stylesheet", () => {
     const html = page("# hi\n\n```js\nlet x = 1;\n```\n");
-    expect(html).not.toMatch(/<script[^>]*\bsrc=/i);
+    // The renderer and highlighter are the daemon's own bytes: every script tag
+    // must be same-origin, and there is no stylesheet tag at all.
+    expect(html).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
+    expect(html).not.toMatch(/<script[^>]*src="http/i);
     expect(html).not.toMatch(/<link\b/i);
     expect(html).not.toContain("@import");
     expect(html).toContain("<style>");
@@ -151,5 +159,83 @@ describe("fileCsp", () => {
     expect(fileCsp()).toBe(
       "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'",
     );
+  });
+});
+
+describe("the page's embedded assets", () => {
+  const html = markdownPage({
+    source:
+      "# d\n\n```js\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n",
+    name: "doc.md",
+    nonce: "n1",
+  });
+
+  test("loads both bundles from its own build hash, same-origin", () => {
+    for (const name of ["pele.js", "prism.js"]) {
+      expect(html).toContain(`<script src="/__assets/${ASSET_BUILD}/${name}" defer></script>`);
+    }
+    const sources = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]!);
+    expect(sources.length).toBe(2);
+    for (const source of sources) expect(source.startsWith("/__assets/")).toBe(true);
+  });
+
+  test("Prism is told not to highlight on its own, so mermaid fences reach pele first", () => {
+    expect(html).toContain("Prism.manual = true");
+  });
+
+  test("every mermaid fence is drawn under its own id prefix", () => {
+    expect(html).toContain('querySelectorAll("pre > code.language-mermaid")');
+    expect(html).toContain('idPrefix: "md" + index');
+  });
+
+  test("the renderer measures labels in the fonts the page draws with", () => {
+    const font = /--pele-font: ([^;]+);/.exec(html)?.[1];
+    const mono = /--pele-font-mono: ([^;]+);/.exec(html)?.[1];
+    expect(font).toBeDefined();
+    expect(mono).toBeDefined();
+    expect(html).toContain(`fontFamily: ${JSON.stringify(font)}`);
+    expect(html).toContain(`fontFamilyMono: ${JSON.stringify(mono)}`);
+  });
+
+  test("a broken diagram keeps its source and says which line failed", () => {
+    expect(html).toContain('"Mermaid render failed"');
+    expect(html).toContain('" (line "');
+    expect(html).toContain("note.textContent");
+    // The block is only removed once its svg is in the page.
+    expect(html).toContain("pre.remove()");
+  });
+
+  test("only grammars Prism knows are highlighted, so an exotic fence keeps its text", () => {
+    expect(html).toContain("window.Prism.languages[language]");
+    expect(html).toContain('language === "mermaid"');
+  });
+
+  test("the inline script is syntactically valid JavaScript", () => {
+    const body = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)?.[1];
+    expect(body).toBeDefined();
+    expect(() => new Function(body!)).not.toThrow();
+  });
+
+  test("the rendered svg passes the url allowlist before it becomes DOM", () => {
+    expect(html).toContain('querySelectorAll("[href],[src]")');
+    expect(html).toContain("removeAttribute(attr)");
+    for (const scheme of ['"http:"', '"https:"', '"data:"', '"mailto:"', '"tel:"']) {
+      expect(html).toContain(scheme);
+    }
+  });
+});
+
+describe("a directory index", () => {
+  test("ships neither bundle, because it has nothing to draw", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openx-index-"));
+    try {
+      writeFileSync(join(dir, "a.txt"), "a\n");
+      const html = directoryPage({ id: "abcd1234", root: dir, dir, nonce: "n1" })!;
+      expect(html).not.toContain("/__assets/");
+      expect(html).not.toContain("language-mermaid");
+      expect(html).not.toContain("Prism.manual");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

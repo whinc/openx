@@ -160,7 +160,8 @@ grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$tmp/md.out" && pass "raw html 
 grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
 grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
 grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"
-grep -q '<script src=' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
+grep -q 'src="https\?://' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
+grep -q 'src="//' "$tmp/md.out" && bad "no protocol-relative script is referenced" || pass "no protocol-relative script is referenced"
 grep -qi '<link' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
 csp=$(tr -d '\r' <"$tmp/md.headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 script_nonce=$(sed -n 's/.*<script nonce="\([^"]*\)".*/\1/p' "$tmp/md.out" | head -n 1)
@@ -204,6 +205,71 @@ case $headers in
   *) bad "nosniff on a file" ;;
 esac
 
+# --- embedded assets ------------------------------------------------------
+asset_build=$(sed -n 's|.*<script src="/__assets/\([0-9a-f]\{16\}\)/pele.js" defer></script>.*|\1|p' "$tmp/md.out" | head -n 1)
+[ -n "$asset_build" ] && pass "the page names a 16-hex build hash" || bad "the page names a 16-hex build hash"
+grep -q "<script src=\"/__assets/$asset_build/prism.js\" defer></script>" "$tmp/md.out" \
+  && pass "the page loads Prism from its own origin" || bad "the page loads Prism from its own origin"
+
+asset_url="$origin/__assets/$asset_build/prism.js"
+asset_headers=$(req -D - -o "$tmp/prism.js" -b "$jar" "$asset_url" | tr -d '\r')
+case $asset_headers in
+  *"HTTP/1.1 200"*|*"HTTP/1.0 200"*) pass "an asset is 200 with a cookie" ;;
+  *) bad "an asset is 200 with a cookie" "$(printf '%s' "$asset_headers" | head -n 1)" ;;
+esac
+case $asset_headers in
+  *"Cache-Control: public, max-age=31536000, immutable"*) pass "an asset is immutable-cached" ;;
+  *) bad "an asset is immutable-cached" "$(printf '%s' "$asset_headers" | sed -n 's/^[Cc]ache-[Cc]ontrol: //p')" ;;
+esac
+case $asset_headers in
+  *"Content-Type: text/javascript"*) pass "an asset is typed as javascript" ;;
+  *) bad "an asset is typed as javascript" "$(printf '%s' "$asset_headers" | sed -n 's/^[Cc]ontent-[Tt]ype: //p')" ;;
+esac
+case $asset_headers in
+  *"X-Content-Type-Options: nosniff"*) pass "an asset is still nosniff" ;;
+  *) bad "an asset is still nosniff" ;;
+esac
+case $asset_headers in
+  *"Referrer-Policy: no-referrer"*) pass "an asset is still referrer-free" ;;
+  *) bad "an asset is still referrer-free" ;;
+esac
+want_bytes=$(wc -c <"$repo/assets/prism.js" | tr -d ' ')
+got_bytes=$(wc -c <"$tmp/prism.js" | tr -d ' ')
+[ "$want_bytes" = "$got_bytes" ] && pass "Prism is served byte for byte" \
+  || bad "Prism is served byte for byte" "want $want_bytes got $got_bytes"
+
+req -o "$tmp/pele.js" -b "$jar" "$origin/__assets/$asset_build/pele.js"
+cmp -s "$tmp/pele.js" "$repo/assets/pele.js" && pass "the mermaid renderer is served byte for byte" \
+  || bad "the mermaid renderer is served byte for byte"
+
+asset_head=$(req -I -D - -o /dev/null -b "$jar" "$origin/__assets/$asset_build/pele.js" | tr -d '\r')
+pele_bytes=$(wc -c <"$repo/assets/pele.js" | tr -d ' ')
+asset_length=$(printf '%s' "$asset_head" | tr 'A-Z' 'a-z' | sed -n 's/^content-length: //p')
+[ "$asset_length" = "$pele_bytes" ] && pass "HEAD on an asset reports its length" \
+  || bad "HEAD on an asset reports its length" "got $asset_length want $pele_bytes"
+
+[ "$(code -b "$jar" "$origin/__assets/$asset_build/nope.js")" = "404" ] \
+  && pass "an unknown asset name is 404" || bad "an unknown asset name is 404"
+[ "$(code -b "$jar" "$origin/__assets/0000000000000000/prism.js")" = "404" ] \
+  && pass "a stale build hash is 404" || bad "a stale build hash is 404"
+[ "$(code "$origin/__assets/$asset_build/prism.js")" = "403" ] \
+  && pass "an asset without a token is 403" || bad "an asset without a token is 403"
+[ "$(code -X POST -b "$jar" "$origin/__assets/$asset_build/prism.js")" = "405" ] \
+  && pass "POST on an asset is 405" || bad "POST on an asset is 405"
+
+# Two diagrams in one document: pele's render() does not prefix ids itself, so
+# the page hands each fence a different prefix and shows why a broken one failed.
+printf '# Two diagrams\n\n```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n' >"$tmp/work/diagram.md"
+diagram_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" diagram.md 2>/dev/null | head -n 1)
+diagram_path=$(printf '%s' "$diagram_url" | cut -d'?' -f1)
+req -o "$tmp/diagram.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$diagram_path"
+[ "$(grep -c 'language-mermaid' "$tmp/diagram.out")" -ge 2 ] \
+  && pass "both mermaid fences reach the page" || bad "both mermaid fences reach the page"
+grep -q 'idPrefix: "md" + index' "$tmp/diagram.out" \
+  && pass "each diagram is rendered under its own id prefix" || bad "each diagram is rendered under its own id prefix"
+grep -q 'Mermaid render failed' "$tmp/diagram.out" \
+  && pass "a broken diagram has a failure notice" || bad "a broken diagram has a failure notice"
+
 # --- directory index ------------------------------------------------------
 mkdir -p "$tmp/work/tree/sub"
 printf 'a\n' >"$tmp/work/tree/a.txt"
@@ -229,6 +295,7 @@ grep -q "<h1 class=\"path\">$real_tree</h1>" "$tmp/index.out" && pass "the index
 grep -q ">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
 grep -q "/d/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
 grep -q 'class=" hid"' "$tmp/index.out" && pass "hidden entries are dimmed" || bad "hidden entries are dimmed"
+grep -q '/__assets/' "$tmp/index.out" && bad "the directory index ships no renderer" || pass "the directory index ships no renderer"
 if grep -q '>..</a>' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
@@ -1116,6 +1183,157 @@ stop_rc=$?
 [ "$stop_rc" -eq 0 ] && pass "stop exits 0 on a mismatched daemon" || bad "stop exits 0 on a mismatched daemon" "rc=$stop_rc"
 sleep 0.3
 kill -0 "$fake_pid" 2>/dev/null && bad "stop ended the mismatched daemon" || pass "stop ended the mismatched daemon"
+
+
+# --- network scope --------------------------------------------------------
+# The default is loopback-only; a LAN listener is announced where it is used,
+# and every explicit start-up flag a running daemon cannot honour fails with
+# its real bind and port instead of silently reusing it.
+mkdir -p "$tmp/rt-loop" "$tmp/rt-net" "$tmp/rt-net2"
+chmod 700 "$tmp/rt-loop" "$tmp/rt-net" "$tmp/rt-net2"
+
+local_ips=$("$bun_bin" -e 'const os = require("node:os"); const out = []; for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) out.push(a.address); console.log(out.join(" "))')
+
+loop_port=$(free_port)
+loop_prefix="http://127.0.0.1:$loop_port/f/"
+host_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$loop_port" notes.txt 2>"$tmp/host.err")
+host_rc=$?
+[ "$host_rc" -eq 0 ] && pass "--host starts a daemon" || bad "--host starts a daemon" "rc=$host_rc $(cat "$tmp/host.err")"
+case $host_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "--host 127.0.0.1 advertises loopback" ;;
+  *) bad "--host 127.0.0.1 advertises loopback" "$host_url" ;;
+esac
+loop_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-loop/server.json")
+[ "$loop_bind" = "127.0.0.1" ] && pass "the default bind is 127.0.0.1" || bad "the default bind is 127.0.0.1" "$loop_bind"
+if grep -q "serving over LAN" "$tmp/host.err"; then
+  bad "a loopback listener is not announced as LAN"
+else
+  pass "a loopback listener is not announced as LAN"
+fi
+
+# An exported default is a preference: it never fights the daemon already up.
+env_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" env OPENX_PORT=1 OPENX_HOST=10.99.99.99 "$bun_bin" "$repo/src/main.ts" --no-open notes.txt 2>"$tmp/env.err")
+env_rc=$?
+[ "$env_rc" -eq 0 ] && pass "exported OPENX_PORT and OPENX_HOST do not break a running daemon" \
+  || bad "exported OPENX_PORT and OPENX_HOST do not break a running daemon" "rc=$env_rc $(cat "$tmp/env.err")"
+case $env_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "an exported default is ignored in favour of the listening daemon" ;;
+  *) bad "an exported default is ignored in favour of the listening daemon" "$env_url" ;;
+esac
+
+# An explicit flag the loopback daemon cannot honour fails and names it.
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$loop_port" notes.txt \
+  >"$tmp/lanloop.out" 2>"$tmp/lanloop.err"
+lanloop_rc=$?
+[ "$lanloop_rc" -eq 1 ] && pass "an explicit --lan against a loopback daemon fails" \
+  || bad "an explicit --lan against a loopback daemon fails" "rc=$lanloop_rc $(cat "$tmp/lanloop.err")"
+grep -q "127.0.0.1:$loop_port" "$tmp/lanloop.err" && grep -q "openx stop" "$tmp/lanloop.err" \
+  && pass "the --lan conflict reports the actual bind and openx stop" \
+  || bad "the --lan conflict reports the actual bind and openx stop" "$(cat "$tmp/lanloop.err")"
+[ -s "$tmp/lanloop.out" ] && bad "a refused registration prints no URL" || pass "a refused registration prints no URL"
+
+other_port=$(free_port)
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --port "$other_port" notes.txt \
+  >"$tmp/portloop.out" 2>"$tmp/portloop.err"
+portloop_rc=$?
+[ "$portloop_rc" -eq 1 ] && pass "an explicit --port the daemon does not hold fails" \
+  || bad "an explicit --port the daemon does not hold fails" "rc=$portloop_rc $(cat "$tmp/portloop.err")"
+grep -q "127.0.0.1:$loop_port" "$tmp/portloop.err" && grep -q "openx stop" "$tmp/portloop.err" \
+  && pass "the --port conflict reports the actual bind and openx stop" \
+  || bad "the --port conflict reports the actual bind and openx stop" "$(cat "$tmp/portloop.err")"
+
+# --host wins over --lan, and the overridden --lan takes no part in the check.
+both_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --lan notes.txt 2>"$tmp/both.err")
+both_rc=$?
+[ "$both_rc" -eq 0 ] && pass "--host wins over --lan on a loopback daemon" \
+  || bad "--host wins over --lan on a loopback daemon" "rc=$both_rc $(cat "$tmp/both.err")"
+case $both_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "--host decides the advertised origin when both are given" ;;
+  *) bad "--host decides the advertised origin when both are given" "$both_url" ;;
+esac
+grep -q "serving over LAN" "$tmp/both.err" && bad "the overridden --lan is not announced" || pass "the overridden --lan is not announced"
+
+if [ -z "$local_ips" ]; then
+  pass "no non-loopback IPv4 to exercise --lan with (skipped)"
+else
+  lan_port=$(free_port)
+  lan_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$lan_port" notes.txt 2>"$tmp/lan.err")
+  lan_rc=$?
+  [ "$lan_rc" -eq 0 ] && pass "--lan starts a daemon" || bad "--lan starts a daemon" "rc=$lan_rc $(cat "$tmp/lan.err")"
+  lan_url=$(printf '%s\n' "$lan_out" | head -n 1)
+  lan_host=${lan_url#http://}
+  lan_host=${lan_host%%:*}
+  lan_prefix="http://$lan_host:$lan_port/f/"
+  case $lan_url in
+    "http://127.0.0.1:"*) bad "--lan does not advertise loopback" "$lan_url" ;;
+    "$lan_prefix"*) pass "--lan prints one non-loopback URL on its port" ;;
+    *) bad "--lan prints one non-loopback URL on its port" "$lan_url" ;;
+  esac
+  lan_lines=$(printf '%s\n' "$lan_out" | wc -l | tr -d ' ')
+  [ "$lan_lines" -eq 1 ] && pass "stdout stays one line under --lan" || bad "stdout stays one line under --lan" "got $lan_lines"
+  case " $local_ips " in
+    *" $lan_host "*) pass "--lan advertises a local interface address" ;;
+    *) bad "--lan advertises a local interface address" "$lan_host vs $local_ips" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$lan_port" "$tmp/lan.err" \
+    && pass "the starting invocation announces the LAN origin on stderr" \
+    || bad "the starting invocation announces the LAN origin on stderr" "$(cat "$tmp/lan.err")"
+  lan_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net/server.json")
+  [ "$lan_bind" = "0.0.0.0" ] && pass "--lan records the wildcard bind" || bad "--lan records the wildcard bind" "$lan_bind"
+  lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' "$lan_url")
+  [ "$lan_code" = "200" ] && pass "the LAN URL serves through the interface" || bad "the LAN URL serves through the interface" "got $lan_code"
+  [ "$(cat "$tmp/lan.body")" = "hello
+world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves the file bytes" "$(cat "$tmp/lan.body")"
+
+  # A later registration inherits the listener and is told so.
+  lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open page.html 2>"$tmp/lan2.err")
+  case $lan2_out in
+    "http://$lan_host:$lan_port/f/"*) pass "a later registration inherits the LAN origin" ;;
+    *) bad "a later registration inherits the LAN origin" "$lan2_out" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$lan_port" "$tmp/lan2.err" \
+    && pass "a later registration is told it lands on the LAN" \
+    || bad "a later registration is told it lands on the LAN" "$(cat "$tmp/lan2.err")"
+
+  # A wildcard daemon still refuses a loopback-only request, per the rule that
+  # an explicit bind address must match the one in force.
+  OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$lan_port" page.html \
+    >"$tmp/lanrefuse.out" 2>"$tmp/lanrefuse.err"
+  lanrefuse_rc=$?
+  [ "$lanrefuse_rc" -eq 1 ] && pass "a bind the wildcard daemon does not hold fails" \
+    || bad "a bind the wildcard daemon does not hold fails" "rc=$lanrefuse_rc $(cat "$tmp/lanrefuse.err")"
+  grep -q "0.0.0.0:$lan_port" "$tmp/lanrefuse.err" && grep -q "openx stop" "$tmp/lanrefuse.err" \
+    && pass "the bind conflict names the wildcard bind and openx stop" \
+    || bad "the bind conflict names the wildcard bind and openx stop" "$(cat "$tmp/lanrefuse.err")"
+
+  # An explicit non-wildcard LAN bind is advertised as written.
+  spec_port=$(free_port)
+  spec_prefix="http://$lan_host:$spec_port/f/"
+  spec_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" --no-open --host "$lan_host" --port "$spec_port" notes.txt 2>"$tmp/spec.err")
+  spec_rc=$?
+  [ "$spec_rc" -eq 0 ] && pass "--host binds a specific LAN address" || bad "--host binds a specific LAN address" "rc=$spec_rc $(cat "$tmp/spec.err")"
+  case $spec_out in
+    "$spec_prefix"*/notes.txt\?token=*) pass "--host advertises the address it was given" ;;
+    *) bad "--host advertises the address it was given" "$spec_out" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$spec_port" "$tmp/spec.err" \
+    && pass "a specific LAN bind is announced on stderr" \
+    || bad "a specific LAN bind is announced on stderr" "$(cat "$tmp/spec.err")"
+  spec_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net2/server.json")
+  [ "$spec_bind" = "$lan_host" ] && pass "--host records the requested bind" || bad "--host records the requested bind" "$spec_bind"
+  OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+fi
+
+# IPv6 is a usage error in this version.
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host ::1 notes.txt \
+  >"$tmp/v6.out" 2>"$tmp/v6.err"
+v6_rc=$?
+[ "$v6_rc" -eq 2 ] && pass "--host ::1 is a usage error" || bad "--host ::1 is a usage error" "rc=$v6_rc"
+grep -q "invalid --host" "$tmp/v6.err" && pass "the IPv6 refusal names --host" || bad "the IPv6 refusal names --host" "$(cat "$tmp/v6.err")"
+[ -s "$tmp/v6.out" ] && bad "a usage error prints nothing on stdout" || pass "a usage error prints nothing on stdout"
+
+OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
 
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]
