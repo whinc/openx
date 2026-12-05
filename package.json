@@ -15,7 +15,9 @@
   "scripts": {
     "test": "bun test",
     "e2e": "sh tests/e2e.sh",
-    "test:package": "sh tests/package.sh"
+    "test:package": "sh tests/package.sh",
+    "test:channels": "sh tests/channels.sh",
+    "bench": "sh tests/bench.sh"
   },
   "files": [
     "src",

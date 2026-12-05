@@ -1,0 +1,77 @@
+# Performance
+
+Two numbers decide whether openx feels right, and both come from scheduling
+processes and a socket rather than from rendering:
+
+- **warm** — the daemon is already running, so an invocation only registers a
+  file, prints the URL and exits. Goal: **under 100 ms** on the compiled binary,
+  median of ten runs.
+- **cold** — nothing is running, so an invocation has to start a daemon, wait for
+  a usable listener and then print. Hard budget: **15 s**; target: **under 1 s**,
+  measured from spawn to the first `200` on the printed URL.
+
+The npm channel is not gated on a number: its start-up cost is dominated by the
+Bun interpreter, which this project does not control. It is measured and
+reported anyway, because that is the channel most installs use.
+
+## Method
+
+`tests/bench.sh` drives `tests/bench.ts`, which measures inside one process
+with `performance.now()` so no shell wrapper is inside the interval.
+
+- **11 runs per series, the first discarded, median of the remaining ten.** The
+  warm series' first run is the one that starts the daemon; leaving it in would
+  measure a cold start and call it warm.
+- **Fresh port per daemon, asked of the OS.** A benchmark that contends with the
+  developer's own daemon measures a failure path.
+- **Throwaway runtime directory per cold run**, `stop`ped and removed after it.
+- **Warm registers a file the daemon has not seen** — an already-registered path
+  returns the existing entry and skips the work under measurement.
+- **Both series pass `--no-open` and drop `OPENX_NO_OPEN`**, so no opener can
+  appear in a sample.
+- **Warm** is timed from spawn to exit. **Cold** is timed from spawn to the first
+  `200` on the printed URL, probed every 25 ms with `HEAD` (which answers the
+  resource's headers and never redirects).
+- 11 samples are printed beside the median so a noisy run is visible.
+
+Reported, never asserted: CI does not run timings. Every release note records
+the medians on the machine it was cut from, so a regression is visible against
+the previous release even though no test fails.
+
+## This machine (2026-12-06, openx 0.1.0)
+
+macOS 27.0.1, Apple M4 Pro (arm64), Bun 1.4.5.
+
+| Channel | Series | Runs | Median | Min | Max |
+| --- | --- | --- | --- | --- | --- |
+| compiled binary | warm | 10 | **8.4 ms** | 7.8 ms | 12.0 ms |
+| compiled binary | cold | 10 | **68.8 ms** | 67.6 ms | 69.3 ms |
+| npm tarball | warm | 10 | 80.8 ms | 78.4 ms | 83.2 ms |
+| npm tarball | cold | 10 | 196.5 ms | 190.2 ms | 209.7 ms |
+| working tree (`bun src/main.ts`) | warm | 10 | 13.9 ms | 12.8 ms | 16.8 ms |
+| working tree (`bun src/main.ts`) | cold | 10 | 72.7 ms | 71.1 ms | 73.9 ms |
+
+Both goals hold on the compiled channel: warm is an order of magnitude under its
+100 ms goal, and cold is well inside the 1 s target and about 200× inside the
+15 s budget. The npm channel's warm number is Bun's own start-up (roughly 80 ms
+here) plus one registration, which is why it is reported rather than gated.
+
+## Reproducing
+
+```sh
+sh tests/bench.sh                 # the working tree, warm and cold
+sh tests/bench.sh --series warm   # one series
+sh tests/bench.sh --all           # build both artifacts and benchmark them
+```
+
+`--all` runs `bun build --compile` and `npm pack` + `npm install --prefix` into a
+temporary directory, so it measures exactly the bytes a release ships.
+
+## Release log
+
+Append one row per release, cut on the same class of machine as the row above
+it; comparing across machines is not meaningful.
+
+| Version | Date | Machine | Binary warm | Binary cold | npm warm | npm cold |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.1.0 | 2026-12-06 | M4 Pro / macOS 27 / Bun 1.4.5 | 8.4 ms | 68.8 ms | 80.8 ms | 196.5 ms |

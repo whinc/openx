@@ -1,6 +1,10 @@
 #!/bin/sh
 # End-to-end: the real CLI against an isolated runtime directory and a port the
 # OS handed out, asserting through stdout and HTTP only.
+#
+# The CLI under test is the working tree by default; tests/channels.sh sets
+# OPENX_E2E_CLI to the compiled binary or to an npm-tarball install and runs the
+# same file against it, so no assertion here may assume src/main.ts.
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,6 +35,18 @@ code() { req -o /dev/null -w '%{http_code}' "$@"; }
 
 mkdir -p "$tmp/work" "$tmp/rt" "$tmp/rt-idle" "$tmp/bin"
 chmod 700 "$tmp/rt" "$tmp/rt-idle"
+
+# $cli_bin is one executable path, so every invocation below is a plain command
+# with an environment prefix — the same shape for the tree, the compiled binary
+# and the npm shim. The tree is reached through a one-line exec shim.
+if [ -n "${OPENX_E2E_CLI:-}" ]; then
+  cli_bin=$OPENX_E2E_CLI
+else
+  cli_bin=$tmp/bin/e2e-openx
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$bun_bin" "$repo/src/main.ts" >"$cli_bin"
+  chmod 755 "$cli_bin"
+fi
+[ -x "$cli_bin" ] || { echo "CLI under test is not executable: $cli_bin" >&2; exit 1; }
 printf 'hello\nworld\n' >"$tmp/work/notes.txt"
 printf '\000\001\002BINARY' >"$tmp/work/data.bin"
 printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="served"</script></body></html>' >"$tmp/work/page.html"
@@ -42,7 +58,7 @@ origin="http://127.0.0.1:$port"
 cd "$tmp/work" || exit 1
 
 # --- cold start prints one bare URL per path -------------------------------
-out=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" notes.txt 2>"$tmp/start.err")
+out=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" notes.txt 2>"$tmp/start.err")
 rc=$?
 [ "$rc" -eq 0 ] && pass "cold start exits 0" || bad "cold start exits 0" "rc=$rc $(cat "$tmp/start.err")"
 lines=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
@@ -121,7 +137,7 @@ case $disp in
   *) bad "plain text is inline" "$disp" ;;
 esac
 
-bin_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" data.bin 2>/dev/null | head -n 1)
+bin_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" data.bin 2>/dev/null | head -n 1)
 bin_path=${bin_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path")
 case $got in
@@ -134,7 +150,7 @@ case $disp in
   *) bad "unknown binary downloads" "$disp" ;;
 esac
 
-html_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" page.html 2>/dev/null | head -n 1)
+html_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" page.html 2>/dev/null | head -n 1)
 html_path=${html_url%%\?*}
 got=$(req -o "$tmp/html.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$html_path")
 case $got in
@@ -144,7 +160,7 @@ esac
 grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
 
 # --- markdown rendering ---------------------------------------------------
-md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
+md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
 md_path=$(printf '%s' "$md_url" | cut -d'?' -f1)
 got=$(req -D "$tmp/md.headers" -o "$tmp/md.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path")
 case $got in
@@ -188,7 +204,7 @@ if printf '%s' "$head_headers" | grep -qi '^content-length: '; then
 else
   bad "head on markdown reports its length"
 fi
-upper_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" UPPER.MD 2>/dev/null | head -n 1)
+upper_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" UPPER.MD 2>/dev/null | head -n 1)
 upper_path=$(printf '%s' "$upper_url" | cut -d'?' -f1)
 got=$(req -o "$tmp/upper.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$upper_path")
 case $got in
@@ -260,7 +276,7 @@ asset_length=$(printf '%s' "$asset_head" | tr 'A-Z' 'a-z' | sed -n 's/^content-l
 # Two diagrams in one document: pele's render() does not prefix ids itself, so
 # the page hands each fence a different prefix and shows why a broken one failed.
 printf '# Two diagrams\n\n```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n' >"$tmp/work/diagram.md"
-diagram_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" diagram.md 2>/dev/null | head -n 1)
+diagram_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" diagram.md 2>/dev/null | head -n 1)
 diagram_path=$(printf '%s' "$diagram_url" | cut -d'?' -f1)
 req -o "$tmp/diagram.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$diagram_path"
 [ "$(grep -c 'language-mermaid' "$tmp/diagram.out")" -ge 2 ] \
@@ -277,7 +293,7 @@ printf 'inner\n' >"$tmp/work/tree/sub/inner.txt"
 printf 'hidden\n' >"$tmp/work/tree/.hidden"
 real_tree=$(cd "$tmp/work/tree" && pwd -P)
 
-dir_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" tree 2>/dev/null | head -n 1)
+dir_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" tree 2>/dev/null | head -n 1)
 dir_path=${dir_url%%\?*}
 rest=${dir_path##*/d/}
 dir_id=${rest%/}
@@ -339,13 +355,13 @@ reg_real=$(cd "$tmp/work/reg" && pwd -P)
 work_real=$(cd "$tmp/work" && pwd -P)
 
 cli_reg() {
-  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$@"
+  OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" "$@"
 }
 cli_cmd() {
-  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" "$@"
+  OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" "$@"
 }
 status_of() {
-  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" status 2>/dev/null
+  OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" status 2>/dev/null
 }
 id_of() {
   printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
@@ -529,7 +545,7 @@ got=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code}'
 
 if command -v mkfifo >/dev/null 2>&1; then
   mkfifo "$tmp/work/pipe"
-  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" pipe >"$tmp/fifo.out" 2>"$tmp/fifo.err"
+  OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" pipe >"$tmp/fifo.out" 2>"$tmp/fifo.err"
   rc=$?
   [ "$rc" -eq 1 ] && pass 'registering a FIFO exits 1' || bad 'registering a FIFO exits 1' "rc=$rc"
   grep -q 'not a regular file or directory' "$tmp/fifo.err" && pass 'the FIFO error names the rule' || bad 'the FIFO error names the rule' "$(cat "$tmp/fifo.err")"
@@ -548,7 +564,7 @@ if command -v mkfifo >/dev/null 2>&1; then
   ln -s pipe "$tmp/work/linkpipe"
   ln -s /dev/null "$tmp/work/linknull"
   for link in linkpipe linknull; do
-    OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$link" >/dev/null 2>"$tmp/link.err"
+    OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" "$link" >/dev/null 2>"$tmp/link.err"
     rc=$?
     [ "$rc" -eq 1 ] && pass "registering $link exits 1" || bad "registering $link exits 1" "rc=$rc"
   done
@@ -556,7 +572,7 @@ else
   bad 'mkfifo is unavailable, FIFO cases were skipped'
 fi
 
-OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" /dev/null >/dev/null 2>"$tmp/dev.err"
+OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" /dev/null >/dev/null 2>"$tmp/dev.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass 'registering a device exits 1' || bad 'registering a device exits 1' "rc=$rc"
 grep -q 'not a regular file or directory' "$tmp/dev.err" && pass 'the device error names the rule' || bad 'the device error names the rule' "$(cat "$tmp/dev.err")"
@@ -565,7 +581,7 @@ SOCKSOCK="$tmp/work/sock" "$bun_bin" -e 'const s = Bun.listen({ unix: process.en
 sock_pid=$!
 i=0
 while [ ! -S "$tmp/work/sock" ] && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
-OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" sock >/dev/null 2>"$tmp/sock.err"
+OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" sock >/dev/null 2>"$tmp/sock.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass 'registering a socket exits 1' || bad 'registering a socket exits 1' "rc=$rc"
 kill "$sock_pid" 2>/dev/null
@@ -612,9 +628,9 @@ index_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_
 # --- ranges ---------------------------------------------------------------
 printf '%%PDF-1.4\n%%fake body padding padding padding padding padding padding\n' >"$tmp/work/media.pdf"
 head -c 65536 /dev/zero >"$tmp/work/clip.mp4"
-pdf_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" media.pdf 2>/dev/null | head -n 1)
+pdf_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" media.pdf 2>/dev/null | head -n 1)
 pdf_path=$(printf '%s' "$pdf_url" | cut -d'?' -f1)
-mp4_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" clip.mp4 2>/dev/null | head -n 1)
+mp4_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" clip.mp4 2>/dev/null | head -n 1)
 mp4_path=$(printf '%s' "$mp4_url" | cut -d'?' -f1)
 
 got=$(req -b "$jar" -H 'Range: bytes=0-3' -o "$tmp/range.body" -w '%{http_code}' "$tokenless")
@@ -657,12 +673,12 @@ printf '%s' "$page_headers" | grep -qi '^accept-ranges' && bad 'a generated page
 printf '\000\001BIN' >"$tmp/work/数据 集.bin"
 printf 'unknown\n' >"$tmp/work/thing.xyz"
 for name in '数据 集.bin' thing.xyz; do
-  u=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$name" 2>/dev/null | head -n 1)
+  u=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" "$name" 2>/dev/null | head -n 1)
   p=$(printf '%s' "$u" | cut -d'?' -f1)
   req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$p"
   grep -qi '^content-disposition: attachment;' "$tmp/disp.headers" && pass "$name downloads" || bad "$name downloads" "$(hget content-disposition <"$tmp/disp.headers")"
 done
-req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" '数据 集.bin' 2>/dev/null | head -n 1 | cut -d'?' -f1)"
+req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" '数据 集.bin' 2>/dev/null | head -n 1 | cut -d'?' -f1)"
 disp=$(hget content-disposition <"$tmp/disp.headers")
 case $disp in
   *"filename*=UTF-8''%E6%95%B0%E6%8D%AE%20%E9%9B%86.bin"*) pass 'a non-ascii name is percent-encoded in filename*' ;;
@@ -729,22 +745,22 @@ rc=$?
 [ "$rc" -eq 2 ] && pass "url without an id is a usage error" || bad "url without an id is a usage error" "rc=$rc"
 mkdir -p "$tmp/rt-none"
 chmod 700 "$tmp/rt-none"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" url "$cmd_dir_id" >"$tmp/urlnd.out" 2>"$tmp/urlnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" url "$cmd_dir_id" >"$tmp/urlnd.out" 2>"$tmp/urlnd.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "url with no daemon exits 1" || bad "url with no daemon exits 1" "rc=$rc"
 [ -s "$tmp/urlnd.out" ] && bad "url with no daemon prints no URL" || pass "url with no daemon prints no URL"
 grep -q 'no daemon is running' "$tmp/urlnd.err" && pass "url with no daemon says so" || bad "url with no daemon says so" "$(cat "$tmp/urlnd.err")"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" ls >/dev/null 2>"$tmp/lsnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" ls >/dev/null 2>"$tmp/lsnd.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "ls with no daemon exits 1" || bad "ls with no daemon exits 1" "rc=$rc"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" status >/dev/null 2>"$tmp/stnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" status >/dev/null 2>"$tmp/stnd.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "status with no daemon exits 1" || bad "status with no daemon exits 1" "rc=$rc"
 [ "$(wc -l <"$tmp/stnd.err" | tr -d ' ')" = "1" ] && pass "a failed query prints one line on stderr" || bad "a failed query prints one line on stderr" "$(cat "$tmp/stnd.err")"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" close 00000000 >/dev/null 2>"$tmp/clnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" close 00000000 >/dev/null 2>"$tmp/clnd.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "close with no daemon exits 1" || bad "close with no daemon exits 1" "rc=$rc"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" stop >"$tmp/spnd.out" 2>"$tmp/spnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" stop >"$tmp/spnd.out" 2>"$tmp/spnd.err"
 rc=$?
 [ "$rc" -eq 0 ] && pass "stop with no daemon exits 0" || bad "stop with no daemon exits 0" "rc=$rc"
 grep -q "not running" "$tmp/spnd.out" && pass "stop with no daemon says it is not running" || bad "stop with no daemon says it is not running" "$(cat "$tmp/spnd.out")"
@@ -759,7 +775,7 @@ rc=$?
 [ "$rc" -eq 0 ] && grep -Fq "origin $origin" "$tmp/stflag.out" && pass "status ignores start-up flags" || bad "status ignores start-up flags" "rc=$rc"
 
 # an exported port or host never reaches a read-only subcommand
-OPENX_PORT=1 OPENX_HOST=203.0.113.9 OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" status >"$tmp/envstatus.out" 2>"$tmp/envstatus.err"
+OPENX_PORT=1 OPENX_HOST=203.0.113.9 OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" status >"$tmp/envstatus.out" 2>"$tmp/envstatus.err"
 rc=$?
 [ "$rc" -eq 0 ] && pass "an exported OPENX_PORT does not break status" || bad "an exported OPENX_PORT does not break status" "rc=$rc $(cat "$tmp/envstatus.err")"
 grep -Fq "origin $origin" "$tmp/envstatus.out" && pass "status still reports the real origin" || bad "status still reports the real origin"
@@ -781,7 +797,7 @@ remaining_later=$(status_of | grep -E '^origin ' | sed -n 's/.*remaining \([0-9]
 [ -n "$remaining_later" ] && [ "$remaining_later" -lt "$remaining_seen" ] \
   && pass "the remaining budget decreases between two status calls" \
   || bad "the remaining budget decreases between two status calls" "before=$remaining_seen after=$remaining_later"
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" --idle 42 >/dev/null 2>"$tmp/idlend.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --idle 42 >/dev/null 2>"$tmp/idlend.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "--idle with no paths and no daemon exits 1" || bad "--idle with no paths and no daemon exits 1" "rc=$rc"
 grep -q 'no daemon is running' "$tmp/idlend.err" && pass "--idle with no daemon says so" || bad "--idle with no daemon says so" "$(cat "$tmp/idlend.err")"
@@ -803,12 +819,12 @@ mkdir -p "$tmp/rt-attach"
 chmod 700 "$tmp/rt-attach"
 port_at=$(free_port)
 origin_at="http://127.0.0.1:$port_at"
-at_url=$(OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port_at" --idle 3 notes.txt 2>/dev/null | head -n 1)
+at_url=$(OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" --no-open --port "$port_at" --idle 3 notes.txt 2>/dev/null | head -n 1)
 pid_at=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
 [ -n "$pid_at" ] && pass "the attach daemon is up" || bad "the attach daemon is up" "$(cat "$tmp/rt-attach/openx.log" 2>/dev/null | tail -3)"
 
 # --attach with no paths follows the log and holds the daemon open
-OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --attach >"$tmp/attach.out" 2>"$tmp/attach.err" &
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" --attach >"$tmp/attach.out" 2>"$tmp/attach.err" &
 attach_pid=$!
 sleep 5
 kill -0 "$pid_at" 2>/dev/null && pass "an attached follower holds the daemon past its idle window" || bad "an attached follower holds the daemon past its idle window"
@@ -825,10 +841,10 @@ attach_rc=$?
 kill -0 "$pid_at" 2>/dev/null && pass "the daemon survives a detach" || bad "the daemon survives a detach"
 
 # the follower returns when the daemon exits under it
-OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --attach >/dev/null 2>"$tmp/attach2.err" &
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" --attach >/dev/null 2>"$tmp/attach2.err" &
 attach2_pid=$!
 sleep 0.6
-OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" stop >/dev/null 2>&1
 wait "$attach2_pid"
 attach2_rc=$?
 [ "$attach2_rc" -eq 0 ] && pass "the follower returns 0 when the daemon exits" || bad "the follower returns 0 when the daemon exits" "rc=$attach2_rc"
@@ -842,7 +858,7 @@ printf '%s' "$1" >"$OPENX_ATTACH_OPENED"
 SH
 chmod 755 "$tmp/bin2/open"
 OPENX_ATTACH_OPENED="$tmp/attach-opened" PATH="$tmp/bin2:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-attach" \
-  "$bun_bin" "$repo/src/main.ts" --attach --idle 3 --port "$port_at" notes.txt >"$tmp/attach3.out" 2>"$tmp/attach3.err" &
+  "$cli_bin" --attach --idle 3 --port "$port_at" notes.txt >"$tmp/attach3.out" 2>"$tmp/attach3.err" &
 attach3_pid=$!
 sleep 2
 case $(head -n 1 "$tmp/attach3.out") in
@@ -864,10 +880,10 @@ while [ "$i" -lt 40 ] && kill -0 "$pid_at3" 2>/dev/null; do sleep 0.25; i=$((i +
 kill -0 "$pid_at3" 2>/dev/null \
   && bad "the idle window resumes after a detach" "still alive after 10s" \
   || pass "the idle window resumes after a detach"
-OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" stop >/dev/null 2>&1
 
 # --attach with no paths and no daemon
-OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" --attach >/dev/null 2>"$tmp/attachnd.err"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --attach >/dev/null 2>"$tmp/attachnd.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "attach with no daemon exits 1" || bad "attach with no daemon exits 1" "rc=$rc"
 grep -q "no daemon is running" "$tmp/attachnd.err" && pass "attach with no daemon says so" || bad "attach with no daemon says so" "$(cat "$tmp/attachnd.err")"
@@ -885,7 +901,7 @@ i=0
 while [ "$i" -lt 50 ] && [ ! -f "$tmp/rt-slow/server.json" ]; do sleep 0.1; i=$((i + 1)); done
 
 slow_started=$(date +%s)
-OPENX_RUNTIME_DIR="$tmp/rt-slow" "$bun_bin" "$repo/src/main.ts" status >"$tmp/slowst.out" 2>"$tmp/slowst.err"
+OPENX_RUNTIME_DIR="$tmp/rt-slow" "$cli_bin" status >"$tmp/slowst.out" 2>"$tmp/slowst.err"
 rc=$?
 slow_elapsed=$(( $(date +%s) - slow_started ))
 [ "$rc" -eq 1 ] && pass "a stalled status exits 1" || bad "a stalled status exits 1" "rc=$rc"
@@ -895,7 +911,7 @@ kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out status does not kill the da
 [ -s "$tmp/slowst.out" ] && bad "a stalled status prints no header" || pass "a stalled status prints no header"
 
 slow_reg_started=$(date +%s)
-OPENX_RUNTIME_DIR="$tmp/rt-slow" "$bun_bin" "$repo/src/main.ts" --no-open notes.txt >"$tmp/slowreg.out" 2>"$tmp/slowreg.err"
+OPENX_RUNTIME_DIR="$tmp/rt-slow" "$cli_bin" --no-open notes.txt >"$tmp/slowreg.out" 2>"$tmp/slowreg.err"
 rc=$?
 slow_reg_elapsed=$(( $(date +%s) - slow_reg_started ))
 [ "$rc" -eq 1 ] && pass "a stalled register exits 1" || bad "a stalled register exits 1" "rc=$rc"
@@ -913,7 +929,7 @@ printf '%s' "$1" >"$OPENX_TEST_OPENED"
 SH
 chmod 755 "$tmp/bin/open"
 OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
-  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/open.out" 2>"$tmp/open.err"
+  "$cli_bin" --port "$port" notes.txt >"$tmp/open.out" 2>"$tmp/open.err"
 rc=$?
 [ "$rc" -eq 0 ] && pass "handoff exits 0" || bad "handoff exits 0" "rc=$rc $(cat "$tmp/open.err")"
 sleep 0.5
@@ -926,35 +942,39 @@ exit 1
 SH
 chmod 755 "$tmp/bin/open"
 OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/bin:$PATH" \
-  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/fail.out" 2>"$tmp/fail.err"
+  "$cli_bin" --port "$port" notes.txt >"$tmp/fail.out" 2>"$tmp/fail.err"
 rc=$?
 [ "$rc" -eq 0 ] && pass "a failing opener is not an error" || bad "a failing opener is not an error" "rc=$rc"
 [ "$(cat "$tmp/fail.out")" = "$url" ] && pass "the URL is printed even when the opener fails" || bad "the URL is printed even when the opener fails" "$(cat "$tmp/fail.out")"
 
-# a missing opener is not an error either
+# a missing opener is not an error either. The PATH holds Bun and the two tools
+# the npm shim needs to resolve its own symlink, and no open or xdg-open.
 mkdir -p "$tmp/nobin"
+ln -sf "$bun_bin" "$tmp/nobin/bun"
+ln -sf "$(command -v readlink)" "$tmp/nobin/readlink"
+ln -sf "$(command -v dirname)" "$tmp/nobin/dirname"
 OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/nobin" \
-  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/missing.out" 2>"$tmp/missing.err"
+  "$cli_bin" --port "$port" notes.txt >"$tmp/missing.out" 2>"$tmp/missing.err"
 rc=$?
 [ "$rc" -eq 0 ] && pass "a missing opener is not an error" || bad "a missing opener is not an error" "rc=$rc"
 [ "$(cat "$tmp/missing.out")" = "$url" ] && pass "the URL is printed without an opener" || bad "the URL is printed without an opener" "$(cat "$tmp/missing.out")"
 
 rm -f "$tmp/opened"
 OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
-  "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" notes.txt >/dev/null 2>&1
+  "$cli_bin" --no-open --port "$port" notes.txt >/dev/null 2>&1
 sleep 0.5
 [ -f "$tmp/opened" ] && bad "--no-open does not launch the opener" || pass "--no-open does not launch the opener"
 
 # --- idle exit and a stale link -------------------------------------------
 port2=$(free_port)
-old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
+old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
 pid2=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-idle/server.json")
 i=0
 while [ "$i" -lt 80 ] && kill -0 "$pid2" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
 if kill -0 "$pid2" 2>/dev/null; then bad "idle exit" "still alive after 20s"; else pass "idle exit"; fi
 [ -f "$tmp/rt-idle/server.json" ] && bad "a clean exit clears server.json" || pass "a clean exit clears server.json"
 
-OPENX_RUNTIME_DIR="$tmp/rt-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port2" notes.txt >"$tmp/new.out" 2>/dev/null
+OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" notes.txt >"$tmp/new.out" 2>/dev/null
 got=$(req -o /dev/null -w '%{http_code}' "$old_url")
 [ "$got" = "403" ] && pass "an old URL is 403 after a restart" || bad "an old URL is 403 after a restart" "got $got"
 
@@ -962,14 +982,14 @@ got=$(req -o /dev/null -w '%{http_code}' "$old_url")
 mkdir -p "$tmp/rt-keep"
 chmod 700 "$tmp/rt-keep"
 port3=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-keep" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port3" --idle 0 notes.txt >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" --no-open --port "$port3" --idle 0 notes.txt >/dev/null 2>&1
 pid3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-keep/server.json")
 sleep 2
 if kill -0 "$pid3" 2>/dev/null; then pass "--idle 0 keeps the daemon alive"; else bad "--idle 0 keeps the daemon alive"; fi
-OPENX_RUNTIME_DIR="$tmp/rt-keep" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" stop >/dev/null 2>&1
 
 # --- stop -----------------------------------------------------------------
-OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" stop >/dev/null 2>&1
 rc=$?
 [ "$rc" -eq 0 ] && pass "stop exits 0" || bad "stop exits 0" "rc=$rc"
 sleep 0.3
@@ -980,9 +1000,9 @@ kill -0 "$daemon_pid" 2>/dev/null && bad "stop ends the daemon" || pass "stop en
 mkdir -p "$tmp/rt-race"
 chmod 700 "$tmp/rt-race"
 port4=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-race" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port4" notes.txt >"$tmp/race1.out" 2>"$tmp/race1.err" &
+OPENX_RUNTIME_DIR="$tmp/rt-race" "$cli_bin" --no-open --port "$port4" notes.txt >"$tmp/race1.out" 2>"$tmp/race1.err" &
 race1=$!
-OPENX_RUNTIME_DIR="$tmp/rt-race" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port4" page.html >"$tmp/race2.out" 2>"$tmp/race2.err" &
+OPENX_RUNTIME_DIR="$tmp/rt-race" "$cli_bin" --no-open --port "$port4" page.html >"$tmp/race2.out" 2>"$tmp/race2.err" &
 race2=$!
 wait "$race1"
 race_rc1=$?
@@ -1003,7 +1023,7 @@ case $race_url2 in
   "http://127.0.0.1:$port4/"*) pass "the loser registers into the same daemon" ;;
   *) bad "the loser registers into the same daemon" "$race_url2" ;;
 esac
-race_code=$(req -L -c "$tmp/race.jar" -b "$tmp/race.jar" -o /dev/null -w '%{http_code}' "$race_url1")
+race_code=$(req -L -c "$tmp/race.jar" -b "$tmp/race.jar" -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$race_url1")
 [ "$race_code" = "200" ] && pass "the racing daemon serves" || bad "the racing daemon serves" "got $race_code"
 race_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-race/server.json")
 kill -0 "$race_pid" 2>/dev/null && pass "exactly one daemon survived the race" || bad "exactly one daemon survived the race"
@@ -1012,27 +1032,27 @@ if grep -q "another openx is starting" "$tmp/race1.err" "$tmp/race2.err" 2>/dev/
 else
   pass "the loser waited instead of erroring"
 fi
-OPENX_RUNTIME_DIR="$tmp/rt-race" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-race" "$cli_bin" stop >/dev/null 2>&1
 
 # --- SIGKILL leftovers do not block the next start ------------------------
 mkdir -p "$tmp/rt-kill"
 chmod 700 "$tmp/rt-kill"
 port5=$(free_port)
-kill_url=$(OPENX_RUNTIME_DIR="$tmp/rt-kill" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port5" notes.txt 2>/dev/null | head -n 1)
+kill_url=$(OPENX_RUNTIME_DIR="$tmp/rt-kill" "$cli_bin" --no-open --port "$port5" notes.txt 2>/dev/null | head -n 1)
 kill_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-kill/server.json")
 kill -9 "$kill_pid" 2>/dev/null
 sleep 0.3
 [ -e "$tmp/rt-kill/openx.sock" ] && [ -f "$tmp/rt-kill/server.json" ] && [ -d "$tmp/rt-kill/lock" ]   && pass "a SIGKILL leaves socket, record and lock behind"   || bad "a SIGKILL leaves socket, record and lock behind"
-kill_url2=$(OPENX_RUNTIME_DIR="$tmp/rt-kill" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port5" notes.txt 2>"$tmp/kill.err")
+kill_url2=$(OPENX_RUNTIME_DIR="$tmp/rt-kill" "$cli_bin" --no-open --port "$port5" notes.txt 2>"$tmp/kill.err")
 kill_rc=$?
 [ "$kill_rc" -eq 0 ] && pass "a start after SIGKILL exits 0" || bad "a start after SIGKILL exits 0" "rc=$kill_rc $(cat "$tmp/kill.err")"
 kill_pid2=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-kill/server.json")
 [ "$kill_pid2" != "$kill_pid" ] && pass "the restart is a new daemon" || bad "the restart is a new daemon"
-kill_code=$(req -L -c "$tmp/kill.jar" -b "$tmp/kill.jar" -o /dev/null -w '%{http_code}' "$kill_url2")
+kill_code=$(req -L -c "$tmp/kill.jar" -b "$tmp/kill.jar" -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$kill_url2")
 [ "$kill_code" = "200" ] && pass "the restarted daemon serves" || bad "the restarted daemon serves" "got $kill_code"
 kill_old=$(req -o /dev/null -w '%{http_code}' "$kill_url")
 [ "$kill_old" = "403" ] && pass "the pre-SIGKILL URL is 403 after the restart" || bad "the pre-SIGKILL URL is 403 after the restart" "got $kill_old"
-OPENX_RUNTIME_DIR="$tmp/rt-kill" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-kill" "$cli_bin" stop >/dev/null 2>&1
 
 # --- a live lock holder is waited for, never displaced ---------------------
 mkdir -p "$tmp/rt-lock-live"
@@ -1047,7 +1067,7 @@ printf '' >"$tmp/rt-lock-live/lock/start"
 printf 'held-nonce' >"$tmp/rt-lock-live/lock/nonce"
 port6=$(free_port)
 lock_start=$(date +%s)
-OPENX_RUNTIME_DIR="$tmp/rt-lock-live" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port6" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-lock-live" "$cli_bin" --no-open --port "$port6" notes.txt \
   >"$tmp/livelock.out" 2>"$tmp/livelock.err"
 lock_rc=$?
 lock_elapsed=$(( $(date +%s) - lock_start ))
@@ -1071,7 +1091,7 @@ printf '%s' "$vanishing_pid" >"$tmp/rt-take/lock/pid"
 printf '' >"$tmp/rt-take/lock/start"
 printf 'vanishing' >"$tmp/rt-take/lock/nonce"
 port7=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-take" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port7" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-take" "$cli_bin" --no-open --port "$port7" notes.txt \
   >"$tmp/take.out" 2>"$tmp/take.err" &
 take_job=$!
 sleep 0.5
@@ -1083,7 +1103,24 @@ take_rc=$?
 take_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-take/server.json")
 [ -n "$take_pid" ] && [ "$take_pid" != "$vanishing_pid" ] \
   && pass "the takeover records the new daemon" || bad "the takeover records the new daemon"
-OPENX_RUNTIME_DIR="$tmp/rt-take" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-take" "$cli_bin" stop >/dev/null 2>&1
+
+# --- a runtime directory another account can read is a hard failure ------
+# The token lives in that directory, so a wrong mode is refused by name and by
+# found mode, and refused at once instead of hanging — the successor to the
+# old "crash exits without hang".
+mkdir -p "$tmp/rt-open"
+chmod 755 "$tmp/rt-open"
+rtopen_start=$(date +%s)
+OPENX_RUNTIME_DIR="$tmp/rt-open" "$cli_bin" --no-open notes.txt >"$tmp/rtopen.out" 2>"$tmp/rtopen.err"
+rtopen_rc=$?
+rtopen_elapsed=$(( $(date +%s) - rtopen_start ))
+[ "$rtopen_rc" -eq 1 ] && [ "$rtopen_elapsed" -le 15 ] \
+  && pass "crash exits without hang" || bad "crash exits without hang" "rc=$rtopen_rc elapsed=${rtopen_elapsed}s"
+grep -qF "$tmp/rt-open" "$tmp/rtopen.err" && grep -q 'mode 0700' "$tmp/rtopen.err" \
+  && pass "the ownership failure names the path" || bad "the ownership failure names the path" "$(cat "$tmp/rtopen.err")"
+[ -s "$tmp/rtopen.out" ] && bad "a refused runtime directory prints no URL" || pass "a refused runtime directory prints no URL"
+chmod 700 "$tmp/rt-open"
 
 # --- port collisions: four different stories ------------------------------
 # 1. a program that is not openx
@@ -1095,7 +1132,7 @@ foreign_port=$(free_port)
 foreign_pid=$!
 extra_pids="$extra_pids $foreign_pid"
 sleep 0.5
-OPENX_RUNTIME_DIR="$tmp/rt-foreign" "$bun_bin" "$repo/src/main.ts" --no-open --port "$foreign_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-foreign" "$cli_bin" --no-open --port "$foreign_port" notes.txt \
   >"$tmp/foreign.out" 2>"$tmp/foreign.err"
 foreign_rc=$?
 [ "$foreign_rc" -eq 1 ] && pass "a foreign port fails the start" || bad "a foreign port fails the start" "rc=$foreign_rc"
@@ -1108,11 +1145,11 @@ kill "$foreign_pid" 2>/dev/null
 mkdir -p "$tmp/rt-orphan"
 chmod 700 "$tmp/rt-orphan"
 orphan_port=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-orphan" "$bun_bin" "$repo/src/main.ts" --no-open --port "$orphan_port" notes.txt >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-orphan" "$cli_bin" --no-open --port "$orphan_port" notes.txt >/dev/null 2>&1
 orphan_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-orphan/server.json")
 rm -f "$tmp/rt-orphan/server.json" "$tmp/rt-orphan/openx.sock"
 rm -rf "$tmp/rt-orphan/lock"
-OPENX_RUNTIME_DIR="$tmp/rt-orphan" "$bun_bin" "$repo/src/main.ts" --no-open --port "$orphan_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-orphan" "$cli_bin" --no-open --port "$orphan_port" notes.txt \
   >"$tmp/orphan.out" 2>"$tmp/orphan.err"
 orphan_rc=$?
 [ "$orphan_rc" -eq 1 ] && pass "an orphaned port fails the start" || bad "an orphaned port fails the start" "rc=$orphan_rc"
@@ -1125,18 +1162,18 @@ kill -9 "$orphan_pid" 2>/dev/null
 mkdir -p "$tmp/rt-own"
 chmod 700 "$tmp/rt-own"
 own_port=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-own" "$bun_bin" "$repo/src/main.ts" --no-open --port "$own_port" notes.txt >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-own" "$cli_bin" --no-open --port "$own_port" notes.txt >/dev/null 2>&1
 own_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-own/server.json")
 rm -f "$tmp/rt-own/openx.sock"
 rm -rf "$tmp/rt-own/lock"
-OPENX_RUNTIME_DIR="$tmp/rt-own" "$bun_bin" "$repo/src/main.ts" --no-open --port "$own_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-own" "$cli_bin" --no-open --port "$own_port" notes.txt \
   >"$tmp/own.out" 2>"$tmp/own.err"
 own_rc=$?
 [ "$own_rc" -eq 1 ] && pass "an unreachable own daemon fails the start" || bad "an unreachable own daemon fails the start" "rc=$own_rc"
 grep -q "own daemon" "$tmp/own.err" && grep -q "openx stop" "$tmp/own.err" \
   && pass "our own daemon is recognised and openx stop is advised" \
   || bad "our own daemon is recognised and openx stop is advised" "$(cat "$tmp/own.err")"
-OPENX_RUNTIME_DIR="$tmp/rt-own" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-own" "$cli_bin" stop >/dev/null 2>&1
 sleep 0.3
 kill -0 "$own_pid" 2>/dev/null && bad "stop reached a daemon with no socket" || pass "stop reached a daemon with no socket"
 
@@ -1144,14 +1181,14 @@ kill -0 "$own_pid" 2>/dev/null && bad "stop reached a daemon with no socket" || 
 mkdir -p "$tmp/rt-other" "$tmp/rt-elsewhere"
 chmod 700 "$tmp/rt-other" "$tmp/rt-elsewhere"
 other_port=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$bun_bin" "$repo/src/main.ts" --no-open --port "$other_port" notes.txt >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$cli_bin" --no-open --port "$other_port" notes.txt >/dev/null 2>&1
 sleep 30 &
 other_pid=$!
 extra_pids="$extra_pids $other_pid"
 printf '{"app":"openx","version":"0.1.0","protocol":1,"pid":%s,"startedAt":"","bind":"127.0.0.1","origin":"http://127.0.0.1:9999","port":9999,"token":"t","nonce":"n"}\n' \
   "$other_pid" >"$tmp/rt-other/server.json"
 chmod 600 "$tmp/rt-other/server.json"
-OPENX_RUNTIME_DIR="$tmp/rt-other" "$bun_bin" "$repo/src/main.ts" --no-open --port "$other_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-other" "$cli_bin" --no-open --port "$other_port" notes.txt \
   >"$tmp/other.out" 2>"$tmp/other.err"
 other_rc=$?
 [ "$other_rc" -eq 1 ] && pass "a mismatched runtime directory fails the start" || bad "a mismatched runtime directory fails the start" "rc=$other_rc"
@@ -1159,7 +1196,7 @@ grep -q "different runtime directory" "$tmp/other.err" && grep -q "OPENX_RUNTIME
   && pass "a different context is answered with align or --port, never kill" \
   || bad "a different context is answered with align or --port, never kill" "$(cat "$tmp/other.err")"
 kill "$other_pid" 2>/dev/null
-OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$cli_bin" stop >/dev/null 2>&1
 
 # --- a protocol mismatch is fatal, and stop still works via the pid --------
 mkdir -p "$tmp/rt-old"
@@ -1171,14 +1208,14 @@ fake_pid=$!
 extra_pids="$extra_pids $fake_pid"
 i=0
 while [ "$i" -lt 40 ] && [ ! -f "$tmp/rt-old/server.json" ]; do sleep 0.1; i=$((i + 1)); done
-OPENX_RUNTIME_DIR="$tmp/rt-old" "$bun_bin" "$repo/src/main.ts" --no-open --port "$old_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-old" "$cli_bin" --no-open --port "$old_port" notes.txt \
   >"$tmp/mismatch.out" 2>"$tmp/mismatch.err"
 mismatch_rc=$?
 [ "$mismatch_rc" -eq 1 ] && pass "a protocol mismatch is fatal" || bad "a protocol mismatch is fatal" "rc=$mismatch_rc $(cat "$tmp/mismatch.err")"
 grep -q "another version" "$tmp/mismatch.err" && grep -q "openx stop" "$tmp/mismatch.err" \
   && pass "the mismatch message says to run openx stop" \
   || bad "the mismatch message says to run openx stop" "$(cat "$tmp/mismatch.err")"
-OPENX_RUNTIME_DIR="$tmp/rt-old" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-old" "$cli_bin" stop >/dev/null 2>&1
 stop_rc=$?
 [ "$stop_rc" -eq 0 ] && pass "stop exits 0 on a mismatched daemon" || bad "stop exits 0 on a mismatched daemon" "rc=$stop_rc"
 sleep 0.3
@@ -1192,7 +1229,7 @@ chmod 700 "$tmp/rt-live"
 printf '# live\n' >"$tmp/live/doc.md"
 printf 'one\n' >"$tmp/live/sub/b.txt"
 portL=$(free_port)
-live_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portL" "$tmp/live" 2>"$tmp/live.err" | head -n 1)
+live_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" --no-open --port "$portL" "$tmp/live" 2>"$tmp/live.err" | head -n 1)
 live_id=$(id_of "$live_url")
 live_tok=$(printf '%s' "$live_url" | sed 's/.*token=//')
 live_origin="http://127.0.0.1:$portL"
@@ -1283,16 +1320,16 @@ body=$(curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token
 printf '%s' "$body" | grep -q '^event: sync' && pass "a poll request is answered with sync and closed" || bad "a poll request is answered with sync and closed" "$body"
 
 printf 'other\n' >"$tmp/live/other.txt"
-other_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portL" "$tmp/live/other.txt" 2>/dev/null | head -n 1)
+other_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" --no-open --port "$portL" "$tmp/live/other.txt" 2>/dev/null | head -n 1)
 got=$(code "$other_url")
 [ "$got" = "200" ] && pass "another page still opens while four streams are held" || bad "another page still opens while four streams are held" "got $got"
 
-live_status=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" status 2>/dev/null)
+live_status=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" status 2>/dev/null)
 printf '%s' "$live_status" | grep -q "	watching	0	" \
   && pass "status reports a watching entry" \
   || bad "status reports a watching entry" "$live_status"
 
-OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" close "$live_id" >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" close "$live_id" >/dev/null 2>&1
 i=0
 while [ "$i" -lt 30 ] && ! grep -q '^event: closed' "$sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with closed" || bad "closing an entry ends its stream with closed" "$(cat "$sse")"
@@ -1303,7 +1340,7 @@ got=$(code "$live_origin/d/$live_id/?token=$live_tok")
 mkdir -p "$tmp/rt-live-idle"
 chmod 700 "$tmp/rt-live-idle"
 portI=$(free_port)
-idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
 idle_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-idle/server.json")
 i=0
 while [ "$i" -lt 80 ] && kill -0 "$idle_pid" 2>/dev/null; do
@@ -1320,7 +1357,7 @@ fi
 mkdir -p "$tmp/rt-live-hold"
 chmod 700 "$tmp/rt-live-hold"
 portH=$(free_port)
-hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portH" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" --no-open --port "$portH" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
 hold_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-hold/server.json")
 hold_id=$(id_of "$hold_url")
 hold_tok=$(printf '%s' "$hold_url" | sed 's/.*token=//')
@@ -1338,7 +1375,7 @@ i=0
 while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
 kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
 
-OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" stop >/dev/null 2>&1
 
 # --- network scope --------------------------------------------------------
 # The default is loopback-only; a LAN listener is announced where it is used,
@@ -1351,7 +1388,7 @@ local_ips=$("$bun_bin" -e 'const os = require("node:os"); const out = []; for (c
 
 loop_port=$(free_port)
 loop_prefix="http://127.0.0.1:$loop_port/f/"
-host_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$loop_port" notes.txt 2>"$tmp/host.err")
+host_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --host 127.0.0.1 --port "$loop_port" notes.txt 2>"$tmp/host.err")
 host_rc=$?
 [ "$host_rc" -eq 0 ] && pass "--host starts a daemon" || bad "--host starts a daemon" "rc=$host_rc $(cat "$tmp/host.err")"
 case $host_url in
@@ -1367,7 +1404,7 @@ else
 fi
 
 # An exported default is a preference: it never fights the daemon already up.
-env_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" env OPENX_PORT=1 OPENX_HOST=10.99.99.99 "$bun_bin" "$repo/src/main.ts" --no-open notes.txt 2>"$tmp/env.err")
+env_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" env OPENX_PORT=1 OPENX_HOST=10.99.99.99 "$cli_bin" --no-open notes.txt 2>"$tmp/env.err")
 env_rc=$?
 [ "$env_rc" -eq 0 ] && pass "exported OPENX_PORT and OPENX_HOST do not break a running daemon" \
   || bad "exported OPENX_PORT and OPENX_HOST do not break a running daemon" "rc=$env_rc $(cat "$tmp/env.err")"
@@ -1377,7 +1414,7 @@ case $env_url in
 esac
 
 # An explicit flag the loopback daemon cannot honour fails and names it.
-OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$loop_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --lan --port "$loop_port" notes.txt \
   >"$tmp/lanloop.out" 2>"$tmp/lanloop.err"
 lanloop_rc=$?
 [ "$lanloop_rc" -eq 1 ] && pass "an explicit --lan against a loopback daemon fails" \
@@ -1388,7 +1425,7 @@ grep -q "127.0.0.1:$loop_port" "$tmp/lanloop.err" && grep -q "openx stop" "$tmp/
 [ -s "$tmp/lanloop.out" ] && bad "a refused registration prints no URL" || pass "a refused registration prints no URL"
 
 other_port=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --port "$other_port" notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --port "$other_port" notes.txt \
   >"$tmp/portloop.out" 2>"$tmp/portloop.err"
 portloop_rc=$?
 [ "$portloop_rc" -eq 1 ] && pass "an explicit --port the daemon does not hold fails" \
@@ -1398,7 +1435,7 @@ grep -q "127.0.0.1:$loop_port" "$tmp/portloop.err" && grep -q "openx stop" "$tmp
   || bad "the --port conflict reports the actual bind and openx stop" "$(cat "$tmp/portloop.err")"
 
 # --host wins over --lan, and the overridden --lan takes no part in the check.
-both_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --lan notes.txt 2>"$tmp/both.err")
+both_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --host 127.0.0.1 --lan notes.txt 2>"$tmp/both.err")
 both_rc=$?
 [ "$both_rc" -eq 0 ] && pass "--host wins over --lan on a loopback daemon" \
   || bad "--host wins over --lan on a loopback daemon" "rc=$both_rc $(cat "$tmp/both.err")"
@@ -1412,7 +1449,7 @@ if [ -z "$local_ips" ]; then
   pass "no non-loopback IPv4 to exercise --lan with (skipped)"
 else
   lan_port=$(free_port)
-  lan_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$lan_port" notes.txt 2>"$tmp/lan.err")
+  lan_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open --lan --port "$lan_port" notes.txt 2>"$tmp/lan.err")
   lan_rc=$?
   [ "$lan_rc" -eq 0 ] && pass "--lan starts a daemon" || bad "--lan starts a daemon" "rc=$lan_rc $(cat "$tmp/lan.err")"
   lan_url=$(printf '%s\n' "$lan_out" | head -n 1)
@@ -1435,13 +1472,13 @@ else
     || bad "the starting invocation announces the LAN origin on stderr" "$(cat "$tmp/lan.err")"
   lan_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net/server.json")
   [ "$lan_bind" = "0.0.0.0" ] && pass "--lan records the wildcard bind" || bad "--lan records the wildcard bind" "$lan_bind"
-  lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' "$lan_url")
+  lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$lan_url")
   [ "$lan_code" = "200" ] && pass "the LAN URL serves through the interface" || bad "the LAN URL serves through the interface" "got $lan_code"
   [ "$(cat "$tmp/lan.body")" = "hello
 world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves the file bytes" "$(cat "$tmp/lan.body")"
 
   # A later registration inherits the listener and is told so.
-  lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open page.html 2>"$tmp/lan2.err")
+  lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open page.html 2>"$tmp/lan2.err")
   case $lan2_out in
     "http://$lan_host:$lan_port/f/"*) pass "a later registration inherits the LAN origin" ;;
     *) bad "a later registration inherits the LAN origin" "$lan2_out" ;;
@@ -1452,7 +1489,7 @@ world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves 
 
   # A wildcard daemon still refuses a loopback-only request, per the rule that
   # an explicit bind address must match the one in force.
-  OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$lan_port" page.html \
+  OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open --host 127.0.0.1 --port "$lan_port" page.html \
     >"$tmp/lanrefuse.out" 2>"$tmp/lanrefuse.err"
   lanrefuse_rc=$?
   [ "$lanrefuse_rc" -eq 1 ] && pass "a bind the wildcard daemon does not hold fails" \
@@ -1464,7 +1501,7 @@ world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves 
   # An explicit non-wildcard LAN bind is advertised as written.
   spec_port=$(free_port)
   spec_prefix="http://$lan_host:$spec_port/f/"
-  spec_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" --no-open --host "$lan_host" --port "$spec_port" notes.txt 2>"$tmp/spec.err")
+  spec_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net2" "$cli_bin" --no-open --host "$lan_host" --port "$spec_port" notes.txt 2>"$tmp/spec.err")
   spec_rc=$?
   [ "$spec_rc" -eq 0 ] && pass "--host binds a specific LAN address" || bad "--host binds a specific LAN address" "rc=$spec_rc $(cat "$tmp/spec.err")"
   case $spec_out in
@@ -1476,19 +1513,124 @@ world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves 
     || bad "a specific LAN bind is announced on stderr" "$(cat "$tmp/spec.err")"
   spec_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net2/server.json")
   [ "$spec_bind" = "$lan_host" ] && pass "--host records the requested bind" || bad "--host records the requested bind" "$spec_bind"
-  OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+  OPENX_RUNTIME_DIR="$tmp/rt-net2" "$cli_bin" stop >/dev/null 2>&1
 fi
 
 # IPv6 is a usage error in this version.
-OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host ::1 notes.txt \
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --host ::1 notes.txt \
   >"$tmp/v6.out" 2>"$tmp/v6.err"
 v6_rc=$?
 [ "$v6_rc" -eq 2 ] && pass "--host ::1 is a usage error" || bad "--host ::1 is a usage error" "rc=$v6_rc"
 grep -q "invalid --host" "$tmp/v6.err" && pass "the IPv6 refusal names --host" || bad "the IPv6 refusal names --host" "$(cat "$tmp/v6.err")"
 [ -s "$tmp/v6.out" ] && bad "a usage error prints nothing on stdout" || pass "a usage error prints nothing on stdout"
 
-OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
-OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" stop >/dev/null 2>&1
+
+# --- ported assertion parity ----------------------------------------------
+# The fixtures yazi-serve's regression suite used, so its labels keep their
+# meaning: the Markdown trim, a stylesheet on both request paths, the type table
+# (pdf, png, svg, mp4, zip), text sniffing on an extension no MIME table knows,
+# and a listing with modes, an empty directory and a non-ASCII name. One daemon
+# of its own, so nothing above can register these paths first.
+mkdir -p "$tmp/parity/sub" "$tmp/parity/empty" "$tmp/rt-parity"
+chmod 700 "$tmp/rt-parity"
+printf '# Parity\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n~~~js\nlet x = 1;\n~~~\n\n~~~mermaid\ngraph TD; A-->B;\n~~~\n' >"$tmp/parity/notes.md"
+printf '# Markdown Long\n' >"$tmp/parity/notes.markdown"
+printf 'body{color:red}\n' >"$tmp/parity/style.css"
+printf 'var x = 1\n' >"$tmp/parity/app.js"
+printf '<!doctype html><html><body><h1>static</h1></body></html>' >"$tmp/parity/index.html"
+printf '%%PDF-1.4\n%%fake\n' >"$tmp/parity/doc.pdf"
+printf '\211PNG\r\n\032\n' >"$tmp/parity/pic.png"
+printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>\n' >"$tmp/parity/icon.svg"
+printf 'RIFF0000' >"$tmp/parity/clip.mp4"
+printf 'PK\003\004' >"$tmp/parity/pack.zip"
+printf 'text under an extension no MIME table names\n' >"$tmp/parity/sample.zzz"
+printf 'inner\n' >"$tmp/parity/sub/inner.txt"
+printf 'h\303\251llo\n' >"$tmp/parity/报告 最终.pdf"
+
+p_port=$(free_port)
+p_origin="http://127.0.0.1:$p_port"
+p_dir_url=$(OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" --no-open --port "$p_port" "$tmp/parity" 2>/dev/null | head -n 1)
+p_dir_path=${p_dir_url%%\?*}
+p_tok=${p_dir_url##*token=}
+p_jar=$tmp/parity.jar
+req -L -c "$p_jar" -b "$p_jar" -H 'Sec-Fetch-Dest: document' -o "$tmp/p-index.html" "$p_dir_url"
+
+# the cookie the first navigation issues
+p_nav_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' "$p_dir_url" | tr -d '\r')
+case $p_nav_headers in
+  *"set-cookie: openx_$p_port="*"Path=/"*"HttpOnly"*"SameSite=Lax"*)
+    pass "cookie attributes" ;;
+  *) bad "cookie attributes" "$(printf '%s' "$p_nav_headers" | grep -i '^set-cookie:')" ;;
+esac
+
+# markdown: the trim, the token styles and the two head bits the page owns
+p_md_headers=$(req -D - -o "$tmp/p-md.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md" | tr -d '\r')
+grep -q '#d73a49' "$tmp/p-md.html" && pass "github light token css" || bad "github light token css"
+grep -q 'color-scheme: light' "$tmp/p-md.html" && pass "light only, no dark mode" || bad "light only, no dark mode"
+grep -q 'pre > code.language-mermaid' "$tmp/p-md.html" && pass "md mermaid mount selector" || bad "md mermaid mount selector"
+printf '%s' "$p_md_headers" | grep -qi "img-src 'self' data: https: http:" && pass "md diagram icon csp" || bad "md diagram icon csp" "$(printf '%s' "$p_md_headers" | grep -i content-security-policy)"
+printf '%s' "$p_md_headers" | grep -qi '^content-disposition: inline' && pass "md inline" || bad "md inline"
+p_md2=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.markdown")
+printf '%s' "$p_md2" | grep -q '<h1>Markdown Long</h1>' && pass ".markdown renders" || bad ".markdown renders"
+
+# html: the served-file policy is one exact string
+p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}index.html" | tr -d '\r')
+p_want_csp="script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'"
+printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp" && pass "inline html csp" || bad "inline html csp" "$(printf '%s' "$p_html_headers" | grep -i content-security-policy)"
+
+# a stylesheet: a subresource keeps its type, a navigation is plain text
+[ "$(code -b "$p_jar" "${p_dir_path}style.css")" = "200" ] && pass "subresource via cookie" || bad "subresource via cookie"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: style' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
+  && pass "css subresource untouched" || bad "css subresource untouched"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
+  && pass "css top-level is text" || bad "css top-level is text"
+req -D - -o /dev/null -H 'Accept: text/css,*/*;q=0.1' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
+  && pass "headerless css keeps type" || bad "headerless css keeps type"
+req -D - -o /dev/null -H 'Accept: */*' -b "$p_jar" "${p_dir_path}app.js" | grep -qi '^content-type: text/javascript' \
+  && pass "headerless js keeps type" || bad "headerless js keeps type"
+req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
+  && pass "html accept is a navigation" || bad "html accept is a navigation"
+
+# the type table, navigation by navigation
+p_pdf_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
+printf '%s' "$p_pdf_headers" | grep -qi '^content-type: application/pdf' && pass "pdf content-type" || bad "pdf content-type"
+printf '%s' "$p_pdf_headers" | grep -qi '^content-disposition: inline' && pass "pdf inline" || bad "pdf inline"
+req -I -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r' | grep -qi '^content-type: application/pdf' \
+  && pass "pdf HEAD content-type" || bad "pdf HEAD content-type"
+p_png_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
+printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png content-type" || bad "png content-type"
+printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
+req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
+  && pass "svg content-type" || bad "svg content-type"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-disposition: attachment' \
+  && pass "svg downloads" || bad "svg downloads"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
+  && pass "mp4 content-type" || bad "mp4 content-type"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" | grep -qi '^content-disposition: attachment' \
+  && pass "zip downloads" || bad "zip downloads"
+p_sniff=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sample.zzz" | tr -d '\r')
+printf '%s' "$p_sniff" | grep -qi '^content-type: text/plain' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
+  && pass "unknown ext text sniffed" || bad "unknown ext text sniffed" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
+
+# a listing: modes, children by type, an empty directory, one non-ASCII href
+p_list=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "$p_dir_path")
+printf '%s' "$p_list" | grep -q '<span class="dir">drwx' && pass "listing shows dir mode" || bad "listing shows dir mode"
+printf '%s' "$p_list" | grep -q '<span class="">-rw' && pass "listing shows file mode" || bad "listing shows file mode"
+for p_name in notes.md index.html doc.pdf; do
+  printf '%s' "$p_list" | grep -qF ">$p_name</a>" && pass "listing has $p_name" || bad "listing has $p_name"
+done
+printf '%s' "$p_list" | grep -q 'href="/d/[^"]*%E6%8A%A5' && pass "non-ascii href encoded" || bad "non-ascii href encoded"
+p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
+printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || bad "empty dir notice"
+
+# the registry has no origin-wide root, so a bare path is 404 — the successor
+# to the old "a foreign prefix still 404"
+[ "$(code "${p_origin}/notes.md?token=$p_tok")" = "404" ] && pass "foreign prefix still 404" || bad "foreign prefix still 404"
+
+OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
+
 
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]
