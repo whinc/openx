@@ -1,0 +1,111 @@
+# Glossary
+
+The words this project uses in its code, its output and its documents, with the meaning
+they carry here. Where a term also has a looser everyday sense, the entry says what it
+does *not* mean.
+
+**Advertised origin** — The base URL that printed links and `openx url` are composed from:
+`http://<host>:<port>` with no trailing slash. For a loopback bind it is the loopback
+address; for a wildcard bind it is the default-route interface's IPv4 address, resolved
+once at start-up. It is a field of `server.json`, distinct from the bind address, and it
+goes stale when the machine changes networks (a restart refreshes it).
+
+**Attach** — The `-f`/`--attach` mode. It holds an `attach` connection on the IPC socket
+while it follows the daemon log on stderr. A held attach connection counts as activity,
+so the daemon cannot idle out under a follower; Ctrl-C ends the follower and leaves the
+daemon running. "Attach" never means attaching to a page or a browser.
+
+**Banner** — The fixed bar a generated page shows when its file changes, with a Reload and
+a Dismiss button. It is deliberately not an automatic reload: the page stays where it is,
+scroll position included, until the reader acts.
+
+**Bind address** — What the HTTP listener bound to, such as `127.0.0.1` or `0.0.0.0`. It
+belongs to the daemon, not to an invocation: whoever starts the daemon decides it, and
+later invocations inherit it. See also advertised origin.
+
+**Canonical URL** — The one URL an entry is known by: `/d/<id>/` for a directory entry and
+`/f/<id>/<name>` for a file entry, on the advertised origin, with the token appended.
+Registration prints it and `openx url <id>` reprints it. A deeper URL produced by folding
+a path into a directory entry is a registration-time artefact, not that entry's canonical
+URL.
+
+**Daemon** — The single background process that owns the listener, the token, the entry
+registry, the watchers and the idle clock. One runtime directory has at most one daemon.
+It is started detached by the first invocation and never blocks a terminal.
+
+**Drift** — Committed vendored asset bytes that no longer match the build record in
+`src/assets.generated.ts` (or the pinned upstream versions). `bun scripts/vendor-assets.ts
+--check` reports drift by asset name; a CI run fails on it. Drift is about the repository,
+not about a running daemon.
+
+**Entry** — One registered absolute path plus the served root requests for it resolve
+against, an id, a watcher and a canonical URL. An entry is the unit that `status` lists,
+`url` addresses and `close` revokes. It is not a file: a directory entry covers a tree,
+and a file entry covers one file inside a root it does not own.
+
+**Entry id** — Eight base-36 characters, drawn from 41 bits of randomness (redrawn on a
+collision). It is the address of an entry in a URL. It is not a sequence number: a
+predictable prefix would let anyone holding the cookie enumerate neighbouring entries.
+
+**Entry path** — The absolute real path that was registered, as opposed to where it is
+served. For a directory entry the two are the same directory; for a file entry the entry
+path is the file and the served root is its parent. `status` prints it percent-encoded so
+a tab, space or newline in a filename cannot break the line.
+
+**Generated page** — A page openx builds itself: a rendered Markdown page or a directory
+index. Generated pages carry the event stream, the change banner and the keepalive, which
+is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
+is not a generated page — it is bytes passed through unchanged, so it is a snapshot whose
+URL lives only as long as the idle window.
+
+**Idle window** — The period with no activity after which the daemon exits, 600 s by
+default. Activity is an open event stream, a held attach connection, or an authorised
+response still being written; read-only subcommands do not reset it. `--idle 0` disables
+the exit, and `status` shows the remaining budget (`-` while no window is running).
+
+**Poll** — The fallback for a page that cannot hold a stream, either because four streams
+are already open or because the daemon declined the fifth. The page receives `event:
+poll`, closes its stream and asks `/__events/<id>?last=<n>` every 5 s instead. A poll is a
+short request, not a held connection, so it never occupies one of the four stream slots.
+
+**Registration** — The IPC `register` operation: one invocation hands the daemon a list of
+paths, the daemon validates and arms them all before publishing any, and answers with one
+URL per path. Registration is the only way an entry comes into existence.
+
+**Reuse** (and **reused path**) — Registering a path inside an existing *directory* entry's
+tree creates no new entry: the path folds into that entry and gets a deeper URL. The CLI
+notes it as `reused: <path>` on stderr, and `status` lists it as a `+` line under the entry
+that owns it. Reuse never applies to file entries, and a directory is never absorbed by a
+file entry.
+
+**Runtime directory** — The private directory holding `server.json`, the IPC socket, the
+log and the start-up lock. It is chosen from `OPENX_RUNTIME_DIR`, `$XDG_RUNTIME_DIR/openx`,
+`~/Library/Caches/openx` or `/tmp/openx-<uid>`, must be a real directory owned by the
+current uid with mode 0700, and identifies the daemon: one directory, one daemon.
+
+**Served root** — The directory a request path is resolved against, by `realpath` rather
+than by string prefix. A directory entry's served root is the directory itself; a file
+entry's served root is its parent directory, which is what makes sibling subresources in
+a Markdown document resolve — and what makes those siblings readable by name, though not
+listable.
+
+**`server.json`** (the **server record**) — The daemon's published identity: pid, start
+timestamp, bind address, advertised origin, port, token, application version and protocol
+version, plus the lock-generation nonce. It is written atomically, mode 0600, and
+cleared on a clean stop. The CLI reads it to compose URLs and to find the daemon; the
+socket is the transport, not this file.
+
+**Stream** — The server-sent-events connection at `/__events/<id>` that a visible generated
+page holds. Frames are `sync`, `change`, `replay`, `closed` and `poll`, each carrying a
+per-entry change counter. The daemon holds at most four at once.
+
+**Token** — 128 bits of OS randomness minted at daemon start, stored in `server.json` and
+appended to every printed URL. It authorises the whole origin, not one entry, and is
+traded for a cookie on the first navigation. Stopping the daemon rotates it; `close` does
+not.
+
+**Watcher state** — The `status` column saying how change detection is running for an
+entry: `watching` (`fs.watch`), `polling` (a 2 s pass over the subtree where recursive
+watching is unavailable) or `off` (no change events; the page relies on manual refresh).
+It is separate from the `missing` flag, which says the path has disappeared while the
+watcher stays armed.
