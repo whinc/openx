@@ -306,6 +306,10 @@ function serveResource(
 
   headers.set("Content-Type", decision.type);
   headers.set("Content-Disposition", contentDisposition(decision.inline, name));
+  // Bun answers a Range request against a file body with 206; advertising the
+  // capability up front lets a media player or PDF viewer seek instead of
+  // downloading the whole file first, and HEAD reports it with the same headers.
+  headers.set("Accept-Ranges", "bytes");
   if (decision.type.toLowerCase().startsWith("text/html")) headers.set("Content-Security-Policy", fileCsp());
 
   if (isHead(req)) {
