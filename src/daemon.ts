@@ -2,8 +2,19 @@
 // Every request path goes through resolvePath, and only regular files are read,
 // so no request can block the event loop.
 
-import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import {
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import {
   baseHeaders,
   contentDisposition,
@@ -16,9 +27,12 @@ import { decide, isMarkdownPath } from "./render-policy.ts";
 import {
   APP,
   FORBIDDEN_LINE,
+  MAX_STREAMS,
   PROTOCOL_VERSION,
   VERSION,
+  encodePath,
   encodeSegment,
+  eventFrame,
   entryUrlFor,
   mintNonce,
   uniqueId,
@@ -51,6 +65,18 @@ interface RegistryEntry extends Entry {
   registeredAt: string;
   /** Paths folded into this directory entry by later registrations. */
   reused: string[];
+  /** Per-entry change counter; every stream frame carries it as its id. */
+  counter: number;
+  /** Absent only while a registration is being assembled. */
+  watcher?: EntryWatcher;
+}
+
+/** One held `/__events` connection. Four at most, across every entry. */
+interface StreamSlot {
+  entryId: string;
+  /** False means the peer is gone and the slot must be dropped. */
+  send(frame: string): boolean;
+  close(): void;
 }
 
 interface State {
@@ -62,6 +88,10 @@ interface State {
   origin: string;
   port: number;
   entries: Map<string, RegistryEntry>;
+  /** Held change streams, capped at MAX_STREAMS. */
+  streams: Set<StreamSlot>;
+  /** Held attach connections (ticket 09); they keep the daemon alive. */
+  held: number;
   idleSeconds: number;
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
@@ -87,6 +117,8 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     origin: "",
     port: options.port,
     entries: new Map(),
+    streams: new Set(),
+    held: 0,
     idleSeconds: options.idle,
     lastActivity: Date.now(),
     server: null,
@@ -205,6 +237,16 @@ function handleRequest(req: Request, state: State): Response {
 
     if (url.pathname === "/") return plain("Not Found", 404);
 
+    // The change stream sits inside the auth gate like every other route, and
+    // answers a method other than GET with 405 rather than pretending to be a
+    // resource.
+    if (url.pathname.startsWith("/__events/")) {
+      if (req.method !== "GET") return plain("Method Not Allowed", 405);
+      const streamId = url.pathname.slice("/__events/".length);
+      if (!/^[0-9a-z]{8}$/.test(streamId)) return plain("Not Found", 404);
+      return serveEvents(req, state, streamId, url);
+    }
+
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
     if (!match) return plain("Not Found", 404);
     const [, , entryId, rest] = match;
@@ -301,7 +343,7 @@ function serveResource(
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, file, name);
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name);
 
   const reported = Bun.file(file).type || "";
   const bare = reported.split(";")[0]!.trim().toLowerCase();
@@ -361,14 +403,159 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
  * directory index: one nonced inline script slot, the shared generated-page
  * CSP, a known length and a body only on GET.
  */
-function serveMarkdown(req: Request, headers: Headers, file: string, name: string): Response {
+function serveMarkdown(req: Request, headers: Headers, entry: Entry, file: string, name: string): Response {
   const nonce = crypto.randomUUID();
-  const html = markdownPage({ source: readFileSync(file, "utf8"), name, nonce });
+  // The stream compares event paths against this one, so it is encoded the
+  // same way the daemon encodes the paths it sends.
+  const rel = relative(entry.root, file).split(sep).join("/");
+  const html = markdownPage({
+    source: readFileSync(file, "utf8"),
+    name,
+    nonce,
+    id: entry.id,
+    path: encodePath(rel),
+  });
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce, images: true }));
   headers.set("Content-Disposition", contentDisposition(true, name));
   headers.set("Content-Length", String(Buffer.byteLength(html)));
   return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
+
+// --- change streams -------------------------------------------------------
+
+function sseHeaders(): Headers {
+  const headers = baseHeaders();
+  headers.set("Content-Type", "text/event-stream; charset=utf-8");
+  return headers;
+}
+
+/** A complete, closed SSE response: a poll answer or a refused fifth stream. */
+function sseOnce(body: string): Response {
+  const headers = sseHeaders();
+  headers.set("Content-Length", String(Buffer.byteLength(body)));
+  return new Response(body, { status: 200, headers });
+}
+
+/**
+ * The counter a client says it has seen. The query wins over the header because
+ * a freshly constructed EventSource cannot send Last-Event-ID, so the page puts
+ * the counter in the URL; a client that only follows the SSE specification
+ * still reconnects correctly through the header.
+ */
+function requestedCounter(req: Request, url: URL, current: number): number | null {
+  const query = url.searchParams.get("last");
+  const raw = query !== null ? query : req.headers.get("last-event-id");
+  if (raw === null || raw.trim() === "") return null;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) return null;
+  return Math.min(value, current);
+}
+
+/**
+ * `GET /__events/<id>`: a held stream while a slot is free, the one-shot poll
+ * answer when the caller does not ask for SSE, and a `poll` frame followed by a
+ * close when four streams are already held.
+ */
+function serveEvents(req: Request, state: State, entryId: string, url: URL): Response {
+  const entry = state.entries.get(entryId);
+  if (!entry) return plain("Not Found", 404);
+  const last = requestedCounter(req, url, entry.counter);
+  // EventSource always asks for text/event-stream; a fetch poll does not, which
+  // is how a short request is told apart from a held one.
+  const wantsStream = (req.headers.get("accept") ?? "").includes("text/event-stream");
+
+  if (!wantsStream) {
+    let body = eventFrame("sync", entry.counter);
+    if (last !== null && last < entry.counter) body += eventFrame("replay", entry.counter);
+    return sseOnce(body);
+  }
+  if (state.streams.size >= MAX_STREAMS) return sseOnce(eventFrame("poll", entry.counter));
+  return openStream(state, entry, last);
+}
+
+function openStream(state: State, entry: RegistryEntry, last: number | null): Response {
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  let keepalive: ReturnType<typeof setInterval> | null = null;
+
+  const slot: StreamSlot = {
+    entryId: entry.id,
+    send(frame) {
+      if (closed || controller === null) return false;
+      try {
+        controller.enqueue(encoder.encode(frame));
+        return true;
+      } catch {
+        // A cancelled stream rejects the enqueue: the peer is gone.
+        return false;
+      }
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (keepalive !== null) clearInterval(keepalive);
+      keepalive = null;
+      try {
+        controller?.close();
+      } catch {}
+      controller = null;
+    },
+  };
+
+  // Counted before the stream starts so a fifth connection sees it, even though
+  // this request is still being written.
+  state.streams.add(slot);
+
+  const body = new ReadableStream<Uint8Array>({
+    start(pipe) {
+      controller = pipe;
+      // A tab that has seen nothing still needs a number to come back with.
+      slot.send(eventFrame("sync", entry.counter));
+      if (last !== null && last < entry.counter) slot.send(eventFrame("replay", entry.counter));
+      // Bun drops an idle connection after 10 s, and a failed write is itself
+      // the signal that the peer went away.
+      keepalive = setInterval(() => {
+        if (!slot.send(": keepalive\n\n")) dropStream(state, slot);
+      }, 5000);
+      keepalive.unref?.();
+    },
+    cancel() {
+      dropStream(state, slot);
+    },
+  });
+
+  return new Response(body, { status: 200, headers: sseHeaders() });
+}
+
+function dropStream(state: State, slot: StreamSlot): void {
+  if (!state.streams.has(slot)) return;
+  state.streams.delete(slot);
+  slot.close();
+  // The idle window starts when the last activity stops, whatever stopped it.
+  if (state.streams.size === 0 && state.held === 0) state.lastActivity = Date.now();
+}
+
+/** One change frame per changed path; a path the client cannot open is skipped. */
+function noteChange(state: State, entry: RegistryEntry, paths: string[]): void {
+  for (const rel of paths) {
+    entry.counter += 1;
+    const frame = eventFrame("change", entry.counter, encodePath(rel));
+    for (const slot of [...state.streams]) {
+      if (slot.entryId !== entry.id) continue;
+      if (!slot.send(frame)) dropStream(state, slot);
+    }
+  }
+}
+
+/** `close`: the entry is gone, so every page on it says so and stops listening. */
+function closeStreamsOf(state: State, entry: RegistryEntry): void {
+  for (const slot of [...state.streams]) {
+    if (slot.entryId !== entry.id) continue;
+    slot.send(eventFrame("closed", entry.counter));
+    dropStream(state, slot);
+  }
 }
 
 function readSample(file: string): Uint8Array {
@@ -498,8 +685,7 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
         id: entry.id,
         path: entry.path,
         root: entry.root,
-        // Watchers arrive with ticket 08; until then an entry is unwatched.
-        watcher: "off" as const,
+        watcher: entry.watcher?.state ?? "off",
         missing: pathMissing(entry.path),
         registeredAt: entry.registeredAt,
         reused: [...entry.reused],
@@ -532,6 +718,10 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
           unknown.push(wantedId);
           continue;
         }
+        // Tell the open pages first: the entry is going away, so a stream has
+        // to end with an answer rather than a dropped connection.
+        closeStreamsOf(state, entry);
+        entry.watcher?.close();
         state.entries.delete(wantedId);
         closed.push({ id: entry.id, path: entry.path });
       }
@@ -540,7 +730,8 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
       const stillServed = closed
         .map(({ id, path }) => ({ id, path, by: idsCovering(state, path) }))
         .filter(({ by }) => by.length > 0);
-      state.lastActivity = Date.now();
+      // A close is not activity. Closing the last stream does end activity, and
+      // dropStream anchors the window at that moment.
       return reply(true, { data: { closed, unknown, stillServed } });
     }
     case "set-idle": {
@@ -606,7 +797,15 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
       root: dir ? path : dirname(path),
       registeredAt: new Date().toISOString(),
       reused: [],
+      counter: 0,
     };
+    // A directory entry watches its subtree, a file entry its parent; both
+    // report paths relative to the served root.
+    entry.watcher = createEntryWatcher({
+      root: entry.root,
+      path: entry.path,
+      onChange: (paths) => noteChange(state, entry, paths),
+    });
     state.entries.set(entry.id, entry);
     return describe(state, entry, path, false, dir);
   });
@@ -654,16 +853,275 @@ function idsCovering(state: State, path: string): string[] {
   return ids;
 }
 
+// --- watchers -------------------------------------------------------------
+//
+// A watcher watches a directory, never a file inode: an editor that saves by
+// writing a temporary file and renaming it over the target never touches the
+// old inode. A directory entry watches its own subtree recursively; a file
+// entry watches its parent and keeps the one name it serves. Where recursive
+// watching is unavailable the entry degrades to a scan of the tree every two
+// seconds, and where even that fails it is left `off`.
+
+export interface WatchHandle {
+  close(): void;
+  onError?(handler: () => void): void;
+}
+
+/** The two capabilities a watcher needs, so both failure branches are testable. */
+export interface WatchBackend {
+  watch(dir: string, recursive: boolean, listener: (filename: string | null) => void): WatchHandle;
+  /** Relative path to a change signature for everything under `root`. */
+  scan(root: string): Map<string, string>;
+}
+
+export interface EntryWatcher {
+  readonly state: WatcherState;
+  close(): void;
+}
+
+export interface WatcherOptions {
+  /** The entry's served root. */
+  root: string;
+  /** The registered path: equal to root for a directory entry. */
+  path: string;
+  onChange: (paths: string[]) => void;
+  backend?: WatchBackend;
+  debounceMs?: number;
+  pollMs?: number;
+  /** Existence check used to drop a temporary name that a rename already replaced. */
+  exists?: (rel: string) => boolean;
+}
+
+const WATCH_DEBOUNCE_MS = 250;
+const WATCH_POLL_MS = 2_000;
+
+const fsBackend: WatchBackend = {
+  watch(dir, recursive, listener) {
+    const watcher = watch(dir, { recursive }, (_event, filename) =>
+      listener(typeof filename === "string" ? filename : null),
+    );
+    return {
+      close: () => watcher.close(),
+      onError: (handler) => {
+        watcher.on("error", handler);
+      },
+    };
+  },
+  scan(root) {
+    const signatures = new Map<string, string>();
+    const walk = (dir: string, prefix: string): void => {
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        // A deleted root is not a failure: polling must survive it so a
+        // recreated root is noticed again.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+      for (const entry of entries) {
+        const rel = prefix ? prefix + "/" + entry.name : entry.name;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          signatures.set(rel, "d");
+          walk(full, rel);
+          continue;
+        }
+        try {
+          const stat = statSync(full);
+          signatures.set(rel, `f:${stat.size}:${stat.mtimeMs}`);
+        } catch {
+          signatures.set(rel, "f:?");
+        }
+      }
+    };
+    walk(root, "");
+    return signatures;
+  },
+};
+
+/**
+ * Watches one entry and calls `onChange` with paths relative to the served
+ * root. Events are debounced per entry; a temporary name that no longer exists
+ * when the burst is flushed is dropped, so an atomic save reports only the file
+ * a reader can actually open.
+ */
+export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
+  const backend = options.backend ?? fsBackend;
+  const isFile = options.path !== options.root;
+  const only = isFile ? basename(options.path) : null;
+  const debounceMs = options.debounceMs ?? WATCH_DEBOUNCE_MS;
+  const pollMs = options.pollMs ?? WATCH_POLL_MS;
+  const exists =
+    options.exists ??
+    ((rel: string) => {
+      try {
+        statSync(rel ? join(options.root, rel) : options.root);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+
+  let current: WatcherState = "off";
+  let handle: WatchHandle | null = null;
+  let parentHandle: WatchHandle | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastScan: Map<string, string> | null = null;
+  const pending = new Set<string>();
+  let closed = false;
+
+  const relevant = (rel: string): boolean => only === null || rel === only;
+
+  function queue(rel: string): void {
+    if (closed) return;
+    const normalized = rel.split("\\").join("/");
+    if (!relevant(normalized)) return;
+    pending.add(normalized);
+    if (flushTimer === null) flushTimer = setTimeout(flush, debounceMs);
+  }
+
+  function flush(): void {
+    flushTimer = null;
+    if (pending.size === 0) return;
+    const paths = [...pending];
+    pending.clear();
+    const kept = paths.filter((rel) => exists(rel));
+    // Nothing in the burst survived: it was a deletion, and that still matters.
+    const report = kept.length > 0 ? kept : paths;
+    if (report.length > 0) options.onChange(report);
+  }
+
+  function stopWatching(): void {
+    for (const watcher of [handle, parentHandle]) {
+      try {
+        watcher?.close();
+      } catch {}
+    }
+    handle = null;
+    parentHandle = null;
+  }
+
+  function stopPolling(): void {
+    if (pollTimer !== null) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  function startPolling(): void {
+    stopWatching();
+    stopPolling();
+    lastScan = null;
+    try {
+      lastScan = backend.scan(options.root);
+    } catch {
+      current = "off";
+      return;
+    }
+    current = "polling";
+    pollTimer = setInterval(pollOnce, pollMs);
+    pollTimer.unref?.();
+  }
+
+  function pollOnce(): void {
+    let next: Map<string, string>;
+    try {
+      next = backend.scan(options.root);
+    } catch {
+      stopPolling();
+      current = "off";
+      return;
+    }
+    const previous = lastScan;
+    lastScan = next;
+    if (!previous) return;
+    for (const [rel, signature] of next) {
+      if (previous.get(rel) !== signature) queue(rel);
+    }
+    for (const rel of previous.keys()) {
+      if (!next.has(rel)) queue(rel);
+    }
+  }
+
+  function armSubtree(): boolean {
+    try {
+      handle = backend.watch(options.root, true, (filename) => queue(filename ?? ""));
+      handle.onError?.(() => startPolling());
+      current = "watching";
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (isFile) {
+    stopWatching();
+    try {
+      handle = backend.watch(options.root, false, (filename) => queue(filename ?? ""));
+      handle.onError?.(() => startPolling());
+      current = "watching";
+    } catch {
+      startPolling();
+    }
+  } else if (!armSubtree()) {
+    startPolling();
+  } else {
+    // A directory entry also watches its parent: inotify loses the watch with
+    // the directory itself, so only the parent can report a recreated root.
+    const parent = dirname(options.root);
+    if (parent !== options.root) {
+      try {
+        parentHandle = backend.watch(parent, false, (filename) => {
+          if (filename !== null && filename !== basename(options.root)) return;
+          // The root moved or came back: a fresh recursive watch is the only
+          // way to follow the new inode.
+          stopWatching();
+          if (!armSubtree()) startPolling();
+          queue("");
+        });
+      } catch {
+        // Losing the parent watch costs crash recovery, not the subtree watch.
+      }
+    }
+  }
+
+  return {
+    get state() {
+      return current;
+    },
+    close() {
+      closed = true;
+      stopWatching();
+      stopPolling();
+      if (flushTimer !== null) clearTimeout(flushTimer);
+      flushTimer = null;
+      pending.clear();
+    },
+  };
+}
+
 // --- lifetime -------------------------------------------------------------
 
 function tickIdle(state: State, options: DaemonOptions): void {
   if (state.idleSeconds <= 0) return;
+  // A held stream or attach connection is activity; while one is open the
+  // window does not run at all, and dropStream anchors it when they end.
+  if (state.streams.size > 0 || state.held > 0) return;
+  // An authorised response still being written counts too, which is what keeps
+  // a long download from being cut off. Bun reports it as a pending request, so
+  // it is rolled forward here and the window starts when it finishes.
+  if (state.server !== null && state.server.pendingRequests > 0) {
+    state.lastActivity = Date.now();
+    return;
+  }
   if (Date.now() - state.lastActivity < state.idleSeconds * 1000) return;
   log(state, "idle window elapsed; exiting");
   stop(state, options);
 }
 
 function stop(state: State, options: DaemonOptions): void {
+  for (const entry of state.entries.values()) entry.watcher?.close();
+  for (const slot of [...state.streams]) dropStream(state, slot);
   try {
     state.listener?.stop(true);
   } catch {}

@@ -888,5 +888,160 @@ stop_rc=$?
 sleep 0.3
 kill -0 "$fake_pid" 2>/dev/null && bad "stop ended the mismatched daemon" || pass "stop ended the mismatched daemon"
 
+# --- live reload ----------------------------------------------------------
+# A tree of its own, so these registrations start cold and the watcher is the
+# only thing under test.
+mkdir -p "$tmp/live/sub" "$tmp/rt-live"
+chmod 700 "$tmp/rt-live"
+printf '# live\n' >"$tmp/live/doc.md"
+printf 'one\n' >"$tmp/live/sub/b.txt"
+portL=$(free_port)
+live_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portL" "$tmp/live" 2>"$tmp/live.err" | head -n 1)
+live_id=$(id_of "$live_url")
+live_tok=$(printf '%s' "$live_url" | sed 's/.*token=//')
+live_origin="http://127.0.0.1:$portL"
+sse="$tmp/sse-live"
+: >"$sse"
+
+sse_open() {  # file [last]
+  if [ "$#" -ge 2 ]; then
+    curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+      "$live_origin/__events/$live_id?token=$live_tok&last=$2" >"$1" &
+  else
+    curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+      "$live_origin/__events/$live_id?token=$live_tok" >"$1" &
+  fi
+  extra_pids="$extra_pids $!"
+}
+
+changes_in() {
+  n=$(grep -c '^event: change' "$1" 2>/dev/null) || n=0
+  [ -n "$n" ] || n=0
+  printf '%s' "$n"
+}
+
+wait_changes() {  # file count tries
+  i=0
+  while [ "$i" -lt "$3" ]; do
+    [ "$(changes_in "$1")" -ge "$2" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+got=$(code "$live_origin/__events/$live_id")
+[ "$got" = "403" ] && pass "a stream without a token is 403" || bad "a stream without a token is 403" "got $got"
+got=$(code -X POST "$live_origin/__events/$live_id?token=$live_tok")
+[ "$got" = "405" ] && pass "a stream method other than GET is 405" || bad "a stream method other than GET is 405" "got $got"
+got=$(code "$live_origin/__events/zzzzzzzz?token=$live_tok")
+[ "$got" = "404" ] && pass "a stream for an unknown id is 404" || bad "a stream for an unknown id is 404" "got $got"
+
+sse_open "$sse"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '^event: sync' "$sse" && pass "a stream opens with a sync" || bad "a stream opens with a sync" "$(cat "$sse")"
+grep -q '^id: 0' "$sse" && pass "the sync carries the current counter" || bad "the sync carries the current counter" "$(cat "$sse")"
+
+printf 'two\n' >>"$tmp/live/sub/b.txt"
+wait_changes "$sse" 1 30 && pass "a direct write raises a change" || bad "a direct write raises a change" "$(cat "$sse")"
+grep -q '"path":"sub/b.txt"' "$sse" && pass "the change names the path relative to the root" || bad "the change names the path relative to the root" "$(cat "$sse")"
+
+printf 'three\n' >"$tmp/live/sub/.atomic"
+mv "$tmp/live/sub/.atomic" "$tmp/live/sub/b.txt"
+wait_changes "$sse" 2 30 && pass "an atomic rename-over raises a change" || bad "an atomic rename-over raises a change" "$(cat "$sse")"
+grep -q 'atomic' "$sse" && bad "the temporary name is not reported" "$(grep atomic "$sse" | head -n 1)" || pass "the temporary name is not reported"
+
+printf 'four\n' >>"$tmp/live/sub/b.txt"
+printf 'five\n' >>"$tmp/live/sub/b.txt"
+sleep 1
+if [ "$(changes_in "$sse")" -eq 3 ]; then
+  pass "two touches inside one debounce window raise one change"
+else
+  bad "two touches inside one debounce window raise one change" "count=$(changes_in "$sse")"
+fi
+
+body=$(curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token=$live_tok&last=0")
+printf '%s' "$body" | grep -q '^event: sync' && printf '%s' "$body" | grep -q '^event: replay' \
+  && pass "a stale last is answered with sync and one replay" \
+  || bad "a stale last is answered with sync and one replay" "$body"
+[ "$(printf '%s' "$body" | grep -c '^event: replay')" -eq 1 ] \
+  && pass "only one replay answers a stale last" \
+  || bad "only one replay answers a stale last" "$body"
+
+body=$(curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token=$live_tok")
+if printf '%s' "$body" | grep -q '^event: sync' && ! printf '%s' "$body" | grep -q '^event: replay'; then
+  pass "a reconnect without last replays nothing"
+else
+  bad "a reconnect without last replays nothing" "$body"
+fi
+
+# already holding one stream; three more fill the four slots
+for n in 2 3 4; do sse_open "$tmp/sse-extra-$n"; done
+sleep 0.5
+fifth=$(curl -sS --noproxy '*' --max-time 3 -H 'Accept: text/event-stream' "$live_origin/__events/$live_id?token=$live_tok")
+printf '%s' "$fifth" | grep -q '^event: poll' && pass "a fifth stream is answered with poll" || bad "a fifth stream is answered with poll" "$fifth"
+printf '%s' "$fifth" | grep -q '^event: change' && bad "the poll answer carries no change" || pass "the poll answer carries no change"
+
+body=$(curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token=$live_tok&last=0")
+printf '%s' "$body" | grep -q '^event: sync' && pass "a poll request is answered with sync and closed" || bad "a poll request is answered with sync and closed" "$body"
+
+printf 'other\n' >"$tmp/live/other.txt"
+other_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portL" "$tmp/live/other.txt" 2>/dev/null | head -n 1)
+got=$(code "$other_url")
+[ "$got" = "200" ] && pass "another page still opens while four streams are held" || bad "another page still opens while four streams are held" "got $got"
+
+live_status=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" status 2>/dev/null)
+printf '%s' "$live_status" | grep -q "	watching	0	" \
+  && pass "status reports a watching entry" \
+  || bad "status reports a watching entry" "$live_status"
+
+OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" close "$live_id" >/dev/null 2>&1
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: closed' "$sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with closed" || bad "closing an entry ends its stream with closed" "$(cat "$sse")"
+got=$(code "$live_origin/d/$live_id/?token=$live_tok")
+[ "$got" = "404" ] && pass "a closed entry is 404" || bad "a closed entry is 404" "got $got"
+
+# --- idle with streams ----------------------------------------------------
+mkdir -p "$tmp/rt-live-idle"
+chmod 700 "$tmp/rt-live-idle"
+portI=$(free_port)
+idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+idle_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-idle/server.json")
+i=0
+while [ "$i" -lt 80 ] && kill -0 "$idle_pid" 2>/dev/null; do
+  curl -sS --noproxy '*' --max-time 1 "http://127.0.0.1:$portI/f/00000000/x?token=wrong" >/dev/null 2>&1
+  sleep 0.3
+  i=$((i + 1))
+done
+if kill -0 "$idle_pid" 2>/dev/null; then
+  bad "an unauthorised request does not reset the idle budget"
+else
+  pass "an unauthorised request does not reset the idle budget"
+fi
+
+mkdir -p "$tmp/rt-live-hold"
+chmod 700 "$tmp/rt-live-hold"
+portH=$(free_port)
+hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$bun_bin" "$repo/src/main.ts" --no-open --port "$portH" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+hold_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-hold/server.json")
+hold_id=$(id_of "$hold_url")
+hold_tok=$(printf '%s' "$hold_url" | sed 's/.*token=//')
+hold_sse="$tmp/sse-hold"
+curl -sS --noproxy '*' -N --max-time 30 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$portH/__events/$hold_id?token=$hold_tok" >"$hold_sse" &
+hold_curl=$!
+extra_pids="$extra_pids $hold_curl"
+sleep 3.5
+kill -0 "$hold_pid" 2>/dev/null && pass "a held stream keeps the daemon past the idle window" || bad "a held stream keeps the daemon past the idle window"
+kill "$hold_curl" 2>/dev/null
+sleep 1.2
+kill -0 "$hold_pid" 2>/dev/null && pass "closing the last stream leaves a full idle window" || bad "closing the last stream leaves a full idle window"
+i=0
+while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
+kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
+
+OPENX_RUNTIME_DIR="$tmp/rt-live" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]

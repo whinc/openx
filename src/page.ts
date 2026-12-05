@@ -3,8 +3,8 @@
 // pages built on it - a directory index and a rendered Markdown document.
 
 import { readdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { canonicalPath } from "./shared.ts";
+import { dirname, join, relative } from "node:path";
+import { canonicalPath, encodePath } from "./shared.ts";
 
 export const FILE_CSP =
   "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
@@ -85,6 +85,15 @@ pre.listing a.dir { color: #0969da; font-weight: 600; }
 pre.listing a:hover { text-decoration: underline; }
 pre.listing .hid { opacity: .55; }
 p.empty { color: #59636e; }
+/* the change banner: fixed, so a notice never moves the document */
+#openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
+  display: none; gap: 12px; align-items: center; justify-content: center;
+  padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
+  color: #24292e; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+#openx-banner.show { display: flex; }
+#openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
+  border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
+#openx-banner button:hover { background: #fffdf0; }
 `;
 
 export interface PageCspOptions {
@@ -119,6 +128,284 @@ export function escapeHtml(value: string): string {
   );
 }
 
+
+export interface StreamScriptInput {
+  /** The entry the page belongs to. */
+  id: string;
+  /** The page's own path relative to the served root, percent-encoded. */
+  path: string;
+  /** A directory index hears everything under `path`; a document only its subtree and ancestors. */
+  index: boolean;
+}
+
+/**
+ * The change-stream client both generated pages share: a fixed banner, no
+ * automatic reload, a visibility gate that releases the stream while the tab is
+ * hidden, a probe that separates expired / gone / unreachable, and a 5 s poll
+ * fallback when the daemon already holds its four streams.
+ */
+export function streamScript({ id, path, index }: StreamScriptInput): string {
+  return CLIENT_CODE.replace("__ID__", JSON.stringify(id))
+    .replace("__DOC__", JSON.stringify(path))
+    .replace("__INDEX__", index ? "true" : "false");
+}
+
+const CLIENT_CODE = String.raw`(function () {
+  var ID = __ID__, DOC = __DOC__, INDEX = __INDEX__;
+  var counter = 0, seen = false, stream = null, pollTimer = null, polling = false;
+  var finished = false, declined = false;
+  var bar = null, message = null, reload = null;
+
+  function make(tag, text) {
+    var node = document.createElement(tag);
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  // A dismissed banner stays down until the next event; a change never reloads
+  // the page by itself.
+  function show(text, canReload) {
+    message.textContent = text;
+    reload.style.display = canReload ? "" : "none";
+    bar.classList.add("show");
+  }
+
+  function build() {
+    bar = make("div", "");
+    bar.id = "openx-banner";
+    bar.setAttribute("role", "status");
+    bar.setAttribute("aria-live", "polite");
+    message = make("span", "");
+    reload = make("button", "Reload");
+    reload.type = "button";
+    reload.addEventListener("click", function () {
+      try {
+        sessionStorage.setItem("openx-scroll:" + location.pathname, String(window.scrollY));
+      } catch (error) {}
+      location.reload();
+    });
+    var dismiss = make("button", "Dismiss");
+    dismiss.type = "button";
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.addEventListener("click", function () {
+      bar.classList.remove("show");
+    });
+    bar.appendChild(message);
+    bar.appendChild(reload);
+    bar.appendChild(dismiss);
+    document.body.insertBefore(bar, document.body.firstChild);
+    // A reload keeps the reader where they were: the position was saved on the
+    // way into the reload, and is restored here on the way out.
+    try {
+      var saved = sessionStorage.getItem("openx-scroll:" + location.pathname);
+      if (saved !== null) window.scrollTo(0, Number(saved));
+      sessionStorage.removeItem("openx-scroll:" + location.pathname);
+    } catch (error) {}
+  }
+
+  // A document hears about itself and its ancestors; a directory index hears
+  // about everything under the directory it lists. An empty path is the entry
+  // root, which concerns every page in it.
+  function concerns(path) {
+    if (path === "" || path === DOC) return true;
+    if (DOC === "") return true;
+    if (path.indexOf(DOC + "/") === 0) return true;
+    return !INDEX && DOC.indexOf(path + "/") === 0;
+  }
+
+  function counted(event) {
+    seen = true;
+    var id = Number(event.lastEventId);
+    if (!isNaN(id) && id > counter) counter = id;
+  }
+
+  function closeStream() {
+    if (stream === null) return;
+    var closing = stream;
+    stream = null;
+    try {
+      closing.close();
+    } catch (error) {}
+  }
+
+  function change(event) {
+    counted(event);
+    var payload = {};
+    try {
+      payload = JSON.parse(event.data || "{}");
+    } catch (error) {}
+    if (typeof payload.path !== "string") return;
+    if (concerns(payload.path)) show("File changed ·", true);
+  }
+
+  function replay(event) {
+    counted(event);
+    show("File changed ·", true);
+  }
+
+  function closed(event) {
+    counted(event);
+    finished = true;
+    closeStream();
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = null;
+    show("Entry closed", false);
+  }
+
+  // The daemon declined a fifth stream: stop holding one, ignore the error the
+  // close would otherwise look like, and fall back to a short request.
+  function poll(event) {
+    counted(event);
+    // Closing an EventSource raises no error, but if one arrives it belongs to
+    // a stream the daemon declined, not to a stream that failed.
+    declined = true;
+    closeStream();
+    polling = true;
+    schedule(0);
+  }
+
+  function failed() {
+    if (declined) {
+      declined = false;
+      return;
+    }
+    closeStream();
+    if (finished) return;
+    probe();
+  }
+
+  // A dropped stream is ambiguous: the daemon may be gone, the tab may have
+  // been asleep, or the token may be stale. One probe with a 3 s timeout tells
+  // the three apart, and the answer decides the state the reader sees.
+  function probe() {
+    var done = false;
+    var timer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      show("server stopped · re-run the openx command", false);
+    }, 3000);
+    fetch(location.href, { cache: "no-store", credentials: "same-origin", redirect: "follow" })
+      .then(function (response) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (response.status === 403) {
+          finished = true;
+          show("URL expired · re-run the openx command", false);
+          return;
+        }
+        if (response.status === 404) {
+          finished = true;
+          show("no longer served", false);
+          return;
+        }
+        if (response.ok || (response.status >= 300 && response.status < 400)) {
+          connect();
+          return;
+        }
+        show("server stopped · re-run the openx command", false);
+      })
+      .catch(function () {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        show("server stopped · re-run the openx command", false);
+      });
+  }
+
+  function schedule(delay) {
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollOnce, delay === undefined ? 5000 : delay);
+  }
+
+  function pollOnce() {
+    pollTimer = null;
+    if (finished || document.visibilityState !== "visible") return;
+    fetch("/__events/" + ID + "?last=" + counter, {
+      cache: "no-store",
+      credentials: "same-origin",
+    })
+      .then(function (response) {
+        if (response.status === 403) {
+          finished = true;
+          show("URL expired · re-run the openx command", false);
+          return null;
+        }
+        if (response.status === 404) {
+          finished = true;
+          show("no longer served", false);
+          return null;
+        }
+        if (!response.ok) {
+          show("server stopped · re-run the openx command", false);
+          return null;
+        }
+        return response.text();
+      })
+      .then(function (body) {
+        if (body === null || body === undefined) return;
+        var seen = -1;
+        var idPattern = /(?:^|\n)id: (\d+)/g;
+        var hit;
+        while ((hit = idPattern.exec(body)) !== null) seen = Number(hit[1]);
+        if (seen > counter) counter = seen;
+        if (/(?:^|\n)event: replay/.test(body)) show("File changed ·", true);
+        if (/(?:^|\n)event: closed/.test(body)) {
+          finished = true;
+          closeStream();
+          show("Entry closed", false);
+          return;
+        }
+        schedule(5000);
+      })
+      .catch(function () {
+        if (!finished) show("server stopped · re-run the openx command", false);
+      });
+  }
+
+  // A freshly constructed EventSource cannot send Last-Event-ID, so the counter
+  // it had seen travels in the query string.
+  function connect() {
+    if (finished || document.visibilityState !== "visible") return;
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = null;
+    closeStream();
+    polling = false;
+    // The first connection has seen nothing, so it sends no counter: a replay
+    // would raise a banner over content that was just rendered. Every later
+    // connection carries the last id it saw, because a fresh EventSource
+    // cannot send Last-Event-ID.
+    var query = seen ? "?last=" + counter : "";
+    stream = new EventSource("/__events/" + ID + query);
+    stream.addEventListener("sync", counted);
+    stream.addEventListener("change", change);
+    stream.addEventListener("replay", replay);
+    stream.addEventListener("closed", closed);
+    stream.addEventListener("poll", poll);
+    stream.addEventListener("error", failed);
+  }
+
+  // Hiding the tab releases the stream, which is what lets an idle daemon exit;
+  // showing it again reconnects carrying the last counter it saw.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+      if (!finished) connect();
+      return;
+    }
+    closeStream();
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = null;
+  });
+
+  function boot() {
+    build();
+    connect();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();`;
+
 export interface GeneratedPageInput {
   title: string;
   /** Page content, placed inside <main>. Built by the caller, already escaped. */
@@ -129,6 +416,8 @@ export interface GeneratedPageInput {
    * through it and ticket 08 opens the change stream through it.
    */
   nonce?: string;
+  /** The body of that script. Without a nonce the slot is omitted. */
+  script?: string;
 }
 
 /**
@@ -136,13 +425,14 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
-export function generatedPage({ title, body, nonce }: GeneratedPageInput): string {
+export function generatedPage({ title, body, nonce, script }: GeneratedPageInput): string {
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
-    nonce ? `<script nonce="${escapeHtml(nonce)}"></script>` : "",
-    `</head><body><main>${body}</main></body></html>`,
+    `</head><body><main>${body}</main>`,
+    nonce ? `<script nonce="${escapeHtml(nonce)}">${script ?? ""}</script>` : "",
+    "</body></html>",
   ].join("");
 }
 
@@ -152,6 +442,10 @@ export interface MarkdownPageInput {
   /** The file name, used as the title when the document has no heading. */
   name: string;
   nonce: string;
+  /** The entry the document is served under; without it there is no stream. */
+  id?: string;
+  /** The document's path relative to the served root, percent-encoded. */
+  path?: string;
 }
 
 /**
@@ -159,11 +453,12 @@ export interface MarkdownPageInput {
  * escaped and every URL attribute passes the allowlist, because a .md file is
  * untrusted content that shares the daemon's origin and its token cookie.
  */
-export function markdownPage({ source, name, nonce }: MarkdownPageInput): string {
+export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
   const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(source);
   const title = heading ? heading[1]!.trim() : name;
   const body = sanitizeHtml(Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true }));
-  return generatedPage({ title, body, nonce });
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : undefined;
+  return generatedPage({ title, body, nonce, script });
 }
 
 export function baseHeaders(): Headers {
@@ -299,5 +594,14 @@ export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): str
     (listing.length ? '<pre class="listing">' + listing.map(renderRow).join("\n") + "</pre>" : "") +
     (rows.length === 0 ? '<p class="empty">empty</p>' : "");
 
-  return generatedPage({ title: dir, body: `<h1 class="path">${escapeHtml(dir)}</h1>${body}`, nonce });
+  // A document's stream ignores events elsewhere; an index hears its whole
+  // listing, which for the entry's root is the whole entry.
+  const rel = dir === root ? "" : relative(root, dir).split("\\").join("/");
+  const script = streamScript({ id, path: encodePath(rel), index: true });
+  return generatedPage({
+    title: dir,
+    body: `<h1 class="path">${escapeHtml(dir)}</h1>${body}`,
+    nonce,
+    script,
+  });
 }
