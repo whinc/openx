@@ -19,9 +19,9 @@ import {
   PROTOCOL_VERSION,
   VERSION,
   encodeSegment,
-  entryUrl,
-  id as newId,
+  entryUrlFor,
   mintNonce,
+  uniqueId,
   parseEnvelopes,
   prepareRuntimeDir,
   procStartTime,
@@ -46,14 +46,22 @@ export interface DaemonOptions {
   idle: number;
 }
 
+interface RegistryEntry extends Entry {
+  /** RFC 3339 UTC. */
+  registeredAt: string;
+  /** Paths folded into this directory entry by later registrations. */
+  reused: string[];
+}
+
 interface State {
+  startedAt: number;
   token: string;
   /** The lock generation this process owns; server.json carries the same value. */
   nonce: string;
   bind: string;
   origin: string;
   port: number;
-  entries: Map<string, Entry>;
+  entries: Map<string, RegistryEntry>;
   idleSeconds: number;
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
@@ -72,6 +80,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   // into server.json so a waiter can tell this daemon from a stranger.
   const nonce = readLockHolder(options.paths.lock)?.nonce ?? process.env.OPENX_LOCK_NONCE ?? mintNonce();
   const state: State = {
+    startedAt: Date.now(),
     token: mintToken(),
     nonce,
     bind: options.host,
@@ -479,6 +488,61 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
       }
       return register(state, wanted as string[], reply);
     }
+    case "status": {
+      const now = Date.now();
+      const remaining =
+        state.idleSeconds > 0
+          ? Math.max(0, Math.ceil((state.lastActivity + state.idleSeconds * 1000 - now) / 1000))
+          : null;
+      const entries = [...state.entries.values()].map((entry) => ({
+        id: entry.id,
+        path: entry.path,
+        root: entry.root,
+        // Watchers arrive with ticket 08; until then an entry is unwatched.
+        watcher: "off" as const,
+        missing: pathMissing(entry.path),
+        registeredAt: entry.registeredAt,
+        reused: [...entry.reused],
+      }));
+      return reply(true, {
+        data: {
+          app: APP,
+          version: VERSION,
+          pid: process.pid,
+          origin: state.origin,
+          bind: state.bind,
+          port: state.port,
+          uptime: Math.floor((now - state.startedAt) / 1000),
+          idle: state.idleSeconds,
+          remaining,
+          entries,
+        },
+      });
+    }
+    case "close": {
+      const wanted = (envelope.data as { ids?: unknown } | undefined)?.ids;
+      if (!Array.isArray(wanted) || wanted.some((candidate) => typeof candidate !== "string")) {
+        return reply(false, { error: "close needs an ids array" });
+      }
+      const closed: { id: string; path: string }[] = [];
+      const unknown: string[] = [];
+      for (const wantedId of wanted as string[]) {
+        const entry = state.entries.get(wantedId);
+        if (!entry) {
+          unknown.push(wantedId);
+          continue;
+        }
+        state.entries.delete(wantedId);
+        closed.push({ id: entry.id, path: entry.path });
+      }
+      // A path another entry still covers is not gone; say so instead of
+      // implying the close revoked it everywhere.
+      const stillServed = closed
+        .map(({ id, path }) => ({ id, path, by: idsCovering(state, path) }))
+        .filter(({ by }) => by.length > 0);
+      state.lastActivity = Date.now();
+      return reply(true, { data: { closed, unknown, stillServed } });
+    }
     case "set-idle": {
       const seconds = (envelope.data as { seconds?: unknown } | undefined)?.seconds;
       if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0) {
@@ -496,10 +560,17 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
   }
 }
 
+/**
+ * Six registration rules, first match wins: an exact entry path returns that
+ * entry; a path inside an existing directory entry's tree is folded into it
+ * (and listed as a reused path) without becoming an entry; everything else —
+ * a sibling of a file entry, a directory inside a file entry's tree, a parent
+ * of existing entries — gets an entry of its own. File entries never absorb.
+ */
 function register(state: State, wanted: string[], reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope): Envelope {
   // Validate the whole batch and arm nothing until every path is acceptable: a
   // half-registered batch must never be observable.
-  const resolved: { path: string; root: string }[] = [];
+  const resolved: { path: string; dir: boolean }[] = [];
   for (const given of wanted) {
     let real: string;
     try {
@@ -516,25 +587,71 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
     if (!stat.isFile() && !stat.isDirectory()) {
       return reply(false, { error: `not a regular file or directory: ${given}` });
     }
-    resolved.push({ path: real, root: stat.isDirectory() ? real : dirname(real) });
+    resolved.push({ path: real, dir: stat.isDirectory() });
   }
 
-  const replied = resolved.map(({ path, root }) => {
+  const replied = resolved.map(({ path, dir }) => {
     const existing = [...state.entries.values()].find((entry) => entry.path === path);
-    if (existing) return describe(state, existing);
-    let entryId = newId();
-    while (state.entries.has(entryId)) entryId = newId();
-    const entry: Entry = { id: entryId, path, root };
+    if (existing) return describe(state, existing, path, false, dir);
+
+    const container = directoryEntryContaining(state, path);
+    if (container) {
+      if (!container.reused.includes(path)) container.reused.push(path);
+      return describe(state, container, path, true, dir);
+    }
+
+    const entry: RegistryEntry = {
+      id: uniqueId((candidate) => state.entries.has(candidate)),
+      path,
+      root: dir ? path : dirname(path),
+      registeredAt: new Date().toISOString(),
+      reused: [],
+    };
     state.entries.set(entry.id, entry);
-    return describe(state, entry);
+    return describe(state, entry, path, false, dir);
   });
 
   state.lastActivity = Date.now();
   return reply(true, { data: { entries: replied } });
 }
 
-function describe(state: State, entry: Entry) {
-  return { id: entry.id, path: entry.path, url: entryUrl(state.origin, entry, state.token) };
+/** The deepest directory entry whose tree strictly contains `path`. */
+function directoryEntryContaining(state: State, path: string): RegistryEntry | undefined {
+  let best: RegistryEntry | undefined;
+  for (const entry of state.entries.values()) {
+    if (entry.path !== entry.root) continue;
+    if (!path.startsWith(entry.root + sep)) continue;
+    if (!best || entry.root.length > best.root.length) best = entry;
+  }
+  return best;
+}
+
+function describe(state: State, entry: RegistryEntry, target: string, reused: boolean, dir: boolean) {
+  let url = entryUrlFor(state.origin, entry, target, state.token);
+  // A directory is always linked with a trailing slash, reused paths included.
+  if (dir && !url.includes("/?token=")) url = url.replace("?token=", "/?token=");
+  return { id: entry.id, path: target, url, ...(reused ? { reused: true } : {}) };
+}
+
+/** A vanished or unreadable path sets the flag; the watcher stays as it was. */
+function pathMissing(path: string): boolean {
+  try {
+    statSync(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** The ids of the entries that still serve `path`, directly or via a tree. */
+function idsCovering(state: State, path: string): string[] {
+  const ids: string[] = [];
+  for (const entry of state.entries.values()) {
+    const direct = entry.path === path;
+    const inTree = entry.path === entry.root && path.startsWith(entry.root + sep);
+    if (direct || inTree) ids.push(entry.id);
+  }
+  return ids;
 }
 
 // --- lifetime -------------------------------------------------------------

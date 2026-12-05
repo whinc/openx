@@ -256,6 +256,179 @@ got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree/")
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree")
 [ "$got" = "404" ] && pass "a directory under a file entry does not index" || bad "a directory under a file entry does not index" "got $got"
 
+# --- entry registry -------------------------------------------------------
+# A tree outside every earlier entry, so these registrations start cold.
+mkdir -p "$tmp/work/reg/nested" "$tmp/work/solo/sub" "$tmp/work/cov/sub"
+printf '# Deep\n' >"$tmp/work/reg/deep.md"
+printf 'flat\n' >"$tmp/work/reg/flat.txt"
+printf 'other\n' >"$tmp/work/reg/nested/other.txt"
+printf 'solo\n' >"$tmp/work/solo/solo.txt"
+printf 'deep\n' >"$tmp/work/solo/sub/deep.txt"
+printf 'covered\n' >"$tmp/work/cov/c.txt"
+printf 'covered deep\n' >"$tmp/work/cov/sub/d.md"
+printf 'odd\n' >"$tmp/work/odd #1%.txt"
+printf 'atomic\n' >"$tmp/work/atomic.txt"
+reg_real=$(cd "$tmp/work/reg" && pwd -P)
+work_real=$(cd "$tmp/work" && pwd -P)
+
+cli_reg() {
+  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$@"
+}
+cli_cmd() {
+  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" "$@"
+}
+status_of() {
+  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" status 2>/dev/null
+}
+id_of() {
+  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
+}
+url_path() {
+  printf '%s' "$1" | sed 's/?.*//'
+}
+
+# one call, several paths: one URL per path, in argument order
+out=$(cli_reg reg reg/deep.md reg/nested/other.txt 2>"$tmp/reg.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "a batch registration exits 0" || bad "a batch registration exits 0" "rc=$rc $(cat "$tmp/reg.err")"
+count=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+[ "$count" = "3" ] && pass "a batch prints one URL per path in argument order" || bad "a batch prints one URL per path in argument order" "got $count"
+reg_url=$(printf '%s\n' "$out" | sed -n 1p)
+deep_url=$(printf '%s\n' "$out" | sed -n 2p)
+other_url=$(printf '%s\n' "$out" | sed -n 3p)
+reg_id=$(id_of "$reg_url")
+printf '%s' "$reg_id" | grep -Eq '^[0-9a-z]{8}$' && pass "an entry id is eight base-36 characters" || bad "an entry id is eight base-36 characters" "$reg_id"
+printf '%s' "$reg_url" | grep -Eq "^.*/d/[0-9a-z]{8}/\?token=[0-9a-f]{32}$" && pass "a directory prints its slashed URL" || bad "a directory prints its slashed URL" "$reg_url"
+printf '%s' "$deep_url" | grep -Fq "$origin/d/$reg_id/deep.md?token=" && pass "a path inside a directory entry reuses its id" || bad "a path inside a directory entry reuses its id" "$deep_url"
+printf '%s' "$other_url" | grep -Fq "$origin/d/$reg_id/nested/other.txt?token=" && pass "a deeper path keeps every segment" || bad "a deeper path keeps every segment" "$other_url"
+reused_count=$(grep -c '^reused: ' "$tmp/reg.err")
+[ "$reused_count" = "2" ] && pass "each reused path is noted on stderr" || bad "each reused path is noted on stderr" "got $reused_count: $(cat "$tmp/reg.err")"
+[ "$(grep -c "^reused: $reg_real/" "$tmp/reg.err")" = "2" ] && pass "the reused note names the absolute path" || bad "the reused note names the absolute path" "$(cat "$tmp/reg.err")"
+
+# status: six tab-separated columns, percent-encoded paths, + lines under the entry
+status=$(status_of)
+entry_line=$(printf '%s\n' "$status" | awk -F '\t' -v want="$reg_id" '$1 == want')
+[ -n "$entry_line" ] && pass "status lists the directory entry" || bad "status lists the directory entry"
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "an entry line has six tab-separated columns" || bad "an entry line has six tab-separated columns" "$entry_line"
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $2}')" = "$reg_real" ] && pass "status records the entry path" || bad "status records the entry path" "$entry_line"
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $3}')" = "$reg_real" ] && pass "status records the served root" || bad "status records the served root" "$entry_line"
+case $(printf '%s' "$entry_line" | awk -F '\t' '{print $4}') in
+  watching|polling|off) pass "the watcher column is a contract value" ;;
+  *) bad "the watcher column is a contract value" "$entry_line" ;;
+esac
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $5}')" = "0" ] && pass "a live entry is not missing" || bad "a live entry is not missing" "$entry_line"
+printf '%s' "$entry_line" | awk -F '\t' '{print $6}' | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z$' && pass "the timestamp is RFC 3339 UTC" || bad "the timestamp is RFC 3339 UTC" "$entry_line"
+printf '%s\n' "$status" | grep -Fq "origin $origin" && pass "the status header names the advertised origin" || bad "the status header names the advertised origin"
+printf '%s\n' "$status" | grep -Eq 'remaining (-|[0-9]+s)' && pass "the status header reports the remaining budget" || bad "the status header reports the remaining budget"
+plus_for=$(printf '%s\n' "$status" | awk -F '\t' -v want="$reg_id" '
+  $1 == want { on = 1; next }
+  on && $1 == "+" { print $2; next }
+  { on = 0 }')
+printf '%s\n' "$plus_for" | grep -Fxq "$reg_real/deep.md" && pass "a reused path has a + line under its entry" || bad "a reused path has a + line under its entry" "$plus_for"
+printf '%s\n' "$plus_for" | grep -Fxq "$reg_real/nested/other.txt" && pass "every reused path has its own + line" || bad "every reused path has its own + line" "$plus_for"
+
+# a vanished path sets only the missing flag
+printf 'vanish\n' >"$tmp/work/vanish.txt"
+vanish_url=$(cli_reg vanish.txt)
+vanish_id=$(id_of "$vanish_url")
+rm -f "$tmp/work/vanish.txt"
+vanish_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$vanish_id" '$1 == want')
+[ "$(printf '%s' "$vanish_line" | awk -F '\t' '{print $5}')" = "1" ] && pass "a vanished path sets the missing flag" || bad "a vanished path sets the missing flag" "$vanish_line"
+[ "$(printf '%s' "$vanish_line" | awk -F '\t' '{print $4}')" != "-" ] && pass "a missing path keeps a watcher state" || bad "a missing path keeps a watcher state" "$vanish_line"
+
+# the same path again: same URL, no new entry, no new + line
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+same=$(cli_reg reg 2>"$tmp/reg2.err")
+[ "$same" = "$reg_url" ] && pass "registering the same path returns the same URL" || bad "registering the same path returns the same URL" "$same"
+[ ! -s "$tmp/reg2.err" ] && pass "a repeated path is not reported as reused" || bad "a repeated path is not reported as reused" "$(cat "$tmp/reg2.err")"
+status2=$(status_of)
+after_count=$(printf '%s\n' "$status2" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+[ "$after_count" = "$before_count" ] && pass "a repeated path adds no entry" || bad "a repeated path adds no entry" "before=$before_count after=$after_count"
+
+# a deep path under a directory entry renders by its own type
+got=$(req -o "$tmp/regdeep.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$deep_url")")
+case $got in
+  "200 text/html"*) pass "a reused markdown path is rendered, not indexed" ;;
+  *) bad "a reused markdown path is rendered, not indexed" "$got" ;;
+esac
+grep -q '<h1>Deep</h1>' "$tmp/regdeep.out" && pass "the reused markdown body is the document" || bad "the reused markdown body is the document"
+got=$(req -o "$tmp/regother.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")
+case $got in
+  "200 text/plain"*) pass "a reused text path keeps its type" ;;
+  *) bad "a reused text path keeps its type" "$got" ;;
+esac
+
+# a filename with a space, a # and a % survives the status line
+odd_url=$(cli_reg "odd #1%.txt")
+odd_id=$(id_of "$odd_url")
+odd_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$odd_id" '$1 == want')
+[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print $2}')" = "$work_real/odd%20%231%25.txt" ] && pass "status percent-encodes a special filename" || bad "status percent-encodes a special filename" "$odd_line"
+[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "a special filename keeps six columns" || bad "a special filename keeps six columns" "$odd_line"
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$odd_url")")
+[ "$got" = "200" ] && pass "the special filename is served" || bad "the special filename is served" "got $got"
+
+# file entries absorb nothing; a directory inside one gets its own entry
+solo_file_url=$(cli_reg solo/solo.txt)
+solo_file_id=$(id_of "$solo_file_url")
+deep_file_url=$(cli_reg solo/sub/deep.txt)
+deep_file_id=$(id_of "$deep_file_url")
+[ "$deep_file_id" != "$solo_file_id" ] && pass "a second file beside a file entry gets its own entry" || bad "a second file beside a file entry gets its own entry"
+solo_sub_url=$(cli_reg solo/sub)
+solo_sub_id=$(id_of "$solo_sub_url")
+case $solo_sub_url in
+  "$origin"/d/*) pass "a directory inside a file entry's tree gets its own entry" ;;
+  *) bad "a directory inside a file entry's tree gets its own entry" "$solo_sub_url" ;;
+esac
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$solo_sub_url")")
+[ "$got" = "200" ] && pass "the directory inside a file entry serves its index" || bad "the directory inside a file entry serves its index" "got $got"
+solo_root_url=$(cli_reg solo)
+solo_root_id=$(id_of "$solo_root_url")
+[ "$solo_root_id" != "$solo_sub_id" ] && [ "$solo_root_id" != "$solo_file_id" ] && pass "registering a parent directory creates its own entry" || bad "registering a parent directory creates its own entry" "$solo_root_url"
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$solo_root_id/sub/deep.txt")
+[ "$got" = "200" ] && pass "the parent directory serves the file as well" || bad "the parent directory serves the file as well" "got $got"
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$deep_file_url")")
+[ "$got" = "200" ] && pass "registering the parent absorbs nothing" || bad "registering the parent absorbs nothing" "got $got"
+
+# close: the id goes away, a file another entry also covers stays 200
+cov_file_url=$(cli_reg cov/c.txt)
+cov_file_id=$(id_of "$cov_file_url")
+cov_dir_url=$(cli_reg cov)
+cov_dir_id=$(id_of "$cov_dir_url")
+[ "$cov_file_id" != "$cov_dir_id" ] && pass "a directory over an existing file entry is its own entry" || bad "a directory over an existing file entry is its own entry"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$cov_file_id/c.txt")" = "200" ] && pass "the file entry serves the file" || bad "the file entry serves the file"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "200" ] && pass "the directory entry serves the same file" || bad "the directory entry serves the same file"
+close_out=$(cli_cmd close "$cov_file_id" 2>"$tmp/close.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "close exits 0" || bad "close exits 0" "rc=$rc $(cat "$tmp/close.err")"
+printf '%s' "$close_out" | grep -Fq "closed $cov_file_id" && pass "close names the closed entry" || bad "close names the closed entry" "$close_out"
+grep -q 'still served by' "$tmp/close.err" && pass "close says a covered path is still served" || bad "close says a covered path is still served" "$(cat "$tmp/close.err")"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$cov_file_id/c.txt")" = "404" ] && pass "the closed id is 404" || bad "the closed id is 404"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "200" ] && pass "the other entry still serves the file" || bad "the other entry still serves the file"
+
+# close: an unknown id is an error, a mixed batch closes the known ones
+cli_cmd close 00000000 >/dev/null 2>"$tmp/close2.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "close with an unknown id exits 1" || bad "close with an unknown id exits 1" "rc=$rc"
+cli_cmd close "$cov_dir_id" 00000000 >/dev/null 2>"$tmp/close3.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "a mixed close exits 1" || bad "a mixed close exits 1" "rc=$rc"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "404" ] && pass "a mixed close still closes the known id" || bad "a mixed close still closes the known id"
+
+# closing a directory revokes the reused paths registered under it
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")" = "200" ] && pass "a reused path is served before close" || bad "a reused path is served before close"
+cli_cmd close "$reg_id" >/dev/null 2>&1
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")" = "404" ] && pass "closing a directory revokes its reused paths" || bad "closing a directory revokes its reused paths"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$reg_url")")" = "404" ] && pass "closing a directory revokes its root" || bad "closing a directory revokes its root"
+
+# a batch with one bad path publishes nothing
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+out=$(cli_reg atomic.txt definitely-missing 2>"$tmp/atomic.err")
+rc=$?
+[ "$rc" -eq 1 ] && pass "a batch with a missing path exits 1" || bad "a batch with a missing path exits 1" "rc=$rc"
+[ -z "$out" ] && pass "a failed batch prints no URL" || bad "a failed batch prints no URL" "$out"
+after_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+[ "$after_count" = "$before_count" ] && pass "a failed batch publishes nothing" || bad "a failed batch publishes nothing" "before=$before_count after=$after_count"
+
 # --- request safety -------------------------------------------------------
 # A path that leaves the served root, names an unregistered entry or carries a
 # NUL byte is a plain 404; --path-as-is stops curl from normalising it first.
