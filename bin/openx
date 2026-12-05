@@ -1,0 +1,24 @@
+#!/bin/sh
+# npm bin shim: the implementation needs Bun 1.4 (Bun.markdown, Bun.serve).
+set -u
+
+if ! command -v bun >/dev/null 2>&1; then
+    printf 'openx: Bun 1.4 or newer is required (https://bun.sh)\n' >&2
+    exit 1
+fi
+
+version=$(bun --version 2>/dev/null) || version=
+major=$(printf '%s' "$version" | cut -d. -f1)
+minor=$(printf '%s' "$version" | cut -d. -f2)
+case $major$minor in
+    '' | *[!0-9]*) ;;
+    *)
+        if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then
+            printf 'openx: Bun 1.4 or newer is required (found %s)\n' "$version" >&2
+            exit 1
+        fi
+        ;;
+esac
+
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+exec bun "$dir/../src/main.ts" "$@"

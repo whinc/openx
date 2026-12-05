@@ -1,0 +1,482 @@
+// The daemon: HTTP surface, entry registry, IPC socket and the idle clock.
+// Every request path goes through resolvePath, and only regular files are read,
+// so no request can block the event loop.
+
+import { closeSync, openSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
+import { baseHeaders, contentDisposition, fileCsp } from "./page.ts";
+import { decide } from "./render-policy.ts";
+import {
+  APP,
+  FORBIDDEN_LINE,
+  PROTOCOL_VERSION,
+  VERSION,
+  encodeSegment,
+  entryUrl,
+  id as newId,
+  parseEnvelopes,
+  prepareRuntimeDir,
+  procStartTime,
+  removeServerRecord,
+  requestLine,
+  runtimePaths,
+  writeServerRecord,
+  type Envelope,
+  type Entry,
+  type RuntimePaths,
+} from "./shared.ts";
+
+export interface DaemonOptions {
+  paths: RuntimePaths;
+  port: number;
+  host: string;
+  idle: number;
+}
+
+interface State {
+  token: string;
+  bind: string;
+  origin: string;
+  port: number;
+  entries: Map<string, Entry>;
+  idleSeconds: number;
+  lastActivity: number;
+  server: ReturnType<typeof Bun.serve> | null;
+  listener: ReturnType<typeof Bun.listen> | null;
+  logFd: number;
+}
+
+const SAMPLE_BYTES = 8192;
+
+export async function runDaemon(options: DaemonOptions): Promise<never> {
+  process.umask(0o77);
+  prepareRuntimeDir(options.paths);
+
+  const logFd = openSync(options.paths.log, "a", 0o600);
+  const state: State = {
+    token: mintToken(),
+    bind: options.host,
+    origin: "",
+    port: options.port,
+    entries: new Map(),
+    idleSeconds: options.idle,
+    lastActivity: Date.now(),
+    server: null,
+    listener: null,
+    logFd,
+  };
+
+  log(state, `listening attempt on ${state.bind}:${state.port}`);
+
+  state.server = await bindWithRetry(state);
+  state.port = state.server.port ?? state.port;
+  state.origin = `http://${advertisedHost(state)}:${state.port}`;
+  log(state, `serving ${state.origin}`);
+
+  writeServerRecord(options.paths, {
+    app: APP,
+    version: VERSION,
+    protocol: PROTOCOL_VERSION,
+    pid: process.pid,
+    startedAt: procStartTime(process.pid),
+    bind: state.bind,
+    origin: state.origin,
+    port: state.port,
+    token: state.token,
+  });
+  // The lock names a live process from here until exit, so a waiter can tell a
+  // starting daemon from a dead starter.
+  writeFileSync(join(options.paths.lock, "pid"), String(process.pid), { mode: 0o600 });
+  writeFileSync(join(options.paths.lock, "start"), procStartTime(process.pid), { mode: 0o600 });
+
+  unlinkStaleSocket(options.paths.socket);
+  state.listener = listenIpc(state, options);
+
+  const timer = setInterval(() => tickIdle(state, options), 500);
+  timer.unref?.();
+
+  const shutdown = () => stop(state, options);
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+
+  return new Promise<never>(() => {});
+}
+
+async function bindWithRetry(state: State): Promise<ReturnType<typeof Bun.serve>> {
+  const delays = [0, 100, 200, 400];
+  for (const delay of delays) {
+    if (delay) await Bun.sleep(delay);
+    try {
+      return Bun.serve({
+        hostname: state.bind,
+        port: state.port,
+        fetch: (req) => handleRequest(req, state),
+      });
+    } catch (error) {
+      log(state, `bind ${state.bind}:${state.port} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  log(state, "could not bind the port; exiting");
+  closeSync(state.logFd);
+  process.exit(1);
+}
+
+function mintToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function advertisedHost(state: State): string {
+  // A wildcard bind still hands out a loopback URL; the LAN address is ticket 06.
+  if (state.bind === "0.0.0.0") return "127.0.0.1";
+  return state.bind;
+}
+
+function log(state: State, message: string): void {
+  try {
+    writeFileSync(state.logFd, `[openx ${new Date().toISOString()}] ${message}\n`);
+  } catch {
+    // a full disk must not take the daemon down
+  }
+}
+
+function unlinkStaleSocket(socketPath: string): void {
+  try {
+    unlinkSync(socketPath);
+  } catch {
+    // nothing there
+  }
+}
+
+function handleRequest(req: Request, state: State): Response {
+  try {
+    const url = new URL(req.url);
+    if (req.method !== "GET" && req.method !== "HEAD") return plain("Method Not Allowed", 405);
+    if (url.pathname === "/__openx") {
+      if (req.method !== "GET") return plain("Method Not Allowed", 405);
+      return json({ app: APP, uid: process.getuid?.() ?? 0, pid: process.pid, version: VERSION });
+    }
+    const byToken = url.searchParams.get("token") === state.token;
+    if (!byToken && !hasCookie(req, state)) return plain(FORBIDDEN_LINE, 403);
+    state.lastActivity = Date.now();
+    log(state, requestLine(req.method, url.pathname));
+
+    if (url.pathname === "/") return plain("Not Found", 404);
+
+    const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
+    if (!match) return plain("Not Found", 404);
+    const [, , entryId, rest] = match;
+    const entry = state.entries.get(entryId!);
+    if (!entry) return plain("Not Found", 404);
+
+    const headers = baseHeaders();
+    const navigation = isNavigation(req);
+
+    // The prefix redirect comes first and keeps the query, so a token is never
+    // dropped on the way to the canonical path; only then is it stripped.
+    if (rest === undefined && !isHead(req)) {
+      return redirect(entryCanonicalUrl(entry, url), headers);
+    }
+    if (byToken && navigation && !isHead(req)) {
+      headers.set("Set-Cookie", cookieFor(state));
+      return redirect(stripToken(url), headers);
+    }
+    // A HEAD never sets a cookie: only a GET may turn a token into a session.
+    if (byToken && !isHead(req)) headers.set("Set-Cookie", cookieFor(state));
+
+    if (rest === undefined) {
+      const target = entry.path === entry.root ? "/" : "/" + encodeSegment(basename(entry.path));
+      return serveResource(req, headers, entry.root, target, navigation);
+    }
+    return serveResource(req, headers, entry.root, rest, navigation);
+  } catch (error) {
+    log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
+    return plain("Internal Error", 500);
+  }
+}
+
+function isHead(req: Request): boolean {
+  return req.method === "HEAD";
+}
+
+function entryCanonicalUrl(entry: Entry, url: URL): URL {
+  const prefix =
+    entry.path === entry.root
+      ? `/d/${entry.id}/`
+      : `/f/${entry.id}/${encodeSegment(basename(entry.path))}`;
+  const next = new URL(url.toString());
+  next.pathname = prefix;
+  return next;
+}
+
+function stripToken(url: URL): URL {
+  const next = new URL(url.toString());
+  next.searchParams.delete("token");
+  return next;
+}
+
+function cookieFor(state: State): string {
+  return `openx_${state.port}=${state.token}; Path=/; HttpOnly; SameSite=Lax`;
+}
+
+function hasCookie(req: Request, state: State): boolean {
+  const raw = req.headers.get("cookie") ?? "";
+  const want = `openx_${state.port}=${state.token}`;
+  return raw.split(/;\s*/).includes(want);
+}
+
+/**
+ * Navigation detection has two branches, matching the ported server: a present
+ * Sec-Fetch-Dest decides alone; without one, the Accept header decides.
+ */
+function isNavigation(req: Request): boolean {
+  const dest = req.headers.get("sec-fetch-dest");
+  if (dest) return dest === "document";
+  return /(^|,)\s*text\/html\b/i.test(req.headers.get("accept") ?? "");
+}
+
+function serveResource(
+  req: Request,
+  headers: Headers,
+  root: string,
+  rawRest: string,
+  navigation: boolean,
+): Response {
+  const file = resolvePath(root, rawRest);
+  if (!file) return plain("Not Found", 404);
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    return plain("Not Found", 404);
+  }
+  // Directories belong to the index ticket; until then only files are served.
+  if (!stat.isFile()) return plain("Not Found", 404);
+
+  const name = basename(file);
+  const reported = Bun.file(file).type || "";
+  const bare = reported.split(";")[0]!.trim().toLowerCase();
+  const decision = navigation
+    ? decide({
+        type: reported,
+        navigation: true,
+        sample: !bare || bare === "application/octet-stream" ? readSample(file) : undefined,
+      })
+    : { inline: true, type: reported || "application/octet-stream" };
+
+  headers.set("Content-Type", decision.type);
+  headers.set("Content-Disposition", contentDisposition(decision.inline, name));
+  if (decision.type.toLowerCase().startsWith("text/html")) headers.set("Content-Security-Policy", fileCsp());
+
+  if (isHead(req)) {
+    headers.set("Content-Length", String(stat.size));
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(Bun.file(file), { status: 200, headers });
+}
+
+function readSample(file: string): Uint8Array {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const buffer = new Uint8Array(SAMPLE_BYTES);
+    const read = readSync(fd, buffer, 0, SAMPLE_BYTES, 0);
+    return buffer.subarray(0, read);
+  } catch {
+    return new Uint8Array();
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * The request path is split before anything is decoded, each segment is decoded
+ * on its own, and the joined result is realpath'd and must stay inside root:
+ * a symlink pointing out of the tree is a 404.
+ */
+export function resolvePath(root: string, rawRest: string): string | null {
+  const parts: string[] = [];
+  for (const segment of rawRest.split("/")) {
+    if (!segment) continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\0")) return null;
+    parts.push(decoded);
+  }
+  let real: string;
+  try {
+    real = realpathSync(join(root, ...parts));
+  } catch {
+    return null;
+  }
+  if (real !== root && !real.startsWith(root + sep)) return null;
+  return real;
+}
+
+function plain(body: string, status: number): Response {
+  const headers = baseHeaders();
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  return new Response(body, { status, headers });
+}
+
+function json(value: unknown): Response {
+  const headers = baseHeaders();
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  return new Response(JSON.stringify(value), { status: 200, headers });
+}
+
+function redirect(url: URL, headers: Headers): Response {
+  headers.set("Location", url.toString());
+  return new Response(null, { status: 302, headers });
+}
+
+// --- IPC ------------------------------------------------------------------
+
+function listenIpc(state: State, options: DaemonOptions) {
+  return Bun.listen<{ buffer: string }>({
+    unix: options.paths.socket,
+    socket: {
+      data(socket, chunk) {
+        try {
+          const peer = socket.data;
+          peer.buffer += chunk.toString();
+          const parsed = parseEnvelopes(peer.buffer);
+          peer.buffer = parsed.rest;
+          for (const envelope of parsed.messages) {
+            void handleOp(envelope, state, options)
+              .then((reply) => {
+                try {
+                  socket.write(JSON.stringify(reply) + "\n");
+                } catch {
+                  // the client went away
+                }
+              })
+              .catch((error) => log(state, `op failed: ${error instanceof Error ? error.message : String(error)}`));
+          }
+        } catch (error) {
+          log(state, `ipc failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      },
+      open(socket) {
+        socket.data = { buffer: "" };
+      },
+      error() {},
+      close() {},
+    },
+  });
+}
+
+async function handleOp(envelope: Envelope, state: State, options: DaemonOptions): Promise<Envelope> {
+  const reply = (ok: boolean, extra: Partial<Envelope> = {}): Envelope => ({
+    v: PROTOCOL_VERSION,
+    id: envelope.id,
+    op: envelope.op,
+    ok,
+    ...extra,
+  });
+  // ping is the readiness probe and must work across versions.
+  if (envelope.op !== "ping" && envelope.v !== PROTOCOL_VERSION) {
+    return reply(false, { error: "daemon is from another version, run `openx stop`" });
+  }
+  switch (envelope.op) {
+    case "ping":
+      return reply(true, { data: { app: APP, pid: process.pid, version: VERSION } });
+    case "register": {
+      const wanted = (envelope.data as { paths?: unknown } | undefined)?.paths;
+      if (!Array.isArray(wanted) || wanted.some((p) => typeof p !== "string")) {
+        return reply(false, { error: "register needs a paths array" });
+      }
+      return register(state, wanted as string[], reply);
+    }
+    case "set-idle": {
+      const seconds = (envelope.data as { seconds?: unknown } | undefined)?.seconds;
+      if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0) {
+        return reply(false, { error: "set-idle needs a non-negative integer" });
+      }
+      state.idleSeconds = seconds;
+      state.lastActivity = Date.now();
+      return reply(true);
+    }
+    case "stop":
+      setTimeout(() => stop(state, options), 10);
+      return reply(true);
+    default:
+      return reply(false, { error: `unknown op: ${envelope.op}` });
+  }
+}
+
+function register(state: State, wanted: string[], reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope): Envelope {
+  // Validate the whole batch and arm nothing until every path is acceptable: a
+  // half-registered batch must never be observable.
+  const resolved: { path: string; root: string }[] = [];
+  for (const given of wanted) {
+    let real: string;
+    try {
+      real = realpathSync(given);
+    } catch {
+      return reply(false, { error: `no such file or directory: ${given}` });
+    }
+    let stat;
+    try {
+      stat = statSync(real);
+    } catch {
+      return reply(false, { error: `cannot read: ${given}` });
+    }
+    if (!stat.isFile() && !stat.isDirectory()) {
+      return reply(false, { error: `not a regular file or directory: ${given}` });
+    }
+    resolved.push({ path: real, root: stat.isDirectory() ? real : dirname(real) });
+  }
+
+  const replied = resolved.map(({ path, root }) => {
+    const existing = [...state.entries.values()].find((entry) => entry.path === path);
+    if (existing) return describe(state, existing);
+    let entryId = newId();
+    while (state.entries.has(entryId)) entryId = newId();
+    const entry: Entry = { id: entryId, path, root };
+    state.entries.set(entry.id, entry);
+    return describe(state, entry);
+  });
+
+  state.lastActivity = Date.now();
+  return reply(true, { data: { entries: replied } });
+}
+
+function describe(state: State, entry: Entry) {
+  return { id: entry.id, path: entry.path, url: entryUrl(state.origin, entry, state.token) };
+}
+
+// --- lifetime -------------------------------------------------------------
+
+function tickIdle(state: State, options: DaemonOptions): void {
+  if (state.idleSeconds <= 0) return;
+  if (Date.now() - state.lastActivity < state.idleSeconds * 1000) return;
+  log(state, "idle window elapsed; exiting");
+  stop(state, options);
+}
+
+function stop(state: State, options: DaemonOptions): void {
+  try {
+    state.listener?.stop(true);
+  } catch {}
+  try {
+    unlinkSync(options.paths.socket);
+  } catch {}
+  try {
+    removeServerRecord(options.paths);
+  } catch {}
+  try {
+    rmSync(options.paths.lock, { recursive: true, force: true });
+  } catch {}
+  try {
+    state.server?.stop(true);
+  } catch {}
+  try {
+    closeSync(state.logFd);
+  } catch {}
+  process.exit(0);
+}

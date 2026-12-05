@@ -1,0 +1,20 @@
+// One executable, two modes: the CLI and the daemon it spawns. The mode is
+// decided here so the argument parser never sees the internal flag.
+
+import { main } from "./cli.ts";
+import { runDaemon } from "./daemon.ts";
+import { DEFAULT_IDLE, DEFAULT_PORT, runtimePaths } from "./shared.ts";
+
+const argv = process.argv.slice(2);
+
+if (process.env.OPENX_DAEMON === "1") {
+  const env = process.env;
+  await runDaemon({
+    paths: runtimePaths(env),
+    port: Number(env.OPENX_PORT ?? DEFAULT_PORT),
+    host: env.OPENX_HOST ?? "127.0.0.1",
+    idle: Number(env.OPENX_IDLE ?? DEFAULT_IDLE),
+  });
+} else {
+  process.exit(await main(argv));
+}
