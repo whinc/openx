@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decide, isTextSample } from "../src/render-policy.ts";
+import { decide, isMarkdownPath, isTextSample } from "../src/render-policy.ts";
 
 describe("decide", () => {
   test("html keeps its own type and runs its own scripts", () => {
@@ -63,6 +63,20 @@ describe("decide", () => {
       inline: true,
       type: "text/plain; charset=utf-8",
     });
+  });
+});
+
+describe("isMarkdownPath", () => {
+  test(".md and .markdown are markdown whatever their case", () => {
+    for (const path of ["x.md", "README.MD", "notes.Markdown", "/a/b/c.markdown"]) {
+      expect(isMarkdownPath(path)).toBe(true);
+    }
+  });
+
+  test("names that only look like markdown are not", () => {
+    for (const path of ["x.mdx", "readme.md.txt", "md", "markdown", "x.markdown.bak"]) {
+      expect(isMarkdownPath(path)).toBe(false);
+    }
   });
 });
 

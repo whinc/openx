@@ -1,6 +1,6 @@
 // Page-level concerns: the response headers every route shares, the policy of a
-// served HTML file, the generated page shell and the directory index. The
-// generated Markdown page lands here too.
+// served HTML file, the single generated page shell and the two generated
+// pages built on it - a directory index and a rendered Markdown document.
 
 import { readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,6 +8,163 @@ import { canonicalPath } from "./shared.ts";
 
 export const FILE_CSP =
   "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
+
+const URL_SCHEMES: Record<string, string[]> = {
+  href: ["http:", "https:", "mailto:", "tel:"],
+  src: ["http:", "https:", "data:"],
+};
+
+/**
+ * A file in a served tree is content, not a document we wrote: the parser lets
+ * a javascript: target through, so every URL attribute leaves through this
+ * allowlist. The value is normalised first, because browsers strip whitespace
+ * and control characters and decode entities before parsing a scheme.
+ */
+export function safeUrl(attr: string, raw: string): string {
+  const probe = raw
+    .replace(/&(?:amp|#0*38|#x0*26);/gi, "&")
+    .replace(/&(?:colon|#0*58|#x0*3a);/gi, ":")
+    .replace(/&(?:tab|newline|#0*9|#x0*9|#0*10|#x0*a);/gi, "")
+    .replace(/[\u0000-\u0020\u007f]/g, "");
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(probe);
+  const allowed = URL_SCHEMES[attr] ?? URL_SCHEMES.href!;
+  if (!m || allowed.includes(m[1]!.toLowerCase() + ":")) return raw;
+  return "#";
+}
+
+export function sanitizeHtml(html: string): string {
+  return html.replace(
+    /\b(href|src|action|formaction)="([^"]*)"/gi,
+    (_, attr: string, value: string) => attr.toLowerCase() + '="' + safeUrl(attr.toLowerCase(), value) + '"',
+  );
+}
+
+const PAGE_FONT =
+  '-apple-system, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+const PAGE_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+// One stylesheet for every generated page, inlined: a page must not fetch a
+// stylesheet, and style-src therefore allows only inline rules. The Markdown
+// rules are GitHub light (highlight.js github.css token values carried under
+// Prism class names); the directory rules only touch their own class names.
+const PAGE_CSS = `
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #24292e;
+  font: 16px/1.6 ${PAGE_FONT}; }
+main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+h1, h2 { border-bottom: 1px solid #d1d9e0; padding-bottom: .3em; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: ${PAGE_MONO}; }
+code { background: #f6f8fa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; padding: 16px; overflow: auto; }
+pre code { background: none; padding: 0; font-size: 85%; }
+table { border-collapse: collapse; margin: 1em 0; }
+th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
+tr:nth-child(2n) { background: #f6f8fa; }
+blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
+img { max-width: 100%; }
+hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
+/* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
+.token.punctuation { color: #24292e; }
+.token.keyword, .token.atrule, .token.important, .token.deleted { color: #d73a49; }
+.token.function, .token.class-name { color: #6f42c1; }
+.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
+.token.string, .token.char, .token.regex, .token.url { color: #032f62; }
+.token.builtin { color: #e36209; }
+.token.tag, .token.selector, .token.inserted { color: #22863a; }
+/* directory index */
+main > h1.path { margin: 0 0 16px; border: 0; padding: 0;
+  font: 600 14px/1.4 ${PAGE_MONO}; word-break: break-all; }
+pre.listing { font: 13px/1.5 ${PAGE_MONO}; white-space: pre; }
+pre.listing a { color: #24292e; text-decoration: none; }
+pre.listing a.dir { color: #0969da; font-weight: 600; }
+pre.listing a:hover { text-decoration: underline; }
+pre.listing .hid { opacity: .55; }
+p.empty { color: #59636e; }
+`;
+
+export interface PageCspOptions {
+  nonce: string;
+  /** Markdown documents may reference remote images, so diagram icons load. */
+  images?: boolean;
+}
+
+/**
+ * The CSP every generated page shares. A page carries only our own markup plus
+ * inline styles, so nearly everything is off; script-src keeps 'self' for the
+ * embedded assets of ticket 07 and the nonce for the inline boot, and
+ * connect-src 'self' is the change stream of ticket 08.
+ */
+export function pageCsp({ nonce, images = false }: PageCspOptions): string {
+  return [
+    "default-src 'none'",
+    "img-src 'self' data:" + (images ? " https: http:" : ""),
+    "media-src 'self' data:",
+    "style-src 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "connect-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+export function escapeHtml(value: string): string {
+  return String(value).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  );
+}
+
+export interface GeneratedPageInput {
+  title: string;
+  /** Page content, placed inside <main>. Built by the caller, already escaped. */
+  body: string;
+  /**
+   * The inline script slot. A generated page always has exactly one inline
+   * script carrying the same nonce as its CSP; ticket 07 mounts diagrams
+   * through it and ticket 08 opens the change stream through it.
+   */
+  nonce?: string;
+}
+
+/**
+ * The one document shell every generated page is built from: the doctype, the
+ * viewport, the title, the shared stylesheet and the nonced script slot. A page
+ * without a nonce omits the slot (only unit callers do that).
+ */
+export function generatedPage({ title, body, nonce }: GeneratedPageInput): string {
+  return [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
+    nonce ? `<script nonce="${escapeHtml(nonce)}"></script>` : "",
+    `</head><body><main>${body}</main></body></html>`,
+  ].join("");
+}
+
+export interface MarkdownPageInput {
+  /** The Markdown source, read by the caller. */
+  source: string;
+  /** The file name, used as the title when the document has no heading. */
+  name: string;
+  nonce: string;
+}
+
+/**
+ * Renders a Markdown document server-side. Raw HTML blocks and spans are
+ * escaped and every URL attribute passes the allowlist, because a .md file is
+ * untrusted content that shares the daemon's origin and its token cookie.
+ */
+export function markdownPage({ source, name, nonce }: MarkdownPageInput): string {
+  const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(source);
+  const title = heading ? heading[1]!.trim() : name;
+  const body = sanitizeHtml(Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true }));
+  return generatedPage({ title, body, nonce });
+}
 
 export function baseHeaders(): Headers {
   const headers = new Headers();
@@ -32,53 +189,8 @@ export function percentEncodeFilename(name: string): string {
 export function contentDisposition(inline: boolean, name: string): string {
   return `${inline ? "inline" : "attachment"}; filename*=UTF-8''${percentEncodeFilename(name)}`;
 }
-// --- generated pages ------------------------------------------------------
 
-const MONO =
-  'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
-
-const PAGE_CSS = `
-:root { color-scheme: light; }
-body { margin: 0; background: #fff; color: #24292e; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1000px; margin: 0 auto; padding: 24px 20px 60px; }
-h1.path { font: 600 14px/1.4 ${MONO}; word-break: break-all; }
-pre.listing { font: 13px/1.5 ${MONO}; white-space: pre; overflow-x: auto; }
-pre.listing a { color: #24292e; text-decoration: none; }
-pre.listing a.dir { color: #0969da; font-weight: 600; }
-pre.listing a:hover { text-decoration: underline; }
-pre.listing .hid { opacity: .55; }
-p.empty { color: #59636e; }
-`;
-
-const ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-export function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-}
-
-/**
- * The CSP every generated page shares. Ticket 08 adds the event-stream
- * connection and a nonce for the inline script; until then a page has no
- * script at all, which is why default-src 'none' is enough.
- */
-export function generatedPageCsp(): string {
-  return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
-}
-
-function generatedPage(title: string, body: string): string {
-  return [
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${esc(title)}</title><style>${PAGE_CSS}</style>`,
-    `</head><body><main>${body}</main></body></html>`,
-  ].join("");
-}
+// --- directory index ------------------------------------------------------
 
 export interface DirectoryPageInput {
   /** The entry id, which every link is addressed by. */
@@ -87,6 +199,8 @@ export interface DirectoryPageInput {
   root: string;
   /** The absolute directory to list. */
   dir: string;
+  /** The page's script nonce; the daemon always supplies one. */
+  nonce?: string;
 }
 
 interface Row {
@@ -118,7 +232,7 @@ function fmtTime(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** An absolute /d/<id>/… link: percent-encoded per segment, slashed for dirs. */
+/** An absolute /d/<id>/... link: percent-encoded per segment, slashed for dirs. */
 function indexPath(id: string, root: string, target: string, isDir: boolean): string {
   const path = canonicalPath(`/d/${id}`, root, target);
   return isDir && !path.endsWith("/") ? path + "/" : path;
@@ -160,7 +274,7 @@ function renderRow(row: Row): string {
   const num = (v: number | string, width: number) => String(v).padStart(width);
   const label = row.isDir && row.name !== ".." ? row.name + "/" : row.name;
   const meta = `${row.mode} ${num(row.nlink, 3)} ${num(row.owner, 11)} ${num(row.size, 9)} ${row.mtime} `;
-  return `<span class="${cls}">${meta}</span><a class="${cls}" href="${row.href}">${esc(label)}</a>`;
+  return `<span class="${cls}">${meta}</span><a class="${cls}" href="${row.href}">${escapeHtml(label)}</a>`;
 }
 
 /**
@@ -168,7 +282,7 @@ function renderRow(row: Row): string {
  * directory below it starts with a ".." row, so a reader can walk back up.
  * Links are absolute and address the entry by id, not by a relative path.
  */
-export function directoryPage({ id, root, dir }: DirectoryPageInput): string | null {
+export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): string | null {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -185,5 +299,5 @@ export function directoryPage({ id, root, dir }: DirectoryPageInput): string | n
     (listing.length ? '<pre class="listing">' + listing.map(renderRow).join("\n") + "</pre>" : "") +
     (rows.length === 0 ? '<p class="empty">empty</p>' : "");
 
-  return generatedPage(dir, `<h1 class="path">${esc(dir)}</h1>${body}`);
+  return generatedPage({ title: dir, body: `<h1 class="path">${escapeHtml(dir)}</h1>${body}`, nonce });
 }

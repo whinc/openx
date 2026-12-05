@@ -2,10 +2,17 @@
 // Every request path goes through resolvePath, and only regular files are read,
 // so no request can block the event loop.
 
-import { closeSync, openSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { baseHeaders, contentDisposition, directoryPage, fileCsp, generatedPageCsp } from "./page.ts";
-import { decide } from "./render-policy.ts";
+import {
+  baseHeaders,
+  contentDisposition,
+  directoryPage,
+  fileCsp,
+  markdownPage,
+  pageCsp,
+} from "./page.ts";
+import { decide, isMarkdownPath } from "./render-policy.ts";
 import {
   APP,
   FORBIDDEN_LINE,
@@ -256,6 +263,11 @@ function serveResource(
   if (!stat.isFile()) return plain("Not Found", 404);
 
   const name = basename(file);
+  // Markdown is chosen by extension before the type table and before the
+  // navigation test: platforms disagree about its MIME type, and a HEAD on a
+  // .md must answer the generated page's headers rather than a file's.
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, file, name);
+
   const reported = Bun.file(file).type || "";
   const bare = reported.split(";")[0]!.trim().toLowerCase();
   const decision = navigation
@@ -294,11 +306,28 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
     }
   }
 
-  const html = directoryPage({ id: entry.id, root: entry.root, dir });
+  const nonce = crypto.randomUUID();
+  const html = directoryPage({ id: entry.id, root: entry.root, dir, nonce });
   if (html === null) return plain("Not Found", 404);
 
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", generatedPageCsp());
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  // A generated page has a known length, and HEAD must report what GET would.
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
+
+/**
+ * A Markdown document is rendered into the same generated page shape as the
+ * directory index: one nonced inline script slot, the shared generated-page
+ * CSP, a known length and a body only on GET.
+ */
+function serveMarkdown(req: Request, headers: Headers, file: string, name: string): Response {
+  const nonce = crypto.randomUUID();
+  const html = markdownPage({ source: readFileSync(file, "utf8"), name, nonce });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce, images: true }));
+  headers.set("Content-Disposition", contentDisposition(true, name));
   headers.set("Content-Length", String(Buffer.byteLength(html)));
   return new Response(isHead(req) ? null : html, { status: 200, headers });
 }
