@@ -160,7 +160,8 @@ grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$tmp/md.out" && pass "raw html 
 grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
 grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
 grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"
-grep -q '<script src=' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
+grep -q 'src="https\?://' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
+grep -q 'src="//' "$tmp/md.out" && bad "no protocol-relative script is referenced" || pass "no protocol-relative script is referenced"
 grep -qi '<link' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
 csp=$(tr -d '\r' <"$tmp/md.headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 script_nonce=$(sed -n 's/.*<script nonce="\([^"]*\)".*/\1/p' "$tmp/md.out" | head -n 1)
@@ -204,6 +205,71 @@ case $headers in
   *) bad "nosniff on a file" ;;
 esac
 
+# --- embedded assets ------------------------------------------------------
+asset_build=$(sed -n 's|.*<script src="/__assets/\([0-9a-f]\{16\}\)/pele.js" defer></script>.*|\1|p' "$tmp/md.out" | head -n 1)
+[ -n "$asset_build" ] && pass "the page names a 16-hex build hash" || bad "the page names a 16-hex build hash"
+grep -q "<script src=\"/__assets/$asset_build/prism.js\" defer></script>" "$tmp/md.out" \
+  && pass "the page loads Prism from its own origin" || bad "the page loads Prism from its own origin"
+
+asset_url="$origin/__assets/$asset_build/prism.js"
+asset_headers=$(req -D - -o "$tmp/prism.js" -b "$jar" "$asset_url" | tr -d '\r')
+case $asset_headers in
+  *"HTTP/1.1 200"*|*"HTTP/1.0 200"*) pass "an asset is 200 with a cookie" ;;
+  *) bad "an asset is 200 with a cookie" "$(printf '%s' "$asset_headers" | head -n 1)" ;;
+esac
+case $asset_headers in
+  *"Cache-Control: public, max-age=31536000, immutable"*) pass "an asset is immutable-cached" ;;
+  *) bad "an asset is immutable-cached" "$(printf '%s' "$asset_headers" | sed -n 's/^[Cc]ache-[Cc]ontrol: //p')" ;;
+esac
+case $asset_headers in
+  *"Content-Type: text/javascript"*) pass "an asset is typed as javascript" ;;
+  *) bad "an asset is typed as javascript" "$(printf '%s' "$asset_headers" | sed -n 's/^[Cc]ontent-[Tt]ype: //p')" ;;
+esac
+case $asset_headers in
+  *"X-Content-Type-Options: nosniff"*) pass "an asset is still nosniff" ;;
+  *) bad "an asset is still nosniff" ;;
+esac
+case $asset_headers in
+  *"Referrer-Policy: no-referrer"*) pass "an asset is still referrer-free" ;;
+  *) bad "an asset is still referrer-free" ;;
+esac
+want_bytes=$(wc -c <"$repo/assets/prism.js" | tr -d ' ')
+got_bytes=$(wc -c <"$tmp/prism.js" | tr -d ' ')
+[ "$want_bytes" = "$got_bytes" ] && pass "Prism is served byte for byte" \
+  || bad "Prism is served byte for byte" "want $want_bytes got $got_bytes"
+
+req -o "$tmp/pele.js" -b "$jar" "$origin/__assets/$asset_build/pele.js"
+cmp -s "$tmp/pele.js" "$repo/assets/pele.js" && pass "the mermaid renderer is served byte for byte" \
+  || bad "the mermaid renderer is served byte for byte"
+
+asset_head=$(req -I -D - -o /dev/null -b "$jar" "$origin/__assets/$asset_build/pele.js" | tr -d '\r')
+pele_bytes=$(wc -c <"$repo/assets/pele.js" | tr -d ' ')
+asset_length=$(printf '%s' "$asset_head" | tr 'A-Z' 'a-z' | sed -n 's/^content-length: //p')
+[ "$asset_length" = "$pele_bytes" ] && pass "HEAD on an asset reports its length" \
+  || bad "HEAD on an asset reports its length" "got $asset_length want $pele_bytes"
+
+[ "$(code -b "$jar" "$origin/__assets/$asset_build/nope.js")" = "404" ] \
+  && pass "an unknown asset name is 404" || bad "an unknown asset name is 404"
+[ "$(code -b "$jar" "$origin/__assets/0000000000000000/prism.js")" = "404" ] \
+  && pass "a stale build hash is 404" || bad "a stale build hash is 404"
+[ "$(code "$origin/__assets/$asset_build/prism.js")" = "403" ] \
+  && pass "an asset without a token is 403" || bad "an asset without a token is 403"
+[ "$(code -X POST -b "$jar" "$origin/__assets/$asset_build/prism.js")" = "405" ] \
+  && pass "POST on an asset is 405" || bad "POST on an asset is 405"
+
+# Two diagrams in one document: pele's render() does not prefix ids itself, so
+# the page hands each fence a different prefix and shows why a broken one failed.
+printf '# Two diagrams\n\n```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n' >"$tmp/work/diagram.md"
+diagram_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" diagram.md 2>/dev/null | head -n 1)
+diagram_path=$(printf '%s' "$diagram_url" | cut -d'?' -f1)
+req -o "$tmp/diagram.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$diagram_path"
+[ "$(grep -c 'language-mermaid' "$tmp/diagram.out")" -ge 2 ] \
+  && pass "both mermaid fences reach the page" || bad "both mermaid fences reach the page"
+grep -q 'idPrefix: "md" + index' "$tmp/diagram.out" \
+  && pass "each diagram is rendered under its own id prefix" || bad "each diagram is rendered under its own id prefix"
+grep -q 'Mermaid render failed' "$tmp/diagram.out" \
+  && pass "a broken diagram has a failure notice" || bad "a broken diagram has a failure notice"
+
 # --- directory index ------------------------------------------------------
 mkdir -p "$tmp/work/tree/sub"
 printf 'a\n' >"$tmp/work/tree/a.txt"
@@ -229,6 +295,7 @@ grep -q "<h1 class=\"path\">$real_tree</h1>" "$tmp/index.out" && pass "the index
 grep -q ">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
 grep -q "/d/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
 grep -q 'class=" hid"' "$tmp/index.out" && pass "hidden entries are dimmed" || bad "hidden entries are dimmed"
+grep -q '/__assets/' "$tmp/index.out" && bad "the directory index ships no renderer" || pass "the directory index ships no renderer"
 if grep -q '>..</a>' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")

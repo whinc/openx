@@ -32,6 +32,8 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME names $tag, but package.json is $pkg"
             exit 1
           fi
+      - name: Vendored assets match their build record
+        run: bun scripts/vendor-assets.ts --check
       - name: Unit tests
         run: bun test
       - name: End to end
@@ -91,12 +93,12 @@ jobs:
           ls -l dist
       - name: Vendored assets are present
         run: |
-          # Ticket 07 adds assets/ and the module-load guard that makes a
-          # package without it fail on every command. Until then the release
-          # must still build, but say so out loud.
-          if [ ! -d assets ]; then
-            echo "::warning::assets/ is missing; once ticket 07 lands, this package will fail at module load"
-          fi
+          # A package without these fails at module load on every command, so
+          # the release must refuse to publish rather than ship one.
+          for file in assets/prism.js assets/pele.js assets/LICENSE.prismjs assets/LICENSE.pele; do
+            test -s "$file" || { echo "::error::missing $file; run bun scripts/vendor-assets.ts"; exit 1; }
+          done
+          bun scripts/vendor-assets.ts --check
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
