@@ -3,6 +3,7 @@ import {
   canonicalPath,
   encodeSegment,
   entryUrl,
+  eventFrame,
   entryUrlFor,
   formatEntryLine,
   formatEntryLines,
@@ -125,5 +126,22 @@ describe("status entry lines", () => {
 
   test("a missing path flips only the flag", () => {
     expect(formatEntryLine({ ...entry, missing: true }).split("\t")[4]).toBe("1");
+  });
+});
+describe("event frames", () => {
+  test("a change names its entry-relative, already encoded path", () => {
+    expect(eventFrame("change", 7, "notes/a%20b.md")).toBe(
+      'id: 7\nevent: change\ndata: {"path":"notes/a%20b.md"}\n\n',
+    );
+  });
+
+  test("sync, replay and poll carry no path", () => {
+    for (const event of ["sync", "replay", "poll"] as const) {
+      expect(eventFrame(event, 0)).toBe('id: 0\nevent: ' + event + "\ndata: {}\n\n");
+    }
+  });
+
+  test("closed names the entry, not a path", () => {
+    expect(eventFrame("closed", 3)).toBe("id: 3\nevent: closed\ndata: {}\n\n");
   });
 });

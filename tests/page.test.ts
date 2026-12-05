@@ -136,6 +136,41 @@ describe("markdownPage", () => {
     expect(pageCsp({ nonce: scriptNonce!, images: true })).toContain(`'nonce-${scriptNonce}'`);
   });
 
+  test("a page with an entry boots the change stream for its own document", () => {
+    const html = markdownPage({
+      source: "# hi\n",
+      name: "doc.md",
+      nonce: "n1",
+      id: "abc12345",
+      path: "docs/a%20b.md",
+    });
+    expect(html).toContain('"/__events/"');
+    expect(html).toContain('var ID = "abc12345",');
+    expect(html).toContain(', DOC = "docs/a%20b.md",');
+    expect(html).toContain(", INDEX = false;");
+    expect(html).toContain('setAttribute("role", "status")');
+    expect(html).toContain("File changed");
+  });
+
+  test("a page rendered without an entry carries no stream", () => {
+    expect(page("# hi\n")).not.toContain("__events");
+  });
+
+  test("the emitted client source parses as javascript", () => {
+    const html = markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", id: "abc12345", path: "a.md" });
+    const body = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1];
+    expect(body).toBeTruthy();
+    expect(() => new Function(body!)).not.toThrow();
+    // The first connection carries no counter, so a freshly rendered page
+    // cannot be told about a change it already reflects.
+    expect(body).toContain("seen ?");
+  });
+
+  test("the banner is fixed to the top and never pushes the content down", () => {
+    expect(page("# hi\n")).toContain("#openx-banner");
+    expect(page("# hi\n")).toMatch(/#openx-banner \{[^}]*position: fixed/);
+  });
+
   test("the page references no external script or stylesheet", () => {
     const html = page("# hi\n\n```js\nlet x = 1;\n```\n");
     // The renderer and highlighter are the daemon's own bytes: every script tag

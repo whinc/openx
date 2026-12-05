@@ -97,6 +97,24 @@ describe("directoryPage", () => {
     expect(html).toContain(`href="/d/${ID}/%E6%8A%A5%E5%91%8A%20%231.txt"`);
   });
 
+  test("an index boots the change stream for its own subtree", () => {
+    mkdirSync(join(root, "sub"));
+    const html = directoryPage({ id: ID, root, dir: join(root, "sub"), nonce: "n1" });
+
+    expect(html).toContain('"/__events/"');
+    expect(html).toContain(`var ID = "${ID}"`);
+    expect(html).toContain(', DOC = "sub",');
+    expect(html).toContain(", INDEX = true;");
+    expect(html).toContain('<script nonce="n1">');
+  });
+
+  test("the root index listens to the whole entry", () => {
+    const html = directoryPage({ id: ID, root, dir: root, nonce: "n1" });
+
+    expect(html).toContain(', DOC = "",');
+    expect(html).toContain(", INDEX = true;");
+  });
+
   test("an unreadable directory yields null", () => {
     expect(directoryPage({ id: ID, root, dir: join(root, "missing") })).toBeNull();
   });

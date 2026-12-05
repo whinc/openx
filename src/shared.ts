@@ -426,6 +426,25 @@ export function entryUrlFor(origin: string, entry: Entry, target: string, token:
   return `${origin}${canonicalPath(entryPrefix(entry), entry.root, target)}?token=${token}`;
 }
 
+/**
+ * A page holds at most this many change streams at once. A browser keeps about
+ * six connections per origin, so capping at four leaves room for documents and
+ * assets; a page that cannot get a stream polls instead.
+ */
+export const MAX_STREAMS = 4;
+
+export type EventName = "sync" | "change" | "replay" | "closed" | "poll";
+
+/**
+ * One server-sent event. Every frame carries the entry's change counter as its
+ * id, so a reconnect can say how far it got. Only a change names a path, and
+ * that path is already percent-encoded for comparison with the page's own.
+ */
+export function eventFrame(event: EventName, counter: number, path?: string): string {
+  const data = path === undefined ? "{}" : JSON.stringify({ path });
+  return `id: ${counter}\nevent: ${event}\ndata: ${data}\n\n`;
+}
+
 export type WatcherState = "watching" | "polling" | "off";
 
 /** What the daemon reports for one entry, and what `status`/`ls` print. */
