@@ -258,9 +258,13 @@ function handleRequest(req: Request, state: State): Response {
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
     if (!match) return plain("Not Found", 404);
-    const [, , entryId, rest] = match;
+    const [, prefix, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
     if (!entry) return plain("Not Found", 404);
+    // The prefix names the kind of entry, and the kind is what decides which
+    // prefix an entry answers under: the other one is a miss, never a
+    // second route to the same tree.
+    if (prefix !== (entry.path === entry.root ? "d" : "f")) return plain("Not Found", 404);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -706,8 +710,10 @@ async function handleOp(
     ok,
     ...extra,
   });
-  // ping is the readiness probe and must work across versions.
-  if (envelope.op !== "ping" && envelope.v !== PROTOCOL_VERSION) {
+  // A peer must speak our protocol, except for the two ops that have to work
+  // against a daemon of unknown vintage: ping, the readiness probe, and stop,
+  // which is the recovery the mismatch message tells the caller to run.
+  if (envelope.op !== "ping" && envelope.op !== "stop" && envelope.v !== PROTOCOL_VERSION) {
     return reply(false, { error: "daemon is from another version, run `openx stop`" });
   }
   switch (envelope.op) {
@@ -722,8 +728,11 @@ async function handleOp(
     }
     case "status": {
       const now = Date.now();
+      // The window only runs while nothing holds the daemon: a stream or an
+      // attached follower stops the clock, so there is no budget to report.
+      const running = state.streams.size === 0 && state.held === 0;
       const remaining =
-        state.idleSeconds > 0
+        state.idleSeconds > 0 && running
           ? Math.max(0, Math.ceil((state.lastActivity + state.idleSeconds * 1000 - now) / 1000))
           : null;
       const entries = [...state.entries.values()].map((entry) => ({
