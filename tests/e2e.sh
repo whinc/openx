@@ -253,6 +253,187 @@ got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree/")
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree")
 [ "$got" = "404" ] && pass "a directory under a file entry does not index" || bad "a directory under a file entry does not index" "got $got"
 
+# --- request safety -------------------------------------------------------
+# A path that leaves the served root, names an unregistered entry or carries a
+# NUL byte is a plain 404; --path-as-is stops curl from normalising it first.
+# hget pulls one header value out of a header-only response.
+hget() { tr -d '\r' | grep -i "^$1:" | head -n 1 | cut -d' ' -f2-; }
+
+printf 'secret\n' >"$tmp/work/secret.txt"
+ln -s "$tmp/work/secret.txt" "$tmp/work/tree/escape.txt"
+ln -s "$tmp/work/tree/a.txt" "$tmp/work/tree/alias.txt"
+
+for raw in \
+  "/f/$file_id/../notes.txt" \
+  "/f/$file_id/%2e%2e%2fnotes.txt" \
+  "/f/$file_id/%2E%2E%2Fnotes.txt" \
+  "/f/$file_id/..%2f..%2fetc%2fpasswd" \
+  "/d/$dir_id/%2e%2e%2f%2e%2e%2fsecret.txt" \
+  "/d/$dir_id/%00x" \
+  "/f/$file_id/%c0%ae%c0%ae/notes.txt" \
+  "/f/$file_id/a.txt%2f" \
+  "/d/$file_id/" \
+  "/f/00000000/notes.txt" \
+  "/d/00000000/"; do
+  got=$(req --path-as-is -b "$jar" -o /dev/null -w '%{http_code}' "$origin$raw")
+  [ "$got" = "404" ] && pass "404 for $raw" || bad "404 for $raw" "got $got"
+done
+
+got=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code}' "$dir_path"escape.txt)
+[ "$got" = "404" ] && pass 'a symlink that leaves the tree is 404' || bad 'a symlink that leaves the tree is 404' "got $got"
+got=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code}' "$dir_path"alias.txt)
+[ "$got" = "200" ] && pass 'a symlink that stays inside still serves' || bad 'a symlink that stays inside still serves' "got $got"
+
+if command -v mkfifo >/dev/null 2>&1; then
+  mkfifo "$tmp/work/pipe"
+  OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" pipe >"$tmp/fifo.out" 2>"$tmp/fifo.err"
+  rc=$?
+  [ "$rc" -eq 1 ] && pass 'registering a FIFO exits 1' || bad 'registering a FIFO exits 1' "rc=$rc"
+  grep -q 'not a regular file or directory' "$tmp/fifo.err" && pass 'the FIFO error names the rule' || bad 'the FIFO error names the rule' "$(cat "$tmp/fifo.err")"
+  [ -s "$tmp/fifo.out" ] && bad 'a rejected FIFO prints no URL' || pass 'a rejected FIFO prints no URL'
+
+  mkfifo "$tmp/work/tree/pipe.fifo"
+  mkfifo "$tmp/work/tree/pipe.md"
+  for name in pipe.fifo pipe.md; do
+    got=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' --max-time 5 -o /dev/null -w '%{http_code}' "$dir_path$name")
+    [ "$got" = "404" ] && pass "a $name in a served directory is 404" || bad "a $name in a served directory is 404" "got $got"
+  done
+  got=$(req -o /dev/null -w '%{http_code}' "$origin/__openx")
+  [ "$got" = "200" ] && pass 'the daemon still answers after a FIFO request' || bad 'the daemon still answers after a FIFO request' "got $got"
+
+  # A symlink is resolved before the type check, so it cannot smuggle a special file in.
+  ln -s pipe "$tmp/work/linkpipe"
+  ln -s /dev/null "$tmp/work/linknull"
+  for link in linkpipe linknull; do
+    OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$link" >/dev/null 2>"$tmp/link.err"
+    rc=$?
+    [ "$rc" -eq 1 ] && pass "registering $link exits 1" || bad "registering $link exits 1" "rc=$rc"
+  done
+else
+  bad 'mkfifo is unavailable, FIFO cases were skipped'
+fi
+
+OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" /dev/null >/dev/null 2>"$tmp/dev.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass 'registering a device exits 1' || bad 'registering a device exits 1' "rc=$rc"
+grep -q 'not a regular file or directory' "$tmp/dev.err" && pass 'the device error names the rule' || bad 'the device error names the rule' "$(cat "$tmp/dev.err")"
+
+SOCKSOCK="$tmp/work/sock" "$bun_bin" -e 'const s = Bun.listen({ unix: process.env.SOCKSOCK, socket: { data() {} } }); setTimeout(() => {}, 30000);' >/dev/null 2>&1 &
+sock_pid=$!
+i=0
+while [ ! -S "$tmp/work/sock" ] && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" sock >/dev/null 2>"$tmp/sock.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass 'registering a socket exits 1' || bad 'registering a socket exits 1' "rc=$rc"
+kill "$sock_pid" 2>/dev/null
+wait "$sock_pid" 2>/dev/null
+
+# --- HEAD parity ----------------------------------------------------------
+get_len=$(req -b "$jar" -o /dev/null -w '%{size_download}' "$tokenless")
+head_code=$(req -I -b "$jar" -o /dev/null -w '%{http_code}' "$tokenless")
+[ "$head_code" = "200" ] && pass 'HEAD on a file is 200' || bad 'HEAD on a file is 200' "got $head_code"
+head_file="$tmp/head.headers"
+req -I -b "$jar" -o /dev/null -D "$head_file" "$tokenless"
+head_len=$(hget content-length <"$head_file")
+[ "$head_len" = "$get_len" ] && pass 'HEAD reports the GET length' || bad 'HEAD reports the GET length' "head=$head_len get=$get_len"
+grep -qi '^location:' "$head_file" && bad 'HEAD does not redirect' "$(cat "$head_file")" || pass 'HEAD does not redirect'
+grep -qi '^set-cookie:' "$head_file" && bad 'HEAD sets no cookie' "$(cat "$head_file")" || pass 'HEAD sets no cookie'
+
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/f/$file_id"
+head_code=$(head -n 1 "$head_file" | tr -d '\r')
+case $head_code in
+  "HTTP/1.1 200"*) pass 'HEAD /f/<id> answers the file' ;;
+  *) bad 'HEAD /f/<id> answers the file' "$head_code" ;;
+esac
+hget content-type <"$head_file" | grep -q '^text/plain' && pass 'HEAD /f/<id> carries the file type' || bad 'HEAD /f/<id> carries the file type' "$(hget content-type <"$head_file")"
+head_len=$(hget content-length <"$head_file")
+[ "$head_len" = "$get_len" ] && pass 'HEAD /f/<id> carries the file length' || bad 'HEAD /f/<id> carries the file length' "got $head_len"
+
+req -I -o /dev/null -D "$head_file" "$origin/f/$file_id?token=$token"
+grep -qi '^location:' "$head_file" && bad 'HEAD with a token does not redirect' "$(cat "$head_file")" || pass 'HEAD with a token does not redirect'
+grep -qi '^set-cookie:' "$head_file" && bad 'HEAD with a token sets no cookie' "$(cat "$head_file")" || pass 'HEAD with a token sets no cookie'
+hget content-type <"$head_file" | grep -q '^text/plain' && pass 'HEAD with a token still answers the file' || bad 'HEAD with a token still answers the file' "$(hget content-type <"$head_file")"
+
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/d/$dir_id"
+head_code=$(head -n 1 "$head_file" | tr -d '\r')
+case $head_code in
+  "HTTP/1.1 200"*) pass 'HEAD /d/<id> answers the index' ;;
+  *) bad 'HEAD /d/<id> answers the index' "$head_code" ;;
+esac
+grep -qi '^location:' "$head_file" && bad 'HEAD /d/<id> does not redirect' "$(cat "$head_file")" || pass 'HEAD /d/<id> does not redirect'
+hget content-type <"$head_file" | grep -q '^text/html' && pass 'HEAD /d/<id> carries the index type' || bad 'HEAD /d/<id> carries the index type' "$(hget content-type <"$head_file")"
+head_len=$(hget content-length <"$head_file")
+index_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$origin/d/$dir_id/")
+[ "$head_len" = "$index_len" ] && pass 'HEAD /d/<id> carries the index length' || bad 'HEAD /d/<id> carries the index length' "head=$head_len get=$index_len"
+
+# --- ranges ---------------------------------------------------------------
+printf '%%PDF-1.4\n%%fake body padding padding padding padding padding padding\n' >"$tmp/work/media.pdf"
+head -c 65536 /dev/zero >"$tmp/work/clip.mp4"
+pdf_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" media.pdf 2>/dev/null | head -n 1)
+pdf_path=$(printf '%s' "$pdf_url" | cut -d'?' -f1)
+mp4_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" clip.mp4 2>/dev/null | head -n 1)
+mp4_path=$(printf '%s' "$mp4_url" | cut -d'?' -f1)
+
+got=$(req -b "$jar" -H 'Range: bytes=0-3' -o "$tmp/range.body" -w '%{http_code}' "$tokenless")
+[ "$got" = "206" ] && pass 'a range request on text is 206' || bad 'a range request on text is 206' "got $got"
+[ "$(cat "$tmp/range.body")" = "hell" ] && pass 'a range request returns the slice' || bad 'a range request returns the slice' "$(cat "$tmp/range.body")"
+range_headers=$(req -b "$jar" -H 'Range: bytes=0-3' -D - -o /dev/null "$tokenless" | tr -d '\r')
+case $range_headers in
+  *"content-range: bytes 0-3/12"*) pass 'a range response names the range' ;;
+  *) bad 'a range response names the range' "$range_headers" ;;
+esac
+
+got=$(req -b "$jar" -H 'Range: bytes=0-4' -o /dev/null -w '%{http_code} %{content_type}' "$pdf_path")
+case $got in
+  "206 application/pdf"*) pass 'a pdf range is 206 and keeps its type' ;;
+  *) bad 'a pdf range is 206 and keeps its type' "$got" ;;
+esac
+
+got=$(req -b "$jar" -H 'Range: bytes=100-199' -o /dev/null -w '%{http_code} %{size_download}' "$mp4_path")
+[ "$got" = "206 100" ] && pass 'a video range is 206 with the slice length' || bad 'a video range is 206 with the slice length' "got $got"
+range_headers=$(req -b "$jar" -H 'Range: bytes=100-199' -D - -o /dev/null "$mp4_path" | tr -d '\r')
+case $range_headers in
+  *"content-range: bytes 100-199/65536"*) pass 'a video range names the slice' ;;
+  *) bad 'a video range names the slice' "$range_headers" ;;
+esac
+case $range_headers in
+  *"accept-ranges: bytes"*) pass 'a video range advertises byte ranges' ;;
+  *) bad 'a video range advertises byte ranges' "$range_headers" ;;
+esac
+got=$(req -b "$jar" -H 'Range: bytes=65500-' -o /dev/null -w '%{http_code} %{size_download}' "$mp4_path")
+[ "$got" = "206 36" ] && pass 'an open-ended video range seeks to the end' || bad 'an open-ended video range seeks to the end' "got $got"
+
+plain_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$mp4_path" | tr -d '\r')
+printf '%s' "$plain_headers" | grep -qi '^accept-ranges: bytes' && pass 'a plain video GET advertises byte ranges' || bad 'a plain video GET advertises byte ranges' "$plain_headers"
+head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' "$mp4_path" | tr -d '\r')
+printf '%s' "$head_headers" | grep -qi '^accept-ranges: bytes' && pass 'a video HEAD advertises byte ranges too' || bad 'a video HEAD advertises byte ranges too' "$head_headers"
+page_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$origin/d/$dir_id/" | tr -d '\r')
+printf '%s' "$page_headers" | grep -qi '^accept-ranges' && bad 'a generated page advertises no byte ranges' "$page_headers" || pass 'a generated page advertises no byte ranges'
+
+# --- attachment and the filename* ----------------------------------------
+printf '\000\001BIN' >"$tmp/work/数据 集.bin"
+printf 'unknown\n' >"$tmp/work/thing.xyz"
+for name in '数据 集.bin' thing.xyz; do
+  u=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" "$name" 2>/dev/null | head -n 1)
+  p=$(printf '%s' "$u" | cut -d'?' -f1)
+  req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$p"
+  grep -qi '^content-disposition: attachment;' "$tmp/disp.headers" && pass "$name downloads" || bad "$name downloads" "$(hget content-disposition <"$tmp/disp.headers")"
+done
+req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" '数据 集.bin' 2>/dev/null | head -n 1 | cut -d'?' -f1)"
+disp=$(hget content-disposition <"$tmp/disp.headers")
+case $disp in
+  *"filename*=UTF-8''%E6%95%B0%E6%8D%AE%20%E9%9B%86.bin"*) pass 'a non-ascii name is percent-encoded in filename*' ;;
+  *) bad 'a non-ascii name is percent-encoded in filename*' "$disp" ;;
+esac
+
+# --- method before auth ---------------------------------------------------
+for method in POST PUT DELETE; do
+  got=$(req -X "$method" -o /dev/null -w '%{http_code}' "$tokenless")
+  [ "$got" = "405" ] && pass "$method without a token is 405" || bad "$method without a token is 405" "got $got"
+done
+got=$(req -X POST -o "$tmp/post.body" -w '%{http_code}' "$tokenless?token=$token")
+[ "$got" = "405" ] && pass 'POST with a token is still 405' || bad 'POST with a token is still 405' "got $got"
+[ "$(cat "$tmp/post.body")" = "Method Not Allowed" ] && pass 'the 405 body is the method line' || bad 'the 405 body is the method line' "$(cat "$tmp/post.body")"
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
