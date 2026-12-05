@@ -1,8 +1,8 @@
 // Owned by both sides: the runtime directory layout, server.json, the IPC
 // envelope and URL composition. Nothing here knows about HTTP or rendering.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
 
@@ -12,6 +12,16 @@ export const PROTOCOL_VERSION = 1;
 export const DEFAULT_PORT = 8087;
 export const DEFAULT_IDLE = 600;
 export const FORBIDDEN_LINE = "openx: token missing or expired — re-run the command that printed this URL";
+
+/** The whole cold-start path is one deadline; nothing inside it extends it. */
+export const START_BUDGET_MS = 15_000;
+/** How long a waiter gives the winner's socket, and how long it waits before re-reading the lock. */
+export const LOCK_WAIT_MS = 5_000;
+/** Reserved at the tail of the budget for the registration that follows readiness. */
+export const REGISTRATION_RESERVE_MS = 2_000;
+export const READY_TIMEOUT_MS = 10_000;
+/** A lock this young may still be mid-write: do not judge it unreadable yet. */
+const LOCK_SETTLE_MS = 1_000;
 
 export interface Envelope {
   v: number;
@@ -32,6 +42,8 @@ export interface ServerRecord {
   origin: string;
   port: number;
   token: string;
+  /** Minted by the starter, echoed by the daemon: identifies one lock generation. */
+  nonce: string;
 }
 
 export interface Entry {
@@ -171,13 +183,221 @@ export function procStartTime(pid: number): string {
   }
 }
 
+
+/**
+ * One cold-start deadline. Each phase asks for its own timeout and gets
+ * `min(that, what is left after the phase's reserve)`, so a slow lock wait
+ * shrinks the readiness wait rather than pushing the total past the budget.
+ */
+export class Deadline {
+  readonly end: number;
+
+  constructor(budgetMs: number = START_BUDGET_MS, now: number = Date.now()) {
+    this.end = now + budgetMs;
+  }
+
+  remaining(now: number = Date.now()): number {
+    return Math.max(0, this.end - now);
+  }
+
+  /** The slice a phase may use, or null when its reserve has already been eaten. */
+  slice(desiredMs: number, reserveMs: number, now: number = Date.now()): number | null {
+    const left = this.end - now - reserveMs;
+    if (left <= 0) return null;
+    return Math.min(desiredMs, left);
+  }
+}
+
+// --- start-up lock --------------------------------------------------------
+//
+// The lock is a directory: mkdir is the atomic primitive that decides which
+// caller becomes the starter. The daemon rewrites pid/start to its own once it
+// owns the socket, so from then on the lock names a live process.
+
+export interface LockHolder {
+  pid: number;
+  start: string;
+  nonce: string;
+}
+
+export type LockAttempt =
+  | { kind: "acquired"; nonce: string }
+  | { kind: "busy"; holder: LockHolder | null }
+  /** We lost a takeover rename; the directory changed under us. Retry. */
+  | { kind: "raced" };
+
+export interface LockContext {
+  pid?: number;
+  alive?: (pid: number) => boolean;
+  startOf?: (pid: number) => string;
+  nonce?: string;
+}
+
+/**
+ * A recorded start stamp that differs from the current one means the pid was
+ * recycled. When either stamp is unavailable the check cannot be performed, and
+ * a live pid is then treated as live: refusing to displace a possible daemon is
+ * the safer failure.
+ */
+export function holderLive(recordedStart: string, currentStart: string, alive: boolean): boolean {
+  if (!alive) return false;
+  if (recordedStart === "" || currentStart === "") return true;
+  return recordedStart === currentStart;
+}
+
+export function mintNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function readLockHolder(lockDir: string): LockHolder | null {
+  try {
+    const pid = Number(readFileSync(join(lockDir, "pid"), "utf8").trim());
+    const start = readFileSync(join(lockDir, "start"), "utf8").trim();
+    const nonce = readFileSync(join(lockDir, "nonce"), "utf8").trim();
+    if (!Number.isInteger(pid) || pid <= 0 || nonce === "") return null;
+    return { pid, start, nonce };
+  } catch {
+    return null;
+  }
+}
+
+function writeLockHolder(lockDir: string, holder: LockHolder): void {
+  writeFileSync(join(lockDir, "pid"), String(holder.pid), { mode: 0o600 });
+  writeFileSync(join(lockDir, "start"), holder.start, { mode: 0o600 });
+  writeFileSync(join(lockDir, "nonce"), holder.nonce, { mode: 0o600 });
+}
+
+/**
+ * One attempt at becoming the starter. Never deletes a lock it did not judge
+ * dead, and never displaces a live holder: that caller is the winner and the
+ * loser must wait for its socket instead.
+ */
+export function tryAcquireLock(paths: RuntimePaths, context: LockContext = {}): LockAttempt {
+  const pid = context.pid ?? process.pid;
+  const alive = context.alive ?? isProcessAlive;
+  const startOf = context.startOf ?? procStartTime;
+  const nonce = context.nonce ?? mintNonce();
+  const holder: LockHolder = { pid, start: startOf(pid), nonce };
+
+  try {
+    mkdirSync(paths.lock, { mode: 0o700 });
+    writeLockHolder(paths.lock, holder);
+    return { kind: "acquired", nonce };
+  } catch {
+    // the directory already exists; decide below whether its holder is dead
+  }
+
+  const current = readLockHolder(paths.lock);
+  if (current && holderLive(current.start, startOf(current.pid), alive(current.pid))) {
+    return { kind: "busy", holder: current };
+  }
+  // mkdir and the first write are not atomic: a lock that is unreadable but
+  // only milliseconds old is still being written, not left over.
+  if (!current && lockSettling(paths.lock)) {
+    return { kind: "busy", holder: null };
+  }
+  return takeOverLock(paths, current, holder);
+}
+
+function lockSettling(lockDir: string, now: number = Date.now()): boolean {
+  try {
+    return now - statSync(lockDir).mtimeMs < LOCK_SETTLE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function sameHolder(a: LockHolder | null, b: LockHolder | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.pid === b.pid && a.start === b.start && a.nonce === b.nonce;
+}
+
+/**
+ * Takes over a lock judged dead by moving it aside with rename, re-checking the
+ * holder it was judged on, and only then creating a fresh directory. A second
+ * waiter that judged the same lock dead loses the rename and goes back to
+ * waiting, so two callers cannot both become the starter.
+ */
+function takeOverLock(paths: RuntimePaths, judged: LockHolder | null, holder: LockHolder): LockAttempt {
+  const stale = join(paths.dir, `lock.stale.${holder.pid}-${holder.nonce}`);
+  try {
+    renameSync(paths.lock, stale);
+  } catch {
+    return { kind: "raced" };
+  }
+
+  if (!sameHolder(judged, readLockHolder(stale))) {
+    // Something rewrote the lock between the read and the rename: put it back.
+    try {
+      renameSync(stale, paths.lock);
+    } catch {
+      rmSync(stale, { recursive: true, force: true });
+    }
+    return { kind: "busy", holder: readLockHolder(paths.lock) };
+  }
+
+  try {
+    mkdirSync(paths.lock, { mode: 0o700 });
+  } catch {
+    rmSync(stale, { recursive: true, force: true });
+    return { kind: "raced" };
+  }
+  writeLockHolder(paths.lock, holder);
+  rmSync(stale, { recursive: true, force: true });
+  return { kind: "acquired", nonce: holder.nonce };
+}
+
+/** The daemon only releases a lock that still carries its own nonce. */
+export function releaseLock(paths: RuntimePaths, nonce: string): boolean {
+  const holder = readLockHolder(paths.lock);
+  if (!holder || holder.nonce !== nonce) return false;
+  try {
+    rmSync(paths.lock, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rewrites pid/start to the daemon's own, but only while it still owns the lock. */
+export function rewriteLockHolder(paths: RuntimePaths, nonce: string, pid: number, start: string): boolean {
+  const holder = readLockHolder(paths.lock);
+  if (!holder || holder.nonce !== nonce) return false;
+  try {
+    writeLockHolder(paths.lock, { pid, start, nonce });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when a daemon answers on the socket, so a leftover file must not be unlinked. */
+export async function unixSocketAnswers(socketPath: string, timeoutMs = 300): Promise<boolean> {
+  try {
+    const reply = await callDaemon(socketPath, "ping", { timeoutMs });
+    return reply.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Eight base-36 characters: 41 bits of randomness, short enough to type. */
 export function id(): string {
-  const limit = 36 ** 8;
-  const value = crypto.getRandomValues(new Uint32Array(1))[0]! * 2 ** 9;
-  return Math.floor((value + crypto.getRandomValues(new Uint32Array(1))[0]! % 512) % limit)
-    .toString(36)
-    .padStart(8, "0");
+  const draw = crypto.getRandomValues(new Uint32Array(2));
+  // 32 bits shifted by 9 plus 9 more: 41 bits, which is the whole space eight
+  // base-36 characters can hold without leaning on a per-daemon sequence.
+  const value = draw[0]! * 512 + (draw[1]! & 0x1ff);
+  return value.toString(36).padStart(8, "0");
+}
+
+/** The allocator draws until the candidate is not already live. */
+export function uniqueId(taken: (candidate: string) => boolean, draw: () => string = id): string {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const candidate = draw();
+    if (!taken(candidate)) return candidate;
+  }
+  throw new Error("could not allocate an entry id");
 }
 
 /** encodeURIComponent leaves characters the unreserved set excludes. */
@@ -196,9 +416,177 @@ export function entryPrefix(entry: Entry): string {
   return (entry.path === entry.root ? "/d/" : "/f/") + entry.id;
 }
 
-/** Composes the canonical, token-bearing URL the CLI prints. */
+/** Composes the canonical, token-bearing URL of an entry's own path. */
 export function entryUrl(origin: string, entry: Entry, token: string): string {
-  return `${origin}${canonicalPath(entryPrefix(entry), entry.root, entry.path)}?token=${token}`;
+  return entryUrlFor(origin, entry, entry.path, token);
+}
+
+/** Composes the URL of any path served by an entry, reused paths included. */
+export function entryUrlFor(origin: string, entry: Entry, target: string, token: string): string {
+  return `${origin}${canonicalPath(entryPrefix(entry), entry.root, target)}?token=${token}`;
+}
+
+export type WatcherState = "watching" | "polling" | "off";
+
+/** What the daemon reports for one entry, and what `status`/`ls` print. */
+export interface StatusEntry {
+  id: string;
+  /** The absolute registered path. */
+  path: string;
+  /** The directory requests resolve against. */
+  root: string;
+  watcher: WatcherState;
+  missing: boolean;
+  /** RFC 3339 UTC. */
+  registeredAt: string;
+  /** Paths folded into this directory entry by later registrations. */
+  reused: string[];
+}
+
+/** Percent-encodes every segment but keeps the separators a path needs. */
+export function encodePath(value: string): string {
+  return value.split("/").map(encodeSegment).join("/");
+}
+
+/** `<id>\t<path>\t<root>\t<watcher>\t<missing>\t<registered>`, tab-separated. */
+export function formatEntryLine(entry: StatusEntry): string {
+  return [
+    entry.id,
+    encodePath(entry.path),
+    encodePath(entry.root),
+    entry.watcher,
+    entry.missing ? "1" : "0",
+    entry.registeredAt,
+  ].join("\t");
+}
+
+/** One entry line followed by its `+\t<path>` reused lines. */
+export function formatEntryLines(entries: StatusEntry[]): string[] {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    lines.push(formatEntryLine(entry));
+    for (const path of entry.reused) lines.push(`+\t${encodePath(path)}`);
+  }
+  return lines;
+}
+
+// --- network scope --------------------------------------------------------
+//
+// Binding is IPv4-only in this version, and the advertised origin has to name an
+// address a caller can actually reach: for a wildcard bind that is the default
+// route interface's own address, never 0.0.0.0.
+
+export function isIpv4Literal(host: string): boolean {
+  const parts = host.split(".");
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+export function isLoopbackAddress(host: string): boolean {
+  return host === "::1" || (isIpv4Literal(host) && host.startsWith("127."));
+}
+
+export function isWildcardAddress(host: string): boolean {
+  return host === "0.0.0.0" || host === "::";
+}
+
+export function isPrivateOrLinkLocal(host: string): boolean {
+  if (!isIpv4Literal(host)) return false;
+  const [a, b] = host.split(".").map(Number) as [number, number];
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+/**
+ * The one warning a routable bind deserves. A wildcard is the explicit --lan
+ * request and is announced per registration instead, so it stays silent here.
+ */
+export function addressWarning(host: string): string | null {
+  if (!isIpv4Literal(host) || isLoopbackAddress(host) || isWildcardAddress(host) || isPrivateOrLinkLocal(host)) {
+    return null;
+  }
+  return `openx: warning: ${host} is neither loopback nor a private or link-local address; the token is sent in cleartext over that interface`;
+}
+
+/**
+ * The warning a listener deserves. A concrete bind is judged by itself; a
+ * wildcard is judged by the address it advertises, since 0.0.0.0 names no
+ * interface and the caller is reachable at the address the URL carries.
+ */
+export function bindWarning(bind: string, advertised: string): string | null {
+  if (!isWildcardAddress(bind)) return addressWarning(bind);
+  return addressWarning(advertised);
+}
+
+/** Runs one discovery command and returns its stdout, or null when it fails. */
+export type CommandRunner = (argv: string[]) => string | null;
+
+export function defaultCommandRunner(argv: string[]): string | null {
+  try {
+    const proc = Bun.spawnSync(argv, { stdout: "pipe", stderr: "ignore" });
+    if (proc.exitCode !== 0) return null;
+    return proc.stdout.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function localIpv4s(): string[] {
+  const found: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const address of list ?? []) {
+      if (address.family === "IPv4" && !address.internal) found.push(address.address);
+    }
+  }
+  return found;
+}
+
+export function parseDefaultRouteInterface(output: string): string | null {
+  const match = /^\s*interface:\s*(\S+)\s*$/m.exec(output);
+  return match?.[1] ?? null;
+}
+
+export function parseRouteSource(output: string): string | null {
+  const match = /\bsrc\s+(\d{1,3}(?:\.\d{1,3}){3})\b/.exec(output);
+  return match?.[1] ?? null;
+}
+
+export interface LanDiscovery {
+  /** The address the advertised origin uses; null when nothing is reachable. */
+  primary: string | null;
+  /** Further candidates, only for the no-default-route note on stderr. */
+  extras: string[];
+}
+
+export function chooseLanAddress(candidates: string[]): LanDiscovery {
+  const usable = [...new Set(candidates.filter((c) => isIpv4Literal(c) && !isLoopbackAddress(c)))];
+  return { primary: usable[0] ?? null, extras: usable.slice(1) };
+}
+
+/**
+ * The address a wildcard bind advertises: the default route's own interface,
+ * because that is the one a caller on the same network reaches. Without a
+ * default route the first non-loopback IPv4 stands in and the rest come back as
+ * extras, so the one-URL-per-path contract on stdout is never broken.
+ */
+export function lanDiscovery(
+  run: CommandRunner = defaultCommandRunner,
+  platform: string = process.platform,
+  addresses: () => string[] = localIpv4s,
+): LanDiscovery {
+  if (platform === "darwin") {
+    const iface = parseDefaultRouteInterface(run(["route", "-n", "get", "default"]) ?? "");
+    if (iface) {
+      const host = (run(["ipconfig", "getifaddr", iface]) ?? "").trim().split("\n")[0]?.trim() ?? "";
+      if (isIpv4Literal(host) && !isLoopbackAddress(host)) return { primary: host, extras: [] };
+    }
+  } else {
+    const host = parseRouteSource(run(["ip", "route", "get", "1.1.1.1"]) ?? "");
+    if (host !== null && !isLoopbackAddress(host)) return { primary: host, extras: [] };
+  }
+  return chooseLanAddress(addresses());
 }
 
 export interface ParsedEnvelopes {
