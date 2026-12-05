@@ -148,6 +148,58 @@ case $headers in
   *) bad "nosniff on a file" ;;
 esac
 
+# --- directory index ------------------------------------------------------
+mkdir -p "$tmp/work/tree/sub"
+printf 'a\n' >"$tmp/work/tree/a.txt"
+printf 'inner\n' >"$tmp/work/tree/sub/inner.txt"
+printf 'hidden\n' >"$tmp/work/tree/.hidden"
+real_tree=$(cd "$tmp/work/tree" && pwd -P)
+
+dir_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" tree 2>/dev/null | head -n 1)
+dir_path=${dir_url%%\?*}
+rest=${dir_path##*/d/}
+dir_id=${rest%/}
+case $dir_path in
+  "$origin"/d/*/) pass "a directory prints a slashed index URL" ;;
+  *) bad "a directory prints a slashed index URL" "$dir_path" ;;
+esac
+
+got=$(req -o "$tmp/index.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$dir_path")
+case $got in
+  "200 text/html"*) pass "the root index is html" ;;
+  *) bad "the root index is html" "$got" ;;
+esac
+grep -q "<h1 class=\"path\">$real_tree</h1>" "$tmp/index.out" && pass "the index title is the absolute path" || bad "the index title is the absolute path" "$(head -c 300 "$tmp/index.out")"
+grep -q ">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
+grep -q "/d/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
+grep -q 'class=" hid"' "$tmp/index.out" && pass "hidden entries are dimmed" || bad "hidden entries are dimmed"
+if grep -q '>..</a>' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+
+got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
+[ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
+grep -q "/d/$dir_id/\">..</a>" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
+grep -q ">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+
+for target in "sub/" "sub/inner.txt" "a.txt"; do
+  got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}$target")
+  [ "$got" = "200" ] && pass "clicking $target is 200" || bad "clicking $target is 200" "got $got"
+done
+
+got=$(req -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub")
+case $got in
+  "302 "*"/sub/") pass "an un-slashed directory redirects to the slashed form" ;;
+  *) bad "an un-slashed directory redirects to the slashed form" "$got" ;;
+esac
+got=$(req -o /dev/null -w '%{http_code}' -I -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub")
+[ "$got" = "200" ] && pass "HEAD on an un-slashed directory answers 200" || bad "HEAD on an un-slashed directory answers 200" "got $got"
+
+file_id=${path#*/f/}
+file_id=${file_id%%/*}
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree/")
+[ "$got" = "404" ] && pass "a directory under a file entry is 404" || bad "a directory under a file entry is 404" "got $got"
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree")
+[ "$got" = "404" ] && pass "a directory under a file entry does not index" || bad "a directory under a file entry does not index" "got $got"
+
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
