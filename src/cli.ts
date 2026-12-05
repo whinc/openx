@@ -1,7 +1,16 @@
 // The CLI: argument parsing, the daemon bootstrap, and the thin subcommands.
 // It prints one bare URL per registered path and returns; the daemon lives on.
 
-import { closeSync, openSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  statSync,
+} from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import {
   DEFAULT_IDLE,
@@ -16,11 +25,13 @@ import {
   bindWarning,
   callDaemon,
   encodePath,
+  entryUrl,
   formatEntryLines,
   isLoopbackAddress,
   isProcessAlive,
   isWildcardAddress,
   lanDiscovery,
+  parseEnvelopes,
   prepareRuntimeDir,
   procStartTime,
   readServerRecord,
@@ -43,16 +54,22 @@ export interface Parsed {
   attach: boolean;
   version: boolean;
   help: boolean;
-  subcommand?: "stop" | "status" | "close";
+  subcommand?: "stop" | "status" | "ls" | "url" | "close";
   ids: string[];
 }
 
-const USAGE = `Usage: openx [options] <path...>
-       openx status
-       openx close <id...>
-       openx stop
+const SUBCOMMANDS = ["stop", "status", "ls", "url", "close"] as const;
+type Subcommand = (typeof SUBCOMMANDS)[number];
 
-Turn a local file or directory into a temporary local URL.
+function isSubcommand(arg: string): arg is Subcommand {
+  return (SUBCOMMANDS as readonly string[]).includes(arg);
+}
+
+const USAGE = `Usage: openx [options] <path...>
+       openx status | ls | url <id> | close <id...> | stop
+
+Turn a local file or directory into a temporary local URL and print it.
+One daemon serves every path; it exits after --idle seconds without activity.
 
 Options:
   --idle <seconds>  exit after this long with no activity (0 disables; default 600)
@@ -61,9 +78,21 @@ Options:
   --lan             shorthand for --host 0.0.0.0
   --no-open         print the URL without opening a browser
   --open            open a browser even when OPENX_NO_OPEN is set
-  -f, --attach      stay and follow the daemon log
+  -f, --attach      follow the daemon log instead of opening a browser
   --version         print the version
-  --help            print this help`;
+  --help            print this help
+
+Subcommands:
+  status            daemon state plus one line per entry
+  ls                just the entry lines
+  url <id>          the entry's canonical URL, token included
+  close <id...>     revoke entries; a path another entry covers stays served
+  stop              shut the daemon down
+
+Only a Markdown page or a directory index keeps the daemon alive while it is
+visible: a PDF, an image or a video does not, so pass --idle 0 to keep one up.
+A file entry serves its parent directory by name (unlistable) so a document's
+sibling images resolve. Ctrl-C during --attach only detaches.`;
 
 export async function main(argv: string[]): Promise<number> {
   const parsed = parseArguments(argv);
@@ -75,10 +104,18 @@ export async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
+  // A subcommand ignores every start-up flag: it talks to whichever daemon the
+  // runtime directory holds, and an exported OPENX_PORT must not reach it.
   if (parsed.subcommand === "stop") return stopDaemon();
   if (parsed.subcommand === "status") return statusCommand();
+  if (parsed.subcommand === "ls") return lsCommand();
+  if (parsed.subcommand === "url") return urlCommand(parsed.ids[0]!);
   if (parsed.subcommand === "close") return closeCommand(parsed.ids);
   if (parsed.paths.length === 0) {
+    // An empty daemon is a listener with no purpose, so neither of these starts
+    // one: they either apply to a daemon that exists or they fail.
+    if (parsed.attach) return attachOnly();
+    if (parsed.idle !== undefined) return setIdleOnly(parsed.idle);
     console.error(USAGE);
     return 2;
   }
@@ -123,8 +160,17 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
-  const record = await ensureDaemon(paths, { port, host, idle, explicit }, deadline);
-  if (!record) return 1;
+  const started = await ensureDaemon(paths, { port, host, idle, explicit }, deadline);
+  if (!started) return 1;
+  const record = started.record;
+
+  // An explicit --idle applies to whatever daemon answers, not only to one this
+  // invocation spawns: on a cold start it is already the spawn default, and the
+  // op only restarts the window, which the table asks for either way.
+  if (parsed.idle !== undefined) {
+    const applied = await applyIdle(paths, parsed.idle);
+    if (applied !== 0) return applied;
+  }
 
   // Registration gets whatever the start path left, never more than 10 s: the
   // reserve kept by the start path is exactly this step's floor.
@@ -134,10 +180,25 @@ export async function main(argv: string[]): Promise<number> {
     printTail(paths.log);
     return 1;
   }
-  const reply = await callDaemon(paths.socket, "register", {
-    data: { paths: absolute },
-    timeoutMs: Math.max(1, registerBudget),
-  }).catch((error: Error) => ({ ok: false, error: error.message } as const));
+  let reply;
+  try {
+    reply = await callDaemon(paths.socket, "register", {
+      data: { paths: absolute },
+      timeoutMs: Math.max(1, registerBudget),
+    });
+  } catch (error) {
+    // A register is slow for a reason of its own — arming a recursive watcher —
+    // so a timeout says so instead of borrowing the "busy" wording.
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "timeout") {
+      console.error(
+        "openx: the daemon did not answer the registration in time; the entry may exist, check `openx status`",
+      );
+      return 1;
+    }
+    console.error(`openx: ${message}`);
+    return 1;
+  }
   if (!reply.ok) {
     console.error(`openx: ${reply.error ?? "registration failed"}`);
     return 1;
@@ -156,8 +217,10 @@ export async function main(argv: string[]): Promise<number> {
     : { primary: null, extras: [] };
   for (const line of registrationNotes(record, discovery)) console.error(line);
 
+  // A follower is watching the log, not the page, so --attach takes the place
+  // of the browser handoff rather than adding to it.
+  if (parsed.attach) return followLog(paths, started.started);
   if (!parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv))) handoff(entries[0]!.url);
-  if (parsed.attach) return followLog(paths);
   return 0;
 }
 
@@ -176,7 +239,7 @@ function parseArguments(argv: string[]): Parsed {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (positionalOnly) {
-      if (parsed.subcommand === "close") parsed.ids.push(arg);
+      if (takesIds(parsed.subcommand)) parsed.ids.push(arg);
       else parsed.paths.push(arg);
       continue;
     }
@@ -185,13 +248,9 @@ function parseArguments(argv: string[]): Parsed {
       continue;
     }
     if (!arg.startsWith("-") || arg === "-") {
-      if (
-        parsed.paths.length === 0 &&
-        parsed.subcommand === undefined &&
-        (arg === "stop" || arg === "status" || arg === "close")
-      ) {
+      if (parsed.paths.length === 0 && parsed.subcommand === undefined && isSubcommand(arg)) {
         parsed.subcommand = arg;
-      } else if (parsed.subcommand === "close") {
+      } else if (takesIds(parsed.subcommand)) {
         parsed.ids.push(arg);
       } else {
         parsed.paths.push(arg);
@@ -249,6 +308,12 @@ function parseArguments(argv: string[]): Parsed {
   if (parsed.subcommand !== undefined && parsed.paths.length > 0) {
     usageError(`${parsed.subcommand} does not take paths`);
   }
+  if (parsed.subcommand === "url" && parsed.ids.length !== 1) {
+    usageError("url needs exactly one entry id");
+  }
+  if (parsed.subcommand === "close" && parsed.ids.length === 0) {
+    usageError("close needs at least one entry id");
+  }
   if (parsed.paths.length === 0 && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
     usageError("--lan, --host and --port need at least one path to register");
   }
@@ -256,6 +321,10 @@ function parseArguments(argv: string[]): Parsed {
     usageError("--open and --no-open only modify the default command");
   }
   return parsed;
+}
+
+function takesIds(subcommand: Subcommand | undefined): boolean {
+  return subcommand === "url" || subcommand === "close";
 }
 
 function usageError(message: string): never {
@@ -347,16 +416,22 @@ function originHost(origin: string): string {
   }
 }
 
+interface Started {
+  record: ServerRecord;
+  /** True when this invocation spawned it, which is what the log tail needs. */
+  started: boolean;
+}
+
 /**
- * Returns the server record of a daemon that answers, starting one when none
- * does. Every step takes min(its own timeout, what the deadline leaves after
- * the registration reserve), so a slow lock wait cannot push the total past
- * the 15 s budget.
+ * Returns the record of a daemon that answers, starting one when none does.
+ * Every step takes min(its own timeout, what the deadline leaves after the
+ * registration reserve), so a slow lock wait cannot push the total past the
+ * 15 s budget.
  */
-async function ensureDaemon(paths: RuntimePaths, wanted: Wanted, deadline: Deadline): Promise<ServerRecord | null> {
+async function ensureDaemon(paths: RuntimePaths, wanted: Wanted, deadline: Deadline): Promise<Started | null> {
   const existing = readServerRecord(paths);
   if (existing && isProcessAlive(existing.pid) && (await ping(paths))) {
-    return acceptRecord(existing, wanted);
+    return reuse(acceptRecord(existing, wanted));
   }
 
   let waited = false;
@@ -368,7 +443,8 @@ async function ensureDaemon(paths: RuntimePaths, wanted: Wanted, deadline: Deadl
     }
     const attempt = tryAcquireLock(paths);
     if (attempt.kind === "acquired") {
-      return startDaemon(paths, wanted, attempt.nonce, deadline);
+      const record = await startDaemon(paths, wanted, attempt.nonce, deadline);
+      return record ? { record, started: true } : null;
     }
     if (attempt.kind === "raced") {
       // Another waiter judged the same lock dead and moved it first: retry the
@@ -388,11 +464,15 @@ async function ensureDaemon(paths: RuntimePaths, wanted: Wanted, deadline: Deadl
     }
     waited = true;
     const record = await waitForDaemon(paths, waitBudget);
-    if (record) return acceptRecord(record, wanted);
+    if (record) return reuse(acceptRecord(record, wanted));
     // Re-read the lock once: a starter that vanished is taken over above.
   }
   console.error("openx: another openx is starting, retry in a moment");
   return null;
+}
+
+function reuse(record: ServerRecord | null): Started | null {
+  return record ? { record, started: false } : null;
 }
 
 /** A running daemon must match the requested port, and must speak our protocol. */
@@ -627,22 +707,239 @@ function handoff(url: string): void {
   }
 }
 
-async function followLog(paths: RuntimePaths): Promise<number> {
-  // Ticket 09 owns the full follower; this minimal tail keeps --attach honest.
-  let offset = 0;
-  const timer = setInterval(() => {
+// --- following the log ----------------------------------------------------
+
+/**
+ * The follower holds an `attach` connection, which the daemon counts as
+ * activity, and reads the log by name: a rotation renames the file we hold, so
+ * the name's inode is what says 'reopen', and a truncation is a size below the
+ * offset already consumed.
+ */
+export class LogTail {
+  private fd: number | null = null;
+  private ino = -1;
+  private offset = 0;
+
+  constructor(private readonly path: string, fromStart: boolean) {
+    this.open(fromStart ? 0 : this.size());
+  }
+
+  /** Everything appended since the last call, as zero or more chunks. */
+  poll(): string[] {
+    const chunks: string[] = [];
+    const stat = this.statByName();
+    if (stat === null) return chunks;
+    if (this.fd === null) {
+      this.open(0);
+    } else if (stat.ino !== this.ino) {
+      // The rotation renamed our file and opened a new one: drain the old
+      // descriptor first so its last lines are not lost.
+      const rest = this.readAvailable();
+      if (rest) chunks.push(rest);
+      this.close();
+      this.open(0);
+    } else if (stat.size < this.offset) {
+      this.offset = 0;
+    }
+    const fresh = this.readAvailable();
+    if (fresh) chunks.push(fresh);
+    return chunks;
+  }
+
+  close(): void {
+    if (this.fd === null) return;
     try {
-      const text = readFileSync(paths.log, "utf8");
-      process.stderr.write(text.slice(offset));
-      offset = text.length;
+      closeSync(this.fd);
     } catch {}
-  }, 250);
-  return await new Promise<number>((resolve) => {
-    process.on("SIGINT", () => {
-      clearInterval(timer);
-      resolve(0);
+    this.fd = null;
+  }
+
+  private open(offset: number): void {
+    try {
+      this.fd = openSync(this.path, "r");
+      this.ino = fstatSync(this.fd).ino;
+      this.offset = offset;
+    } catch {
+      this.fd = null;
+      this.ino = -1;
+      this.offset = 0;
+    }
+  }
+
+  private statByName(): { ino: number; size: number } | null {
+    try {
+      const stat = statSync(this.path);
+      return { ino: stat.ino, size: stat.size };
+    } catch {
+      return null;
+    }
+  }
+
+  private size(): number {
+    return this.statByName()?.size ?? 0;
+  }
+
+  private readAvailable(): string {
+    if (this.fd === null) return "";
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let text = "";
+    for (;;) {
+      let read: number;
+      try {
+        read = readSync(this.fd, buffer, 0, buffer.length, this.offset);
+      } catch {
+        return text;
+      }
+      if (read <= 0) break;
+      text += buffer.toString("utf8", 0, read);
+      this.offset += read;
+    }
+    return text;
+  }
+}
+
+interface Attachment {
+  /** Resolves when the daemon drops the connection, which means it exited. */
+  closed: Promise<void>;
+  detach(): void;
+}
+
+/** One held `attach` connection: the daemon counts it as activity. */
+function holdAttach(socketPath: string, timeoutMs = 2_000): Promise<Attachment> {
+  return new Promise<Attachment>((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    let buffer = "";
+    let settled = false;
+    let peer: { write(data: string): void; end(): void } | null = null;
+    let onClosed: () => void = () => {};
+    const closed = new Promise<void>((done) => {
+      onClosed = done;
     });
+
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        peer?.end();
+      } catch {}
+      onClosed();
+      reject(error);
+    };
+    const timer = setTimeout(() => fail(new Error("timeout")), timeoutMs);
+
+    Bun.connect({
+      unix: socketPath,
+      socket: {
+        open(socket) {
+          peer = socket;
+          socket.write(JSON.stringify({ v: PROTOCOL_VERSION, id: requestId, op: "attach" }) + "\n");
+        },
+        data(socket, chunk) {
+          buffer += chunk.toString();
+          const parsed = parseEnvelopes(buffer);
+          buffer = parsed.rest;
+          const hit = parsed.messages.find((message) => message.id === requestId);
+          if (!hit || settled) return;
+          if (!hit.ok) {
+            fail(new Error(hit.error ?? "the daemon refused the attach"));
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          resolve({
+            closed,
+            detach() {
+              try {
+                socket.end();
+              } catch {}
+            },
+          });
+        },
+        error(_socket, error) {
+          fail(error instanceof Error ? error : new Error(String(error)));
+        },
+        close() {
+          if (!settled) fail(new Error("the daemon closed the connection"));
+          else onClosed();
+        },
+      },
+    }).catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))));
   });
+}
+
+/**
+ * Follows the log to stderr until Ctrl-C detaches (0) or the daemon exits (0).
+ * The held attach connection is what keeps the daemon from idling out.
+ */
+async function followLog(paths: RuntimePaths, fromStart: boolean): Promise<number> {
+  let attachment: Attachment;
+  try {
+    attachment = await holdAttach(paths.socket);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "timeout") {
+      console.error("openx: daemon is busy or not responding");
+      return 1;
+    }
+    console.error(`openx: ${message}`);
+    return 1;
+  }
+  let stop = false;
+  let gone = false;
+  const onSignal = () => {
+    stop = true;
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  void attachment.closed.then(() => {
+    gone = true;
+  });
+  const tail = new LogTail(paths.log, fromStart);
+  try {
+    while (!stop && !gone) {
+      await Bun.sleep(120);
+      for (const chunk of tail.poll()) process.stderr.write(chunk);
+    }
+    for (const chunk of tail.poll()) process.stderr.write(chunk);
+  } finally {
+    tail.close();
+    attachment.detach();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+  if (!stop) process.stderr.write("\nopenx: the daemon exited; stopped following\n");
+  return 0;
+}
+
+/** --attach with no paths: follow whatever daemon already answers, never start one. */
+async function attachOnly(): Promise<number> {
+  const paths = runtimePaths(process.env);
+  const record = readServerRecord(paths);
+  if (!record || !(await ping(paths))) {
+    console.error("openx: no daemon is running — --attach needs one to follow");
+    return 1;
+  }
+  return followLog(paths, false);
+}
+
+/** --idle with no paths: apply the window to the daemon that is already up. */
+async function setIdleOnly(seconds: number): Promise<number> {
+  const paths = runtimePaths(process.env);
+  if (!readServerRecord(paths)) return noDaemon("nothing to apply --idle to");
+  return applyIdle(paths, seconds);
+}
+
+/** The set-idle op restarts the window from the moment it is applied. */
+async function applyIdle(paths: RuntimePaths, seconds: number): Promise<number> {
+  try {
+    const reply = await callDaemon(paths.socket, "set-idle", { data: { seconds }, timeoutMs: 2_000 });
+    if (reply.ok) return 0;
+    console.error(`openx: ${reply.error ?? "set-idle failed"}`);
+    return 1;
+  } catch (error) {
+    return daemonCallFailed(error);
+  }
 }
 
 interface StatusData {
@@ -664,25 +961,40 @@ interface CloseData {
   stillServed: { id: string; path: string; by: string[] }[];
 }
 
-/** A read-only subcommand never prepares the runtime directory. */
-async function statusCommand(): Promise<number> {
+type StatusLookup =
+  | { kind: "ok"; record: ServerRecord; data: StatusData }
+  | { kind: "fail"; code: number };
+
+/**
+ * The status call every query subcommand starts from: it confirms the daemon
+ * answers and gives the entry lines, so status, ls and url cannot disagree.
+ * A read-only subcommand never prepares the runtime directory.
+ */
+async function fetchStatus(): Promise<StatusLookup> {
   const paths = runtimePaths(process.env);
-  if (!readServerRecord(paths)) return noDaemon();
+  const record = readServerRecord(paths);
+  if (!record) return { kind: "fail", code: noDaemon() };
   let reply;
   try {
     reply = await callDaemon(paths.socket, "status", { timeoutMs: 2_000 });
   } catch (error) {
-    return daemonCallFailed(error);
+    return { kind: "fail", code: daemonCallFailed(error) };
   }
   if (!reply.ok) {
     console.error(`openx: ${reply.error ?? "status failed"}`);
-    return 1;
+    return { kind: "fail", code: 1 };
   }
-  const data = reply.data as StatusData;
+  return { kind: "ok", record, data: reply.data as StatusData };
+}
+
+async function statusCommand(): Promise<number> {
+  const status = await fetchStatus();
+  if (status.kind === "fail") return status.code;
+  const data = status.data;
   // The header is human-readable; only the origin and the remaining budget are
   // read by anything mechanical. A null remaining means no window is running.
   const remaining = data.remaining === null ? "-" : `${data.remaining}s`;
-  console.log(`openx ${data.version} · protocol ${reply.v}`);
+  console.log(`openx ${data.version} · protocol ${PROTOCOL_VERSION}`);
   console.log(`pid ${data.pid} · bind ${data.bind}:${data.port}`);
   console.log(
     `origin ${data.origin} · uptime ${data.uptime}s · idle ${data.idle}s · remaining ${remaining}`,
@@ -691,8 +1003,40 @@ async function statusCommand(): Promise<number> {
   return 0;
 }
 
+/** The entry lines alone: the id column is what a caller acts on. */
+async function lsCommand(): Promise<number> {
+  const status = await fetchStatus();
+  if (status.kind === "fail") return status.code;
+  for (const line of formatEntryLines(status.data.entries)) console.log(line);
+  return 0;
+}
+
+/**
+ * The canonical URL of one entry: the origin and the token come from
+ * server.json, the id and the paths from the status line that confirmed the
+ * entry still exists. A deeper reused URL is a registration-time artefact and
+ * is deliberately not offered here.
+ */
+async function urlCommand(entryId: string): Promise<number> {
+  const status = await fetchStatus();
+  if (status.kind === "fail") return status.code;
+  const entry = status.data.entries.find((candidate) => candidate.id === entryId);
+  if (!entry) {
+    console.error(`openx: no such entry: ${entryId}`);
+    return 1;
+  }
+  console.log(entryUrl(status.record.origin, entry, status.record.token));
+  // A loopback daemon hands out a URL that only this machine can reach, which a
+  // caller about to send it somewhere else has to know. stdout stays bare.
+  if (isLoopbackAddress(status.record.bind)) {
+    console.error(
+      "openx: this daemon is bound to loopback; the URL works on this machine only (start it with --lan for a LAN address)",
+    );
+  }
+  return 0;
+}
+
 async function closeCommand(ids: string[]): Promise<number> {
-  if (ids.length === 0) usageError("close needs at least one entry id");
   const paths = runtimePaths(process.env);
   if (!readServerRecord(paths)) return noDaemon();
   let reply;
@@ -715,8 +1059,8 @@ async function closeCommand(ids: string[]): Promise<number> {
   return data.unknown.length > 0 ? 1 : 0;
 }
 
-function noDaemon(): number {
-  console.error("openx: no daemon is running");
+function noDaemon(detail?: string): number {
+  console.error(`openx: no daemon is running${detail ? ` — ${detail}` : ""}`);
   return 1;
 }
 

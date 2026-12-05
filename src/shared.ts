@@ -1,7 +1,18 @@
 // Owned by both sides: the runtime directory layout, server.json, the IPC
 // envelope and URL composition. Nothing here knows about HTTP or rendering.
 
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
@@ -691,6 +702,66 @@ export async function callDaemon(socketPath: string, op: string, options: CallOp
       },
     }).catch((error) => finish(error instanceof Error ? error : new Error(String(error))));
   });
+}
+
+/** Inside the process the log rotates at 5 MB; a start keeps the last one as .1. */
+export const LOG_LIMIT_BYTES = 5 * 1024 * 1024;
+
+/**
+ * The daemon log: one file, appended, rotated to `<path>.1` when the next line
+ * would push it past the limit. Rotation is a rename plus a fresh file rather
+ * than a truncation, because the follower finds the new file by name and the
+ * old one by the descriptor it already holds.
+ */
+export class RotatingLog {
+  private fd: number;
+  private written: number;
+
+  constructor(
+    readonly path: string,
+    private readonly limit: number = LOG_LIMIT_BYTES,
+  ) {
+    this.fd = openSync(path, "a", 0o600);
+    this.written = fileSize(path);
+  }
+
+  write(line: string): void {
+    const bytes = Buffer.byteLength(line);
+    // Only a non-empty file rotates: a single line longer than the limit must
+    // still land somewhere instead of spinning through rotation forever.
+    if (this.written > 0 && this.written + bytes > this.limit) this.rotate();
+    try {
+      writeFileSync(this.fd, line);
+    } catch {
+      // a full disk must not take the daemon down
+    }
+    this.written += bytes;
+  }
+
+  close(): void {
+    try {
+      closeSync(this.fd);
+    } catch {}
+  }
+
+  private rotate(): void {
+    try {
+      renameSync(this.path, this.path + ".1");
+    } catch {}
+    try {
+      closeSync(this.fd);
+    } catch {}
+    this.fd = openSync(this.path, "w", 0o600);
+    this.written = 0;
+  }
+}
+
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
 }
 
 /** A log line never carries the query string, so a ?token= cannot reach disk. */

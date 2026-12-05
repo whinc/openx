@@ -677,6 +677,235 @@ done
 got=$(req -X POST -o "$tmp/post.body" -w '%{http_code}' "$tokenless?token=$token")
 [ "$got" = "405" ] && pass 'POST with a token is still 405' || bad 'POST with a token is still 405' "got $got"
 [ "$(cat "$tmp/post.body")" = "Method Not Allowed" ] && pass 'the 405 body is the method line' || bad 'the 405 body is the method line' "$(cat "$tmp/post.body")"
+# --- command surface: ls, url, and the exit-code matrix -------------------
+mkdir -p "$tmp/work/cmd"
+printf 'one\n' >"$tmp/work/cmd/one.txt"
+printf '# cmd doc\n' >"$tmp/work/cmd/doc.md"
+printf 'solo\n' >"$tmp/work/cmd-solo.txt"
+cmd_dir_url=$(cli_reg cmd)
+cmd_dir_id=$(id_of "$cmd_dir_url")
+cmd_solo_url=$(cli_reg cmd-solo.txt)
+cmd_solo_id=$(id_of "$cmd_solo_url")
+reused_cmd_url=$(cli_reg cmd/one.txt)
+
+# ls: the entry lines of status, without the header
+ls_out=$(cli_cmd ls 2>"$tmp/ls.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "ls exits 0" || bad "ls exits 0" "rc=$rc $(cat "$tmp/ls.err")"
+expected_lines=$(status_of | awk -F '\t' 'NF == 6 || $1 == "+"')
+[ "$ls_out" = "$expected_lines" ] && pass "ls prints exactly the status entry lines" || bad "ls prints exactly the status entry lines" "ls=$(printf '%s' "$ls_out" | head -n 3)"
+printf '%s\n' "$ls_out" | grep -Fq "$cmd_dir_id" && pass "ls lists a registered entry" || bad "ls lists a registered entry" "$ls_out"
+printf '%s\n' "$ls_out" | grep -q '^openx ' && bad "ls prints no header" || pass "ls prints no header"
+[ -z "$(printf '%s\n' "$ls_out" | awk -F '\t' 'NF != 6 && $1 != "+"')" ] \
+  && pass "every ls line is an entry or a reused line" || bad "every ls line is an entry or a reused line" "$ls_out"
+
+# url: the canonical, token-bearing URL of one entry
+url_out=$(cli_cmd url "$cmd_dir_id" 2>"$tmp/url.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "url exits 0" || bad "url exits 0" "rc=$rc $(cat "$tmp/url.err")"
+[ "$url_out" = "$cmd_dir_url" ] && pass "url prints the canonical directory URL" || bad "url prints the canonical directory URL" "got=$url_out want=$cmd_dir_url"
+[ "$(printf '%s\n' "$url_out" | wc -l | tr -d ' ')" = "1" ] && pass "url prints exactly one line" || bad "url prints exactly one line" "$url_out"
+case $url_out in
+  openx:*|*" "*" "*) bad "url keeps its note off stdout" "$url_out" ;;
+  *) pass "url keeps its note off stdout" ;;
+esac
+grep -q 'loopback' "$tmp/url.err" && pass "url notes a loopback daemon on stderr" || bad "url notes a loopback daemon on stderr" "$(cat "$tmp/url.err")"
+[ "$(cli_cmd url "$cmd_solo_id" 2>/dev/null)" = "$cmd_solo_url" ] && pass "url prints the canonical file URL" || bad "url prints the canonical file URL"
+[ "$(cli_cmd url "$odd_id" 2>/dev/null)" = "$odd_url" ] && pass "url round-trips a percent-encoded name" || bad "url round-trips a percent-encoded name" "$(cli_cmd url "$odd_id" 2>/dev/null)"
+[ "$(cli_cmd url "$vanish_id" 2>/dev/null)" = "$vanish_url" ] && pass "url answers for a missing path too" || bad "url answers for a missing path too"
+case $(cli_cmd url "$cmd_dir_id" 2>/dev/null) in
+  "$origin/d/$cmd_dir_id/?token="*) pass "url carries the query token" ;;
+  *) bad "url carries the query token" "$(cli_cmd url "$cmd_dir_id" 2>/dev/null)" ;;
+esac
+
+# url: unknown id, no id, no daemon
+cli_cmd url 00000000 >"$tmp/urlbad.out" 2>"$tmp/urlbad.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "url with an unknown id exits 1" || bad "url with an unknown id exits 1" "rc=$rc"
+[ -s "$tmp/urlbad.out" ] && bad "an unknown id prints nothing on stdout" || pass "an unknown id prints nothing on stdout"
+grep -q 'no such entry' "$tmp/urlbad.err" && pass "an unknown id names the miss on stderr" || bad "an unknown id names the miss on stderr" "$(cat "$tmp/urlbad.err")"
+cli_cmd url >/dev/null 2>"$tmp/urlnone.err"
+rc=$?
+[ "$rc" -eq 2 ] && pass "url without an id is a usage error" || bad "url without an id is a usage error" "rc=$rc"
+mkdir -p "$tmp/rt-none"
+chmod 700 "$tmp/rt-none"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" url "$cmd_dir_id" >"$tmp/urlnd.out" 2>"$tmp/urlnd.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "url with no daemon exits 1" || bad "url with no daemon exits 1" "rc=$rc"
+[ -s "$tmp/urlnd.out" ] && bad "url with no daemon prints no URL" || pass "url with no daemon prints no URL"
+grep -q 'no daemon is running' "$tmp/urlnd.err" && pass "url with no daemon says so" || bad "url with no daemon says so" "$(cat "$tmp/urlnd.err")"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" ls >/dev/null 2>"$tmp/lsnd.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "ls with no daemon exits 1" || bad "ls with no daemon exits 1" "rc=$rc"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" status >/dev/null 2>"$tmp/stnd.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "status with no daemon exits 1" || bad "status with no daemon exits 1" "rc=$rc"
+[ "$(wc -l <"$tmp/stnd.err" | tr -d ' ')" = "1" ] && pass "a failed query prints one line on stderr" || bad "a failed query prints one line on stderr" "$(cat "$tmp/stnd.err")"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" close 00000000 >/dev/null 2>"$tmp/clnd.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "close with no daemon exits 1" || bad "close with no daemon exits 1" "rc=$rc"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" stop >"$tmp/spnd.out" 2>"$tmp/spnd.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "stop with no daemon exits 0" || bad "stop with no daemon exits 0" "rc=$rc"
+grep -q "not running" "$tmp/spnd.out" && pass "stop with no daemon says it is not running" || bad "stop with no daemon says it is not running" "$(cat "$tmp/spnd.out")"
+
+# a start-up flag is ignored by every subcommand
+cli_cmd ls --port 1 --host 10.9.8.7 --lan >"$tmp/lsflag.out" 2>"$tmp/lsflag.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "ls ignores start-up flags" || bad "ls ignores start-up flags" "rc=$rc $(cat "$tmp/lsflag.err")"
+[ "$(cat "$tmp/lsflag.out")" = "$expected_lines" ] && pass "an ignored flag does not change ls" || bad "an ignored flag does not change ls"
+cli_cmd status --port 1 --host 10.9.8.7 --lan >"$tmp/stflag.out" 2>/dev/null
+rc=$?
+[ "$rc" -eq 0 ] && grep -Fq "origin $origin" "$tmp/stflag.out" && pass "status ignores start-up flags" || bad "status ignores start-up flags" "rc=$rc"
+
+# an exported port or host never reaches a read-only subcommand
+OPENX_PORT=1 OPENX_HOST=203.0.113.9 OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" status >"$tmp/envstatus.out" 2>"$tmp/envstatus.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "an exported OPENX_PORT does not break status" || bad "an exported OPENX_PORT does not break status" "rc=$rc $(cat "$tmp/envstatus.err")"
+grep -Fq "origin $origin" "$tmp/envstatus.out" && pass "status still reports the real origin" || bad "status still reports the real origin"
+grep -qi 'ignoring OPENX_PORT' "$tmp/envstatus.err" && bad "a read-only subcommand does not even parse OPENX_PORT" || pass "a read-only subcommand does not even parse OPENX_PORT"
+
+# --idle with no paths applies to the running daemon
+cli_cmd --idle 42 >"$tmp/idle.out" 2>"$tmp/idle.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "--idle with no paths exits 0" || bad "--idle with no paths exits 0" "rc=$rc $(cat "$tmp/idle.err")"
+idle_line=$(status_of | grep -E '^origin ')
+case $idle_line in
+  *"idle 42s"*) pass "--idle with no paths sets the running window" ;;
+  *) bad "--idle with no paths sets the running window" "$idle_line" ;;
+esac
+remaining_seen=$(printf '%s' "$idle_line" | sed -n 's/.*remaining \([0-9]*\)s.*/\1/p')
+[ -n "$remaining_seen" ] && [ "$remaining_seen" -le 42 ] && pass "status reports the new remaining budget" || bad "status reports the new remaining budget" "$idle_line"
+sleep 1.5
+remaining_later=$(status_of | grep -E '^origin ' | sed -n 's/.*remaining \([0-9]*\)s.*/\1/p')
+[ -n "$remaining_later" ] && [ "$remaining_later" -lt "$remaining_seen" ] \
+  && pass "the remaining budget decreases between two status calls" \
+  || bad "the remaining budget decreases between two status calls" "before=$remaining_seen after=$remaining_later"
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" --idle 42 >/dev/null 2>"$tmp/idlend.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "--idle with no paths and no daemon exits 1" || bad "--idle with no paths and no daemon exits 1" "rc=$rc"
+grep -q 'no daemon is running' "$tmp/idlend.err" && pass "--idle with no daemon says so" || bad "--idle with no daemon says so" "$(cat "$tmp/idlend.err")"
+idle_reg=$(cli_reg --idle 25 cmd-solo.txt 2>"$tmp/idlereg.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "--idle with paths still registers" || bad "--idle with paths still registers" "rc=$rc $(cat "$tmp/idlereg.err")"
+[ "$idle_reg" = "$cmd_solo_url" ] && pass "--idle with paths prints the URL" || bad "--idle with paths prints the URL" "$idle_reg"
+status_of | grep -Eq 'idle 25s' && pass "--idle with paths sets the window" || bad "--idle with paths sets the window" "$(status_of | grep -E '^origin ')"
+cli_cmd --idle 600 >/dev/null 2>&1
+
+# no arguments at all is a usage error
+cli_cmd >/dev/null 2>"$tmp/noargs.err"
+rc=$?
+[ "$rc" -eq 2 ] && pass "no arguments exits 2" || bad "no arguments exits 2" "rc=$rc"
+grep -q 'Usage: openx' "$tmp/noargs.err" && pass "no arguments prints usage on stderr" || bad "no arguments prints usage on stderr"
+
+# --- attach and the log ---------------------------------------------------
+mkdir -p "$tmp/rt-attach"
+chmod 700 "$tmp/rt-attach"
+port_at=$(free_port)
+origin_at="http://127.0.0.1:$port_at"
+at_url=$(OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port_at" --idle 3 notes.txt 2>/dev/null | head -n 1)
+pid_at=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
+[ -n "$pid_at" ] && pass "the attach daemon is up" || bad "the attach daemon is up" "$(cat "$tmp/rt-attach/openx.log" 2>/dev/null | tail -3)"
+
+# --attach with no paths follows the log and holds the daemon open
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --attach >"$tmp/attach.out" 2>"$tmp/attach.err" &
+attach_pid=$!
+sleep 5
+kill -0 "$pid_at" 2>/dev/null && pass "an attached follower holds the daemon past its idle window" || bad "an attached follower holds the daemon past its idle window"
+[ -s "$tmp/attach.out" ] && bad "attach writes nothing to stdout" "$(cat "$tmp/attach.out")" || pass "attach writes nothing to stdout"
+req -o /dev/null "$at_url"
+sleep 0.6
+grep -q "GET /f/" "$tmp/attach.err" && pass "the follower streams the request line to stderr" || bad "the follower streams the request line to stderr" "$(tail -3 "$tmp/attach.err")"
+at_token=$(sed -n 's/.*"token": *"\([0-9a-f]*\)".*/\1/p' "$tmp/rt-attach/server.json")
+grep -q "$at_token" "$tmp/attach.err" && bad "the follower never sees a token" || pass "the follower never sees a token"
+kill -INT "$attach_pid"
+wait "$attach_pid"
+attach_rc=$?
+[ "$attach_rc" -eq 0 ] && pass "ctrl-c detaches with exit 0" || bad "ctrl-c detaches with exit 0" "rc=$attach_rc"
+kill -0 "$pid_at" 2>/dev/null && pass "the daemon survives a detach" || bad "the daemon survives a detach"
+
+# the follower returns when the daemon exits under it
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" --attach >/dev/null 2>"$tmp/attach2.err" &
+attach2_pid=$!
+sleep 0.6
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+wait "$attach2_pid"
+attach2_rc=$?
+[ "$attach2_rc" -eq 0 ] && pass "the follower returns 0 when the daemon exits" || bad "the follower returns 0 when the daemon exits" "rc=$attach2_rc"
+grep -q "the daemon exited" "$tmp/attach2.err" && pass "the follower says why it stopped" || bad "the follower says why it stopped" "$(cat "$tmp/attach2.err")"
+
+# --attach with a path registers first, prints the URL, and does not open a browser
+mkdir -p "$tmp/bin2"
+cat >"$tmp/bin2/open" <<'SH'
+#!/bin/sh
+printf '%s' "$1" >"$OPENX_ATTACH_OPENED"
+SH
+chmod 755 "$tmp/bin2/open"
+OPENX_ATTACH_OPENED="$tmp/attach-opened" PATH="$tmp/bin2:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-attach" \
+  "$bun_bin" "$repo/src/main.ts" --attach --idle 3 --port "$port_at" notes.txt >"$tmp/attach3.out" 2>"$tmp/attach3.err" &
+attach3_pid=$!
+sleep 2
+case $(head -n 1 "$tmp/attach3.out") in
+  "$origin_at"/f/*) pass "attach with a path prints its URL" ;;
+  *) bad "attach with a path prints its URL" "$(cat "$tmp/attach3.out") $(cat "$tmp/attach3.err")" ;;
+esac
+sleep 0.5
+[ -f "$tmp/attach-opened" ] && bad "attach does not open a browser" "$(cat "$tmp/attach-opened")" || pass "attach does not open a browser"
+[ -f "$tmp/rt-attach/openx.log.1" ] && pass "a restart keeps the previous log as .1" || bad "a restart keeps the previous log as .1" "$(ls "$tmp/rt-attach")"
+grep -q "GET /f/" "$tmp/rt-attach/openx.log.1" && pass "the rotated log holds the previous session" || bad "the rotated log holds the previous session"
+grep -q "GET /f/" "$tmp/rt-attach/openx.log" && bad "a restart starts a fresh log" || pass "a restart starts a fresh log"
+pid_at3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
+kill -INT "$attach3_pid"
+wait "$attach3_pid"
+kill -0 "$pid_at3" 2>/dev/null && pass "the restarted daemon survives the detach" || bad "the restarted daemon survives the detach"
+# detaching ends the activity, so the idle window resumes from that moment
+i=0
+while [ "$i" -lt 40 ] && kill -0 "$pid_at3" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
+kill -0 "$pid_at3" 2>/dev/null \
+  && bad "the idle window resumes after a detach" "still alive after 10s" \
+  || pass "the idle window resumes after a detach"
+OPENX_RUNTIME_DIR="$tmp/rt-attach" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+
+# --attach with no paths and no daemon
+OPENX_RUNTIME_DIR="$tmp/rt-none" "$bun_bin" "$repo/src/main.ts" --attach >/dev/null 2>"$tmp/attachnd.err"
+rc=$?
+[ "$rc" -eq 1 ] && pass "attach with no daemon exits 1" || bad "attach with no daemon exits 1" "rc=$rc"
+grep -q "no daemon is running" "$tmp/attachnd.err" && pass "attach with no daemon says so" || bad "attach with no daemon says so" "$(cat "$tmp/attachnd.err")"
+
+# --- a stalled daemon is reported, never killed ---------------------------
+# ping answers at once and every other op stalls 12 s, so both timeout
+# wordings are reachable without a genuinely slow render.
+mkdir -p "$tmp/rt-slow"
+chmod 700 "$tmp/rt-slow"
+slow_port=$(free_port)
+SLOW_RUNTIME_DIR="$tmp/rt-slow" SLOW_PORT="$slow_port" SLOW_MS=12000 "$bun_bin" "$repo/tests/fixtures/slow-daemon.ts" >/dev/null 2>&1 &
+slow_pid=$!
+extra_pids="$extra_pids $slow_pid"
+i=0
+while [ "$i" -lt 50 ] && [ ! -f "$tmp/rt-slow/server.json" ]; do sleep 0.1; i=$((i + 1)); done
+
+slow_started=$(date +%s)
+OPENX_RUNTIME_DIR="$tmp/rt-slow" "$bun_bin" "$repo/src/main.ts" status >"$tmp/slowst.out" 2>"$tmp/slowst.err"
+rc=$?
+slow_elapsed=$(( $(date +%s) - slow_started ))
+[ "$rc" -eq 1 ] && pass "a stalled status exits 1" || bad "a stalled status exits 1" "rc=$rc"
+grep -q "busy or not responding" "$tmp/slowst.err" && pass "a stalled status is reported as busy" || bad "a stalled status is reported as busy" "$(cat "$tmp/slowst.err")"
+[ "$slow_elapsed" -ge 1 ] && [ "$slow_elapsed" -le 6 ] && pass "a status gives up after its short timeout" || bad "a status gives up after its short timeout" "elapsed=$slow_elapsed"
+kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out status does not kill the daemon" || bad "a timed-out status does not kill the daemon"
+[ -s "$tmp/slowst.out" ] && bad "a stalled status prints no header" || pass "a stalled status prints no header"
+
+slow_reg_started=$(date +%s)
+OPENX_RUNTIME_DIR="$tmp/rt-slow" "$bun_bin" "$repo/src/main.ts" --no-open notes.txt >"$tmp/slowreg.out" 2>"$tmp/slowreg.err"
+rc=$?
+slow_reg_elapsed=$(( $(date +%s) - slow_reg_started ))
+[ "$rc" -eq 1 ] && pass "a stalled register exits 1" || bad "a stalled register exits 1" "rc=$rc"
+grep -q "may exist" "$tmp/slowreg.err" && pass "a stalled register says the entry may exist" || bad "a stalled register says the entry may exist" "$(cat "$tmp/slowreg.err")"
+grep -q "busy" "$tmp/slowreg.err" && bad "a stalled register is never called busy" || pass "a stalled register is never called busy"
+[ "$slow_reg_elapsed" -ge 8 ] && [ "$slow_reg_elapsed" -le 14 ] && pass "a register gets its own ten seconds" || bad "a register gets its own ten seconds" "elapsed=$slow_reg_elapsed"
+[ -s "$tmp/slowreg.out" ] && bad "a stalled register prints no URL" || pass "a stalled register prints no URL"
+kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out register does not kill the daemon" || bad "a timed-out register does not kill the daemon"
+kill "$slow_pid" 2>/dev/null
+
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
