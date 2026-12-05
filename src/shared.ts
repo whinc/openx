@@ -1,7 +1,7 @@
 // Owned by both sides: the runtime directory layout, server.json, the IPC
 // envelope and URL composition. Nothing here knows about HTTP or rendering.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
@@ -12,6 +12,16 @@ export const PROTOCOL_VERSION = 1;
 export const DEFAULT_PORT = 8087;
 export const DEFAULT_IDLE = 600;
 export const FORBIDDEN_LINE = "openx: token missing or expired — re-run the command that printed this URL";
+
+/** The whole cold-start path is one deadline; nothing inside it extends it. */
+export const START_BUDGET_MS = 15_000;
+/** How long a waiter gives the winner's socket, and how long it waits before re-reading the lock. */
+export const LOCK_WAIT_MS = 5_000;
+/** Reserved at the tail of the budget for the registration that follows readiness. */
+export const REGISTRATION_RESERVE_MS = 2_000;
+export const READY_TIMEOUT_MS = 10_000;
+/** A lock this young may still be mid-write: do not judge it unreadable yet. */
+const LOCK_SETTLE_MS = 1_000;
 
 export interface Envelope {
   v: number;
@@ -32,6 +42,8 @@ export interface ServerRecord {
   origin: string;
   port: number;
   token: string;
+  /** Minted by the starter, echoed by the daemon: identifies one lock generation. */
+  nonce: string;
 }
 
 export interface Entry {
@@ -168,6 +180,205 @@ export function procStartTime(pid: number): string {
     return proc.stdout.toString().trim();
   } catch {
     return "";
+  }
+}
+
+
+/**
+ * One cold-start deadline. Each phase asks for its own timeout and gets
+ * `min(that, what is left after the phase's reserve)`, so a slow lock wait
+ * shrinks the readiness wait rather than pushing the total past the budget.
+ */
+export class Deadline {
+  readonly end: number;
+
+  constructor(budgetMs: number = START_BUDGET_MS, now: number = Date.now()) {
+    this.end = now + budgetMs;
+  }
+
+  remaining(now: number = Date.now()): number {
+    return Math.max(0, this.end - now);
+  }
+
+  /** The slice a phase may use, or null when its reserve has already been eaten. */
+  slice(desiredMs: number, reserveMs: number, now: number = Date.now()): number | null {
+    const left = this.end - now - reserveMs;
+    if (left <= 0) return null;
+    return Math.min(desiredMs, left);
+  }
+}
+
+// --- start-up lock --------------------------------------------------------
+//
+// The lock is a directory: mkdir is the atomic primitive that decides which
+// caller becomes the starter. The daemon rewrites pid/start to its own once it
+// owns the socket, so from then on the lock names a live process.
+
+export interface LockHolder {
+  pid: number;
+  start: string;
+  nonce: string;
+}
+
+export type LockAttempt =
+  | { kind: "acquired"; nonce: string }
+  | { kind: "busy"; holder: LockHolder | null }
+  /** We lost a takeover rename; the directory changed under us. Retry. */
+  | { kind: "raced" };
+
+export interface LockContext {
+  pid?: number;
+  alive?: (pid: number) => boolean;
+  startOf?: (pid: number) => string;
+  nonce?: string;
+}
+
+/**
+ * A recorded start stamp that differs from the current one means the pid was
+ * recycled. When either stamp is unavailable the check cannot be performed, and
+ * a live pid is then treated as live: refusing to displace a possible daemon is
+ * the safer failure.
+ */
+export function holderLive(recordedStart: string, currentStart: string, alive: boolean): boolean {
+  if (!alive) return false;
+  if (recordedStart === "" || currentStart === "") return true;
+  return recordedStart === currentStart;
+}
+
+export function mintNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function readLockHolder(lockDir: string): LockHolder | null {
+  try {
+    const pid = Number(readFileSync(join(lockDir, "pid"), "utf8").trim());
+    const start = readFileSync(join(lockDir, "start"), "utf8").trim();
+    const nonce = readFileSync(join(lockDir, "nonce"), "utf8").trim();
+    if (!Number.isInteger(pid) || pid <= 0 || nonce === "") return null;
+    return { pid, start, nonce };
+  } catch {
+    return null;
+  }
+}
+
+function writeLockHolder(lockDir: string, holder: LockHolder): void {
+  writeFileSync(join(lockDir, "pid"), String(holder.pid), { mode: 0o600 });
+  writeFileSync(join(lockDir, "start"), holder.start, { mode: 0o600 });
+  writeFileSync(join(lockDir, "nonce"), holder.nonce, { mode: 0o600 });
+}
+
+/**
+ * One attempt at becoming the starter. Never deletes a lock it did not judge
+ * dead, and never displaces a live holder: that caller is the winner and the
+ * loser must wait for its socket instead.
+ */
+export function tryAcquireLock(paths: RuntimePaths, context: LockContext = {}): LockAttempt {
+  const pid = context.pid ?? process.pid;
+  const alive = context.alive ?? isProcessAlive;
+  const startOf = context.startOf ?? procStartTime;
+  const nonce = context.nonce ?? mintNonce();
+  const holder: LockHolder = { pid, start: startOf(pid), nonce };
+
+  try {
+    mkdirSync(paths.lock, { mode: 0o700 });
+    writeLockHolder(paths.lock, holder);
+    return { kind: "acquired", nonce };
+  } catch {
+    // the directory already exists; decide below whether its holder is dead
+  }
+
+  const current = readLockHolder(paths.lock);
+  if (current && holderLive(current.start, startOf(current.pid), alive(current.pid))) {
+    return { kind: "busy", holder: current };
+  }
+  // mkdir and the first write are not atomic: a lock that is unreadable but
+  // only milliseconds old is still being written, not left over.
+  if (!current && lockSettling(paths.lock)) {
+    return { kind: "busy", holder: null };
+  }
+  return takeOverLock(paths, current, holder);
+}
+
+function lockSettling(lockDir: string, now: number = Date.now()): boolean {
+  try {
+    return now - statSync(lockDir).mtimeMs < LOCK_SETTLE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function sameHolder(a: LockHolder | null, b: LockHolder | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.pid === b.pid && a.start === b.start && a.nonce === b.nonce;
+}
+
+/**
+ * Takes over a lock judged dead by moving it aside with rename, re-checking the
+ * holder it was judged on, and only then creating a fresh directory. A second
+ * waiter that judged the same lock dead loses the rename and goes back to
+ * waiting, so two callers cannot both become the starter.
+ */
+function takeOverLock(paths: RuntimePaths, judged: LockHolder | null, holder: LockHolder): LockAttempt {
+  const stale = join(paths.dir, `lock.stale.${holder.pid}-${holder.nonce}`);
+  try {
+    renameSync(paths.lock, stale);
+  } catch {
+    return { kind: "raced" };
+  }
+
+  if (!sameHolder(judged, readLockHolder(stale))) {
+    // Something rewrote the lock between the read and the rename: put it back.
+    try {
+      renameSync(stale, paths.lock);
+    } catch {
+      rmSync(stale, { recursive: true, force: true });
+    }
+    return { kind: "busy", holder: readLockHolder(paths.lock) };
+  }
+
+  try {
+    mkdirSync(paths.lock, { mode: 0o700 });
+  } catch {
+    rmSync(stale, { recursive: true, force: true });
+    return { kind: "raced" };
+  }
+  writeLockHolder(paths.lock, holder);
+  rmSync(stale, { recursive: true, force: true });
+  return { kind: "acquired", nonce: holder.nonce };
+}
+
+/** The daemon only releases a lock that still carries its own nonce. */
+export function releaseLock(paths: RuntimePaths, nonce: string): boolean {
+  const holder = readLockHolder(paths.lock);
+  if (!holder || holder.nonce !== nonce) return false;
+  try {
+    rmSync(paths.lock, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rewrites pid/start to the daemon's own, but only while it still owns the lock. */
+export function rewriteLockHolder(paths: RuntimePaths, nonce: string, pid: number, start: string): boolean {
+  const holder = readLockHolder(paths.lock);
+  if (!holder || holder.nonce !== nonce) return false;
+  try {
+    writeLockHolder(paths.lock, { pid, start, nonce });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when a daemon answers on the socket, so a leftover file must not be unlinked. */
+export async function unixSocketAnswers(socketPath: string, timeoutMs = 300): Promise<boolean> {
+  try {
+    const reply = await callDaemon(socketPath, "ping", { timeoutMs });
+    return reply.ok === true;
+  } catch {
+    return false;
   }
 }
 
