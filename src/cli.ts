@@ -25,8 +25,9 @@ import {
   bindWarning,
   callDaemon,
   encodePath,
-  entryUrl,
+  entryUrlFor,
   formatEntryLines,
+  isIpv4Literal,
   isLoopbackAddress,
   isProcessAlive,
   isWildcardAddress,
@@ -37,6 +38,7 @@ import {
   readServerRecord,
   runtimePaths,
   tryAcquireLock,
+  type Envelope,
   type LanDiscovery,
   type RuntimePaths,
   type ServerRecord,
@@ -92,7 +94,13 @@ Subcommands:
 Only a Markdown page or a directory index keeps the daemon alive while it is
 visible: a PDF, an image or a video does not, so pass --idle 0 to keep one up.
 A file entry serves its parent directory by name (unlistable) so a document's
-sibling images resolve. Ctrl-C during --attach only detaches.`;
+sibling images resolve. Ctrl-C during --attach only detaches.
+
+Four open pages share the daemon's four change streams; a fifth page polls every
+5 s instead. An occluded window still counts as visible: only a hidden tab or a
+minimised window releases its stream, which is what lets the daemon exit.
+Binding belongs to the daemon: --host and --lan decide it when this command
+starts one, and a later registration inherits the listener it finds.`;
 
 export async function main(argv: string[]): Promise<number> {
   const parsed = parseArguments(argv);
@@ -160,9 +168,9 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
-  const started = await ensureDaemon(paths, { port, host, idle, explicit }, deadline);
+  const wanted: Wanted = { port, host, idle, explicit };
+  let started = await ensureDaemon(paths, wanted, deadline);
   if (!started) return 1;
-  const record = started.record;
 
   // An explicit --idle applies to whatever daemon answers, not only to one this
   // invocation spawns: on a cold start it is already the spawn default, and the
@@ -172,33 +180,52 @@ export async function main(argv: string[]): Promise<number> {
     if (applied !== 0) return applied;
   }
 
-  // Registration gets whatever the start path left, never more than 10 s: the
-  // reserve kept by the start path is exactly this step's floor.
-  const registerBudget = deadline.slice(10_000, 0);
-  if (registerBudget === null) {
-    console.error("openx: start budget exhausted");
-    printTail(paths.log);
-    return 1;
-  }
-  let reply;
-  try {
-    reply = await callDaemon(paths.socket, "register", {
-      data: { paths: absolute },
-      timeoutMs: Math.max(1, registerBudget),
-    });
-  } catch (error) {
-    // A register is slow for a reason of its own — arming a recursive watcher —
-    // so a timeout says so instead of borrowing the "busy" wording.
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === "timeout") {
-      console.error(
-        "openx: the daemon did not answer the registration in time; the entry may exist, check `openx status`",
-      );
+  let reply: Envelope | null = null;
+  for (let attempt = 0; attempt < 2 && reply === null; attempt++) {
+    // Registration gets whatever the start path left, never more than 10 s: the
+    // reserve kept by the start path is exactly this step's floor.
+    const registerBudget = deadline.slice(10_000, 0);
+    if (registerBudget === null) {
+      console.error("openx: start budget exhausted");
+      printTail(paths.log);
       return 1;
     }
-    console.error(`openx: ${message}`);
+    try {
+      reply = await callDaemon(paths.socket, "register", {
+        data: { paths: absolute },
+        timeoutMs: Math.max(1, registerBudget),
+      });
+    } catch (error) {
+      // A register is slow for a reason of its own — arming a recursive watcher
+      // — so a timeout says so instead of borrowing the "busy" wording.
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === "timeout") {
+        console.error(
+          "openx: the daemon did not answer the registration in time; the entry may exist, check `openx status`",
+        );
+        return 1;
+      }
+      // A connect failure also covers a daemon that reached its idle window
+      // between the probe and this request. Probe and start once more inside
+      // what the deadline has left; with nothing left, the original failure is
+      // reported rather than retried.
+      if (attempt > 0 || deadline.remaining() <= 0) {
+        console.error(`openx: ${message}`);
+        return 1;
+      }
+      const again = await ensureDaemon(paths, wanted, deadline);
+      if (!again) {
+        console.error(`openx: ${message}`);
+        return 1;
+      }
+      started = again;
+    }
+  }
+  if (reply === null) {
+    console.error("openx: registration failed");
     return 1;
   }
+  const record = started.record;
   if (!reply.ok) {
     console.error(`openx: ${reply.error ?? "registration failed"}`);
     return 1;
@@ -297,7 +324,9 @@ function parseArguments(argv: string[]): Parsed {
       }
       case "--host": {
         const value = argv[++i];
-        if (value === undefined || !isIpv4(value)) usageError(`invalid --host value: ${value ?? "(missing)"}`);
+        if (value === undefined || !isIpv4Literal(value)) {
+          usageError(`invalid --host value: ${value ?? "(missing)"}`);
+        }
         parsed.host = value;
         break;
       }
@@ -333,11 +362,6 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
-function isIpv4(value: string): boolean {
-  const parts = value.split(".");
-  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
-}
-
 function envPort(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.OPENX_PORT?.trim();
   if (!raw) return undefined;
@@ -351,7 +375,7 @@ function envPort(env: NodeJS.ProcessEnv): number | undefined {
 function envHost(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.OPENX_HOST?.trim();
   if (!raw) return undefined;
-  if (!isIpv4(raw)) {
+  if (!isIpv4Literal(raw)) {
     console.error(`openx: ignoring OPENX_HOST=${raw}: not an IPv4 address`);
     return undefined;
   }
@@ -1025,7 +1049,7 @@ async function urlCommand(entryId: string): Promise<number> {
     console.error(`openx: no such entry: ${entryId}`);
     return 1;
   }
-  console.log(entryUrl(status.record.origin, entry, status.record.token));
+  console.log(entryUrlFor(status.record.origin, entry, entry.path, status.record.token));
   // A loopback daemon hands out a URL that only this machine can reach, which a
   // caller about to send it somewhere else has to know. stdout stays bare.
   if (isLoopbackAddress(status.record.bind)) {

@@ -30,6 +30,21 @@ export function isMarkdownPath(path: string): boolean {
 const PLAIN = "text/plain; charset=utf-8";
 const OCTET = "application/octet-stream";
 
+/**
+ * The type without its parameters, lowercased: what the table compares. The
+ * daemon and the table must read a reported type the same way, so both call
+ * this rather than splitting the string again.
+ */
+export function normalizeType(type: string): string {
+  return type.split(";")[0]!.trim().toLowerCase();
+}
+
+/** Only an empty or octet-stream type needs the 8 KiB sample read for it. */
+export function needsSample(type: string): boolean {
+  const bare = normalizeType(type);
+  return bare === "" || bare === OCTET;
+}
+
 /** An empty file, a NUL-free sample and a valid UTF-8 prefix all count as text. */
 export function isTextSample(sample: Uint8Array): boolean {
   if (sample.length === 0) return true;
@@ -50,7 +65,7 @@ export function isTextSample(sample: Uint8Array): boolean {
 export function decide({ type, navigation, sample }: DecisionInput): Decision {
   // Bun appends ";charset=utf-8" to text types, so compare the bare type and
   // hand the original string back for the header.
-  const bare = type.split(";")[0]!.trim().toLowerCase();
+  const bare = normalizeType(type);
   if (bare === "text/html") return { inline: true, type };
   // SVG is a document that can carry script: on a navigation it downloads, as
   // a subresource it keeps its type or an <img> would break.

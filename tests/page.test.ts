@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { directoryPage } from "../src/page.ts";
-import { baseHeaders, contentDisposition, fileCsp, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { FILE_CSP, URL_SCHEMES, baseHeaders, contentDisposition, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
@@ -156,6 +156,16 @@ describe("markdownPage", () => {
     expect(page("# hi\n")).not.toContain("__events");
   });
 
+  // The probe and the poll used to read 403/404/other three times each; one
+  // verdict function is the only place those statuses are interpreted.
+  test("the probe and the poll read a response through one verdict", () => {
+    const html = markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", id: "abc12345", path: "a.md" });
+    const body = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1]!;
+    expect(body.match(/function verdict\(/g)).toHaveLength(1);
+    expect(body.match(/"URL expired/g)).toHaveLength(1);
+    expect(body.match(/"no longer served"/g)).toHaveLength(1);
+  });
+
   test("the emitted client source parses as javascript", () => {
     const html = markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", id: "abc12345", path: "a.md" });
     const body = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1];
@@ -189,9 +199,9 @@ describe("markdownPage", () => {
   });
 });
 
-describe("fileCsp", () => {
+describe("FILE_CSP", () => {
   test("a served html file keeps its own inline and external scripts", () => {
-    expect(fileCsp()).toBe(
+    expect(FILE_CSP).toBe(
       "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'",
     );
   });
@@ -257,6 +267,16 @@ describe("the page's embedded assets", () => {
     for (const scheme of ['"http:"', '"https:"', '"data:"', '"mailto:"', '"tel:"']) {
       expect(html).toContain(scheme);
     }
+  });
+
+  // The client filters the svg through the same table safeUrl filters the
+  // Markdown source with, so a scheme admitted on one side cannot be missing on
+  // the other.
+  test("the client allowlist is the server's table, verbatim", () => {
+    expect(html).toContain(`? ${JSON.stringify(URL_SCHEMES.src)}`);
+    expect(html).toContain(`: ${JSON.stringify(URL_SCHEMES.href)}`);
+    expect(JSON.stringify(URL_SCHEMES.src)).not.toContain("javascript:");
+    expect(safeUrl("src", "javascript:alert(1)")).toBe("#");
   });
 });
 

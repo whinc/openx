@@ -10,7 +10,12 @@ import { canonicalPath, encodePath } from "./shared.ts";
 export const FILE_CSP =
   "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
-const URL_SCHEMES: Record<string, string[]> = {
+/**
+ * The schemes a URL attribute may keep, one list per attribute. The page's own
+ * client script filters the rendered svg through the same table, so the
+ * server-side and client-side allowlists cannot drift apart.
+ */
+export const URL_SCHEMES: Record<string, string[]> = {
   href: ["http:", "https:", "mailto:", "tel:"],
   src: ["http:", "https:", "data:"],
 };
@@ -157,7 +162,7 @@ export function streamScript({ id, path, index }: StreamScriptInput): string {
 
 const CLIENT_CODE = String.raw`(function () {
   var ID = __ID__, DOC = __DOC__, INDEX = __INDEX__;
-  var counter = 0, seen = false, stream = null, pollTimer = null, polling = false;
+  var counter = 0, seen = false, stream = null, pollTimer = null;
   var finished = false, declined = false;
   var bar = null, message = null, reload = null;
 
@@ -265,7 +270,6 @@ const CLIENT_CODE = String.raw`(function () {
     // a stream the daemon declined, not to a stream that failed.
     declined = true;
     closeStream();
-    polling = true;
     schedule(0);
   }
 
@@ -277,6 +281,23 @@ const CLIENT_CODE = String.raw`(function () {
     closeStream();
     if (finished) return;
     probe();
+  }
+
+  // One reading of an answer, shared by the probe and the poll: an expired
+  // token is 403, a dropped entry 404, a redirect still means a live daemon,
+  // and anything else that is not ok means it stopped. An empty string means
+  // the page may carry on.
+  function verdict(response) {
+    if (response.status === 403) {
+      finished = true;
+      return "URL expired · re-run the openx command";
+    }
+    if (response.status === 404) {
+      finished = true;
+      return "no longer served";
+    }
+    if (response.ok || (response.status >= 300 && response.status < 400)) return "";
+    return "server stopped · re-run the openx command";
   }
 
   // A dropped stream is ambiguous: the daemon may be gone, the tab may have
@@ -294,21 +315,9 @@ const CLIENT_CODE = String.raw`(function () {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        if (response.status === 403) {
-          finished = true;
-          show("URL expired · re-run the openx command", false);
-          return;
-        }
-        if (response.status === 404) {
-          finished = true;
-          show("no longer served", false);
-          return;
-        }
-        if (response.ok || (response.status >= 300 && response.status < 400)) {
-          connect();
-          return;
-        }
-        show("server stopped · re-run the openx command", false);
+        var text = verdict(response);
+        if (text === "") connect();
+        else show(text, false);
       })
       .catch(function () {
         if (done) return;
@@ -331,18 +340,9 @@ const CLIENT_CODE = String.raw`(function () {
       credentials: "same-origin",
     })
       .then(function (response) {
-        if (response.status === 403) {
-          finished = true;
-          show("URL expired · re-run the openx command", false);
-          return null;
-        }
-        if (response.status === 404) {
-          finished = true;
-          show("no longer served", false);
-          return null;
-        }
-        if (!response.ok) {
-          show("server stopped · re-run the openx command", false);
+        var text = verdict(response);
+        if (text !== "") {
+          show(text, false);
           return null;
         }
         return response.text();
@@ -375,7 +375,6 @@ const CLIENT_CODE = String.raw`(function () {
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
     closeStream();
-    polling = false;
     // The first connection has seen nothing, so it sends no counter: a replay
     // would raise a banner over content that was just rendered. Every later
     // connection carries the last id it saw, because a fresh EventSource
@@ -491,8 +490,8 @@ addEventListener("DOMContentLoaded", () => {
           return;
         }
         const allowed = attr === "src"
-          ? ["http:", "https:", "data:"]
-          : ["http:", "https:", "mailto:", "tel:"];
+          ? ${JSON.stringify(URL_SCHEMES.src!)}
+          : ${JSON.stringify(URL_SCHEMES.href!)};
         if (allowed.indexOf(url.protocol) === -1) node.removeAttribute(attr);
       });
       pre.before(box);
@@ -555,10 +554,6 @@ export function baseHeaders(): Headers {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
   return headers;
-}
-
-export function fileCsp(): string {
-  return FILE_CSP;
 }
 
 /** Percent-encode for RFC 5987 filename*, stricter than encodeURIComponent. */

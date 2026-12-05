@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   canonicalPath,
   encodeSegment,
-  entryUrl,
   eventFrame,
   entryUrlFor,
   formatEntryLine,
@@ -23,8 +22,9 @@ describe("encodeSegment", () => {
     expect(encodeSegment("a+b&c=d")).toBe("a%2Bb%26c%3Dd");
   });
 
-  test("leaves unreserved bytes alone", () => {
+  test("leaves unreserved bytes alone, tilde included", () => {
     expect(encodeSegment("notes-2026_01.txt")).toBe("notes-2026_01.txt");
+    expect(encodeSegment("~draft (v1).md")).toBe("~draft%20%28v1%29.md");
   });
 });
 
@@ -43,14 +43,6 @@ describe("canonicalPath", () => {
     expect(canonicalPath("/d/3x7kq9ab", "/Users/me/docs", "/Users/me/docs/sub/x.md")).toBe(
       "/d/3x7kq9ab/sub/x.md",
     );
-  });
-});
-
-describe("entryUrl", () => {
-  test("composes origin, canonical path and token", () => {
-    expect(
-      entryUrl("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a/b.md", root: "/a" }, "deadbeef"),
-    ).toBe("http://127.0.0.1:8087/f/3x7kq9ab/b.md?token=deadbeef");
   });
 });
 
@@ -75,10 +67,22 @@ describe("requestLine", () => {
   });
 });
 describe("entryUrlFor", () => {
+  test("an entry's own path composes origin, canonical path and token", () => {
+    expect(
+      entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a/b.md", root: "/a", kind: "file" }, "/a/b.md", "deadbeef"),
+    ).toBe("http://127.0.0.1:8087/f/3x7kq9ab/b.md?token=deadbeef");
+  });
+
   test("a reused path inside a directory entry keeps the entry's id and prefix", () => {
     expect(
-      entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a" }, "/a/sub/x y.md", "deadbeef"),
+      entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a", kind: "dir" }, "/a/sub/x y.md", "deadbeef"),
     ).toBe("http://127.0.0.1:8087/d/3x7kq9ab/sub/x%20y.md?token=deadbeef");
+  });
+
+  test("the kind decides the prefix, not the path equalling the root", () => {
+    expect(
+      entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a", kind: "file" }, "/a", "deadbeef"),
+    ).toBe("http://127.0.0.1:8087/f/3x7kq9ab/?token=deadbeef");
   });
 });
 
@@ -101,6 +105,7 @@ describe("status entry lines", () => {
     id: "3x7kq9ab",
     path: "/Users/me/report #1\t(final).md",
     root: "/Users/me/my docs",
+    kind: "file" as const,
     watcher: "watching" as const,
     missing: false,
     registeredAt: "2026-12-05T10:00:00.000Z",

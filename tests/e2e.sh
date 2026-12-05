@@ -814,6 +814,17 @@ rc=$?
 [ "$rc" -eq 2 ] && pass "no arguments exits 2" || bad "no arguments exits 2" "rc=$rc"
 grep -q 'Usage: openx' "$tmp/noargs.err" && pass "no arguments prints usage on stderr" || bad "no arguments prints usage on stderr"
 
+# --help carries the three disclosures the spec requires of it.
+"$cli_bin" --help >"$tmp/help.out" 2>/dev/null
+grep -q 'a fifth page polls' "$tmp/help.out" \
+  && pass "help discloses the poll fallback" || bad "help discloses the poll fallback" "$(cat "$tmp/help.out")"
+grep -q 'occluded window still counts as visible' "$tmp/help.out" \
+  && pass "help discloses that an occluded window counts as visible" \
+  || bad "help discloses that an occluded window counts as visible"
+grep -q 'Binding belongs to the daemon' "$tmp/help.out" \
+  && pass "help discloses that binding belongs to the daemon" \
+  || bad "help discloses that binding belongs to the daemon"
+
 # --- attach and the log ---------------------------------------------------
 mkdir -p "$tmp/rt-attach"
 chmod 700 "$tmp/rt-attach"
@@ -921,6 +932,41 @@ grep -q "busy" "$tmp/slowreg.err" && bad "a stalled register is never called bus
 [ -s "$tmp/slowreg.out" ] && bad "a stalled register prints no URL" || pass "a stalled register prints no URL"
 kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out register does not kill the daemon" || bad "a timed-out register does not kill the daemon"
 kill "$slow_pid" 2>/dev/null
+
+# --- a register that lost its daemon is retried once ----------------------
+# The fixture answers ping and then goes away instead of answering register,
+# which is what a daemon reaching its idle window between the probe and the
+# request looks like from here. The CLI must probe, start once more and register
+# again inside the same deadline.
+mkdir -p "$tmp/rt-vanish"
+chmod 700 "$tmp/rt-vanish"
+vanish_port=$(free_port)
+: >"$tmp/vanish.log"
+VANISH_RUNTIME_DIR="$tmp/rt-vanish" VANISH_PORT="$vanish_port" VANISH_LOG="$tmp/vanish.log" \
+  "$bun_bin" "$repo/tests/fixtures/vanishing-daemon.ts" >/dev/null 2>&1 &
+vanish_pid=$!
+extra_pids="$extra_pids $vanish_pid"
+i=0
+while [ "$i" -lt 50 ] && [ ! -f "$tmp/rt-vanish/server.json" ]; do sleep 0.1; i=$((i + 1)); done
+vanish_started=$(date +%s)
+vanish_url=$(OPENX_RUNTIME_DIR="$tmp/rt-vanish" "$cli_bin" --no-open --port "$vanish_port" notes.txt 2>"$tmp/vanish.err")
+vanish_rc=$?
+vanish_elapsed=$(( $(date +%s) - vanish_started ))
+[ "$vanish_rc" -eq 0 ] && pass "a register that lost its daemon is retried instead of failing" \
+  || bad "a register that lost its daemon is retried instead of failing" "rc=$vanish_rc $(cat "$tmp/vanish.err")"
+case $vanish_url in
+  "http://127.0.0.1:$vanish_port"/f/*/notes.txt\?token=*) pass "the retry prints the new daemon's URL" ;;
+  *) bad "the retry prints the new daemon's URL" "$vanish_url" ;;
+esac
+[ "$vanish_elapsed" -le 15 ] && pass "the retry stays inside the start budget" || bad "the retry stays inside the start budget" "elapsed=$vanish_elapsed"
+[ "$(code "$vanish_url")" = "200" ] && pass "the retried registration is served" || bad "the retried registration is served"
+[ "$(wc -l <"$tmp/vanish.log" | tr -d ' ')" = "1" ] \
+  && pass "the dying daemon saw exactly one register" || bad "the dying daemon saw exactly one register" "$(cat "$tmp/vanish.log")"
+vanish_daemon=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-vanish/server.json")
+[ -n "$vanish_daemon" ] && [ "$vanish_daemon" != "$vanish_pid" ] \
+  && pass "the retry started a real daemon" || bad "the retry started a real daemon" "pid=$vanish_daemon"
+OPENX_RUNTIME_DIR="$tmp/rt-vanish" "$cli_bin" stop >/dev/null 2>&1
+kill "$vanish_pid" 2>/dev/null
 
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
@@ -1122,6 +1168,23 @@ grep -qF "$tmp/rt-open" "$tmp/rtopen.err" && grep -q 'mode 0700' "$tmp/rtopen.er
 [ -s "$tmp/rtopen.out" ] && bad "a refused runtime directory prints no URL" || pass "a refused runtime directory prints no URL"
 chmod 700 "$tmp/rt-open"
 
+# A relative variable is ignored, so the failure must name the directory that is
+# actually in use rather than sending the reader to fix a setting not in effect.
+mkdir -p "$tmp/xdg/openx"
+chmod 755 "$tmp/xdg/openx"
+OPENX_RUNTIME_DIR="relative/path" XDG_RUNTIME_DIR="$tmp/xdg" "$cli_bin" --no-open notes.txt \
+  >"$tmp/rtignored.out" 2>"$tmp/rtignored.err"
+rtignored_rc=$?
+[ "$rtignored_rc" -eq 1 ] && pass "an ignored runtime variable still fails on the directory in use" \
+  || bad "an ignored runtime variable still fails on the directory in use" "rc=$rtignored_rc"
+grep -qF "using the runtime directory $tmp/xdg/openx" "$tmp/rtignored.err" \
+  && pass "the failure names the directory actually in use" \
+  || bad "the failure names the directory actually in use" "$(cat "$tmp/rtignored.err")"
+grep -q 'point OPENX_RUNTIME_DIR' "$tmp/rtignored.err" \
+  && bad "an ignored variable is not blamed for the directory" \
+  || pass "an ignored variable is not blamed for the directory"
+chmod 700 "$tmp/xdg/openx"
+
 # --- port collisions: four different stories ------------------------------
 # 1. a program that is not openx
 mkdir -p "$tmp/rt-foreign"
@@ -1220,6 +1283,27 @@ stop_rc=$?
 [ "$stop_rc" -eq 0 ] && pass "stop exits 0 on a mismatched daemon" || bad "stop exits 0 on a mismatched daemon" "rc=$stop_rc"
 sleep 0.3
 kill -0 "$fake_pid" 2>/dev/null && bad "stop ended the mismatched daemon" || pass "stop ended the mismatched daemon"
+
+# --- the daemon's own gate: everything but ping and stop needs our version --
+mkdir -p "$tmp/rt-gate"
+chmod 700 "$tmp/rt-gate"
+gate_port=$(free_port)
+OPENX_RUNTIME_DIR="$tmp/rt-gate" "$cli_bin" --no-open --port "$gate_port" notes.txt >/dev/null 2>&1
+gate_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-gate/server.json")
+[ -n "$gate_pid" ] && pass "the gate daemon is up" || bad "the gate daemon is up" "$(tail -3 "$tmp/rt-gate/openx.log" 2>/dev/null)"
+gate_status=$(IPC_SOCKET="$tmp/rt-gate/openx.sock" IPC_OP=status IPC_VERSION=99 \
+  "$bun_bin" "$repo/tests/fixtures/ipc-call.ts" 2>/dev/null)
+printf '%s' "$gate_status" | grep -q '"ok":false' \
+  && pass "a foreign protocol version is refused for status" || bad "a foreign protocol version is refused for status" "$gate_status"
+printf '%s' "$gate_status" | grep -q 'another version' \
+  && pass "the refusal says the daemon is from another version" || bad "the refusal says the daemon is from another version" "$gate_status"
+gate_stop=$(IPC_SOCKET="$tmp/rt-gate/openx.sock" IPC_OP=stop IPC_VERSION=99 \
+  "$bun_bin" "$repo/tests/fixtures/ipc-call.ts" 2>/dev/null)
+printf '%s' "$gate_stop" | grep -q '"ok":true' \
+  && pass "stop is exempt from the protocol version check" || bad "stop is exempt from the protocol version check" "$gate_stop"
+i=0
+while [ "$i" -lt 50 ] && kill -0 "$gate_pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+kill -0 "$gate_pid" 2>/dev/null && bad "an exempt stop still ends the daemon" || pass "an exempt stop still ends the daemon"
 
 # --- live reload ----------------------------------------------------------
 # A tree of its own, so these registrations start cold and the watcher is the
@@ -1323,6 +1407,22 @@ printf 'other\n' >"$tmp/live/other.txt"
 other_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" --no-open --port "$portL" "$tmp/live/other.txt" 2>/dev/null | head -n 1)
 got=$(code "$other_url")
 [ "$got" = "200" ] && pass "another page still opens while four streams are held" || bad "another page still opens while four streams are held" "got $got"
+# The prefix is part of the entry's identity, not decoration: the other one is
+# a 404 rather than a second way in.
+printf 'standalone\n' >"$tmp/live-solo.txt"
+solo_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" --no-open --port "$portL" "$tmp/live-solo.txt" 2>/dev/null | head -n 1)
+solo_id=$(id_of "$solo_url")
+case $solo_url in
+  "$live_origin"/f/"$solo_id"/*) pass "a file outside the directory entry gets its own file entry" ;;
+  *) bad "a file outside the directory entry gets its own file entry" "$solo_url" ;;
+esac
+got=$(code "$live_origin/d/$solo_id/?token=$live_tok")
+[ "$got" = "404" ] && pass "a file entry is not served under the directory prefix" || bad "a file entry is not served under the directory prefix" "got $got"
+got=$(code "$live_origin/d/$solo_id/live-solo.txt?token=$live_tok")
+[ "$got" = "404" ] && pass "a file entry's path is not served under the directory prefix" \
+  || bad "a file entry's path is not served under the directory prefix" "got $got"
+got=$(code "$live_origin/f/$live_id/?token=$live_tok")
+[ "$got" = "404" ] && pass "a directory entry is not served under the file prefix" || bad "a directory entry is not served under the file prefix" "got $got"
 
 live_status=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" status 2>/dev/null)
 printf '%s' "$live_status" | grep -q "	watching	0	" \
@@ -1368,6 +1468,13 @@ hold_curl=$!
 extra_pids="$extra_pids $hold_curl"
 sleep 3.5
 kill -0 "$hold_pid" 2>/dev/null && pass "a held stream keeps the daemon past the idle window" || bad "a held stream keeps the daemon past the idle window"
+# No window is running under a stream, so the budget is not elapsing: status
+# must not count it down.
+hold_line=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" status 2>/dev/null | grep -E '^origin ')
+case $hold_line in
+  *"remaining -") pass "a held stream reports no remaining budget" ;;
+  *) bad "a held stream reports no remaining budget" "$hold_line" ;;
+esac
 kill "$hold_curl" 2>/dev/null
 sleep 1.2
 kill -0 "$hold_pid" 2>/dev/null && pass "closing the last stream leaves a full idle window" || bad "closing the last stream leaves a full idle window"

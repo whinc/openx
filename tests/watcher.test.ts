@@ -40,11 +40,12 @@ afterEach(() => {
 
 function watcher(
   backend: FakeBackend,
-  options: { root?: string; path?: string; exists?: (rel: string) => boolean } = {},
+  options: { root?: string; path?: string; kind?: "file" | "dir"; exists?: (rel: string) => boolean } = {},
 ) {
   const changes: string[][] = [];
   const created = createEntryWatcher({
     root: options.root ?? "/r",
+    kind: options.kind ?? "dir",
     path: options.path ?? options.root ?? "/r",
     onChange: (paths) => changes.push(paths),
     backend,
@@ -78,7 +79,7 @@ describe("createEntryWatcher", () => {
 
   test("a file entry watches its parent, filters to the file and never watches recursively", async () => {
     const backend = new FakeBackend();
-    const { created, changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md" });
+    const { created, changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md", kind: "file" });
 
     expect(created.state).toBe("watching");
     expect(backend.seen).toHaveLength(1);
@@ -99,6 +100,7 @@ describe("createEntryWatcher", () => {
     const { changes } = watcher(backend, {
       root: "/docs",
       path: "/docs/notes.md",
+      kind: "file",
       exists: (rel) => rel === "notes.md",
     });
 
@@ -110,7 +112,7 @@ describe("createEntryWatcher", () => {
 
   test("a deletion is still reported when nothing in the burst exists", async () => {
     const backend = new FakeBackend();
-    const { changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md", exists: () => false });
+    const { changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md", kind: "file", exists: () => false });
 
     backend.seen[0]!.listener("notes.md");
     await tick();

@@ -5,15 +5,13 @@
 
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ASSET_BUILD, ASSET_VERSIONS, VENDORED_ASSETS } from "../src/assets.generated.ts";
 import { assetNames, assetUrl, loadAsset } from "../src/assets.ts";
-import { verifyAssets } from "../scripts/vendor-assets.ts";
+import { sha256, verifyAssets } from "../scripts/vendor-assets.ts";
 
 const repo = resolve(import.meta.dir, "..");
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 describe("the generated asset manifest", () => {
   test("names a 16-hex build segment for the URL", () => {

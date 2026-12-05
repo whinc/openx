@@ -19,12 +19,12 @@ import { ASSET_BUILD, loadAsset } from "./assets.ts";
 import {
   baseHeaders,
   contentDisposition,
+  FILE_CSP,
   directoryPage,
-  fileCsp,
   markdownPage,
   pageCsp,
 } from "./page.ts";
-import { decide, isMarkdownPath } from "./render-policy.ts";
+import { decide, isMarkdownPath, needsSample } from "./render-policy.ts";
 import {
   APP,
   FORBIDDEN_LINE,
@@ -55,6 +55,7 @@ import {
   writeServerRecord,
   type Envelope,
   type Entry,
+  type EntryKind,
   type RuntimePaths,
 } from "./shared.ts";
 
@@ -258,9 +259,13 @@ function handleRequest(req: Request, state: State): Response {
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
     if (!match) return plain("Not Found", 404);
-    const [, , entryId, rest] = match;
+    const [, prefix, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
     if (!entry) return plain("Not Found", 404);
+    // The prefix names the kind of entry, and the kind is what decides which
+    // prefix an entry answers under: the other one is a miss, never a
+    // second route to the same tree.
+    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return plain("Not Found", 404);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -278,7 +283,7 @@ function handleRequest(req: Request, state: State): Response {
     if (byToken && !isHead(req)) headers.set("Set-Cookie", cookieFor(state));
 
     if (rest === undefined) {
-      const target = entry.path === entry.root ? "/" : "/" + encodeSegment(basename(entry.path));
+      const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
       return serveResource(req, headers, entry, target, navigation);
     }
     return serveResource(req, headers, entry, rest, navigation);
@@ -318,7 +323,7 @@ function serveAsset(req: Request, byToken: boolean, state: State, pathname: stri
 
 function entryCanonicalUrl(entry: Entry, url: URL): URL {
   const prefix =
-    entry.path === entry.root
+    entry.kind === "dir"
       ? `/d/${entry.id}/`
       : `/f/${entry.id}/${encodeSegment(basename(entry.path))}`;
   const next = new URL(url.toString());
@@ -379,12 +384,11 @@ function serveResource(
   if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name);
 
   const reported = Bun.file(file).type || "";
-  const bare = reported.split(";")[0]!.trim().toLowerCase();
   const decision = navigation
     ? decide({
         type: reported,
         navigation: true,
-        sample: !bare || bare === "application/octet-stream" ? readSample(file) : undefined,
+        sample: needsSample(reported) ? readSample(file) : undefined,
       })
     : { inline: true, type: reported || "application/octet-stream" };
 
@@ -394,7 +398,7 @@ function serveResource(
   // capability up front lets a media player or PDF viewer seek instead of
   // downloading the whole file first, and HEAD reports it with the same headers.
   headers.set("Accept-Ranges", "bytes");
-  if (decision.type.toLowerCase().startsWith("text/html")) headers.set("Content-Security-Policy", fileCsp());
+  if (decision.type.toLowerCase().startsWith("text/html")) headers.set("Content-Security-Policy", FILE_CSP);
 
   if (isHead(req)) {
     headers.set("Content-Length", String(stat.size));
@@ -408,7 +412,7 @@ function serveResource(
  * there only so relative subresources resolve. It stays unlistable.
  */
 function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): Response {
-  if (entry.path !== entry.root) return plain("Not Found", 404);
+  if (entry.kind !== "dir") return plain("Not Found", 404);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
   // reports the index's headers without a redirect (a 302 cannot carry them).
@@ -706,8 +710,10 @@ async function handleOp(
     ok,
     ...extra,
   });
-  // ping is the readiness probe and must work across versions.
-  if (envelope.op !== "ping" && envelope.v !== PROTOCOL_VERSION) {
+  // A peer must speak our protocol, except for the two ops that have to work
+  // against a daemon of unknown vintage: ping, the readiness probe, and stop,
+  // which is the recovery the mismatch message tells the caller to run.
+  if (envelope.op !== "ping" && envelope.op !== "stop" && envelope.v !== PROTOCOL_VERSION) {
     return reply(false, { error: "daemon is from another version, run `openx stop`" });
   }
   switch (envelope.op) {
@@ -722,14 +728,18 @@ async function handleOp(
     }
     case "status": {
       const now = Date.now();
+      // The window only runs while nothing holds the daemon: a stream or an
+      // attached follower stops the clock, so there is no budget to report.
+      const running = state.streams.size === 0 && state.held === 0;
       const remaining =
-        state.idleSeconds > 0
+        state.idleSeconds > 0 && running
           ? Math.max(0, Math.ceil((state.lastActivity + state.idleSeconds * 1000 - now) / 1000))
           : null;
       const entries = [...state.entries.values()].map((entry) => ({
         id: entry.id,
         path: entry.path,
         root: entry.root,
+        kind: entry.kind,
         watcher: entry.watcher?.state ?? "off",
         missing: pathMissing(entry.path),
         registeredAt: entry.registeredAt,
@@ -850,6 +860,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
       id: uniqueId((candidate) => state.entries.has(candidate)),
       path,
       root: dir ? path : dirname(path),
+      kind: dir ? "dir" : "file",
       registeredAt: new Date().toISOString(),
       reused: [],
       counter: 0,
@@ -858,6 +869,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
     // report paths relative to the served root.
     entry.watcher = createEntryWatcher({
       root: entry.root,
+      kind: entry.kind,
       path: entry.path,
       onChange: (paths) => noteChange(state, entry, paths),
     });
@@ -873,7 +885,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
 function directoryEntryContaining(state: State, path: string): RegistryEntry | undefined {
   let best: RegistryEntry | undefined;
   for (const entry of state.entries.values()) {
-    if (entry.path !== entry.root) continue;
+    if (entry.kind !== "dir") continue;
     if (!path.startsWith(entry.root + sep)) continue;
     if (!best || entry.root.length > best.root.length) best = entry;
   }
@@ -902,7 +914,7 @@ function idsCovering(state: State, path: string): string[] {
   const ids: string[] = [];
   for (const entry of state.entries.values()) {
     const direct = entry.path === path;
-    const inTree = entry.path === entry.root && path.startsWith(entry.root + sep);
+    const inTree = entry.kind === "dir" && path.startsWith(entry.root + sep);
     if (direct || inTree) ids.push(entry.id);
   }
   return ids;
@@ -937,7 +949,9 @@ export interface EntryWatcher {
 export interface WatcherOptions {
   /** The entry's served root. */
   root: string;
-  /** The registered path: equal to root for a directory entry. */
+  /** A directory entry watches the whole subtree; a file entry one name in it. */
+  kind: EntryKind;
+  /** The registered path: only a file entry's name is filtered out. */
   path: string;
   onChange: (paths: string[]) => void;
   backend?: WatchBackend;
@@ -1003,7 +1017,7 @@ const fsBackend: WatchBackend = {
  */
 export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   const backend = options.backend ?? fsBackend;
-  const isFile = options.path !== options.root;
+  const isFile = options.kind === "file";
   const only = isFile ? basename(options.path) : null;
   const debounceMs = options.debounceMs ?? WATCH_DEBOUNCE_MS;
   const pollMs = options.pollMs ?? WATCH_POLL_MS;

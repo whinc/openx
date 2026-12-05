@@ -57,12 +57,21 @@ export interface ServerRecord {
   nonce: string;
 }
 
+export type EntryKind = "file" | "dir";
+
 export interface Entry {
   id: string;
   /** The absolute real path that was registered. */
   path: string;
   /** The directory requests resolve against. */
   root: string;
+  /**
+   * What was registered, decided once when the entry is built. A directory
+   * entry answers under /d/ and is listable; a file entry answers under /f/ and
+   * only exposes names below its parent. Nothing derives this from path and
+   * root: their equality is an accident of construction, not the definition.
+   */
+  kind: EntryKind;
 }
 
 export interface RuntimePaths {
@@ -109,7 +118,9 @@ export function runtimePaths(env: NodeJS.ProcessEnv = process.env, platform = pr
   });
   const paths = at(dir);
   if (Buffer.byteLength(paths.socket) > SOCKET_PATH_LIMIT) {
-    return { ...at(fallbackDir()), fromEnv };
+    // The variable did not supply the directory that is used, so it must not be
+    // blamed for it either.
+    return { ...at(fallbackDir()), fromEnv: false };
   }
   return paths;
 }
@@ -128,27 +139,28 @@ export function prepareRuntimeDir(paths: RuntimePaths): void {
   try {
     stat = lstatSync(paths.dir);
   } catch {
-    fail(`cannot create the runtime directory ${paths.dir}`);
+    fail(paths, `cannot create the runtime directory ${paths.dir}`);
   }
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    fail(`${paths.dir} is not a real directory`);
+    fail(paths, `${paths.dir} is not a real directory`);
   }
   if (stat.uid !== process.getuid?.()) {
-    fail(`${paths.dir} is not owned by the current user`);
+    fail(paths, `${paths.dir} is not owned by the current user`);
   }
   if ((stat.mode & 0o777) !== 0o700) {
-    fail(`${paths.dir} must have mode 0700 (found ${(stat.mode & 0o777).toString(8)})`);
+    fail(paths, `${paths.dir} must have mode 0700 (found ${(stat.mode & 0o777).toString(8)})`);
   }
 }
 
-function fail(message: string): never {
-  if (process.env.OPENX_RUNTIME_DIR) {
-    console.error(
-      `openx: ${message}\nopenx: fix or remove that directory; do not point OPENX_RUNTIME_DIR at itself`,
-    );
-  } else {
-    console.error(`openx: ${message}`);
-  }
+/**
+ * Names the directory that is actually in use, and blames OPENX_RUNTIME_DIR
+ * only when that variable is what chose it: a relative or unusable value is
+ * ignored earlier, so pointing the reader at it would be advice they cannot act
+ * on.
+ */
+function fail(paths: RuntimePaths, message: string): never {
+  const source = paths.fromEnv ? " (from OPENX_RUNTIME_DIR)" : "";
+  console.error(`openx: ${message}\nopenx: using the runtime directory ${paths.dir}${source}`);
   process.exit(1);
 }
 
@@ -413,7 +425,9 @@ export function uniqueId(taken: (candidate: string) => boolean, draw: () => stri
 
 /** encodeURIComponent leaves characters the unreserved set excludes. */
 export function encodeSegment(segment: string): string {
-  return encodeURIComponent(segment).replace(/[!'()*~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  // encodeURIComponent already leaves the unreserved set (A-Z a-z 0-9 - _ . ~)
+  // alone; these five are the extra bytes it keeps and a path segment cannot.
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 }
 
 /** The URL path of `target` under an entry's served root and prefix. */
@@ -424,12 +438,7 @@ export function canonicalPath(prefix: string, root: string, target: string): str
 }
 
 export function entryPrefix(entry: Entry): string {
-  return (entry.path === entry.root ? "/d/" : "/f/") + entry.id;
-}
-
-/** Composes the canonical, token-bearing URL of an entry's own path. */
-export function entryUrl(origin: string, entry: Entry, token: string): string {
-  return entryUrlFor(origin, entry, entry.path, token);
+  return (entry.kind === "dir" ? "/d/" : "/f/") + entry.id;
 }
 
 /** Composes the URL of any path served by an entry, reused paths included. */
@@ -465,6 +474,8 @@ export interface StatusEntry {
   path: string;
   /** The directory requests resolve against. */
   root: string;
+  /** See Entry.kind; `url` needs it to compose the canonical prefix. */
+  kind: EntryKind;
   watcher: WatcherState;
   missing: boolean;
   /** RFC 3339 UTC. */
@@ -645,11 +656,7 @@ export function parseEnvelopes(buffer: string): ParsedEnvelopes {
 export interface CallOptions {
   data?: unknown;
   timeoutMs?: number;
-  /** Held open after the reply, for `attach`. The caller closes the socket. */
-  keepOpen?: boolean;
 }
-
-export type DaemonCall = (op: string, options?: CallOptions) => Promise<Envelope>;
 
 /**
  * One newline-delimited JSON request/response over the unix socket. A connect
@@ -667,11 +674,11 @@ export async function callDaemon(socketPath: string, op: string, options: CallOp
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (!options.keepOpen) {
-        try {
-          socket?.end();
-        } catch {}
-      }
+      // One request per connection: `attach` is a protocol of its own and does
+      // not come through here.
+      try {
+        socket?.end();
+      } catch {}
       if (error) reject(error);
       else resolve(envelope!);
     };
