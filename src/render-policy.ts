@@ -18,6 +18,15 @@ export interface DecisionInput {
 
 const TEXT_APPLICATION = /^application\/(json|xml|toml|yaml|x-yaml|x-sh|javascript|ecmascript|sql|x-ndjson)$/;
 
+/**
+ * Markdown is recognised by extension before the type table, because the MIME
+ * type a platform reports for it is not dependable: macOS may call it
+ * text/plain and Linux text/markdown.
+ */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path);
+}
+
 const PLAIN = "text/plain; charset=utf-8";
 const OCTET = "application/octet-stream";
 

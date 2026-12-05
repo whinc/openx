@@ -1,23 +1,25 @@
 {
-  "name": "@whincwu/openx",
+  "name": "@whinc/openx",
   "version": "0.1.0",
+  "description": "Turn a local file or directory into a temporary local URL the browser renders properly.",
   "type": "module",
   "bin": {
     "openx": "bin/openx"
   },
-  "main": "src/main.ts",
   "engines": {
     "bun": ">=1.4"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "bun test",
-    "e2e": "sh tests/e2e.sh"
+    "e2e": "sh tests/e2e.sh",
+    "test:package": "sh tests/package.sh"
   },
   "files": [
     "src",
     "bin",
-    "assets",
-    "LICENSE",
-    "README.md"
+    "assets"
   ]
 }
