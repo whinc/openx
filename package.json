@@ -1,0 +1,23 @@
+{
+  "name": "@whincwu/openx",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "openx": "bin/openx"
+  },
+  "main": "src/main.ts",
+  "engines": {
+    "bun": ">=1.4"
+  },
+  "scripts": {
+    "test": "bun test",
+    "e2e": "sh tests/e2e.sh"
+  },
+  "files": [
+    "src",
+    "bin",
+    "assets",
+    "LICENSE",
+    "README.md"
+  ]
+}

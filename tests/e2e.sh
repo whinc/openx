@@ -1,0 +1,221 @@
+#!/bin/sh
+# End-to-end: the real CLI against an isolated runtime directory and a port the
+# OS handed out, asserting through stdout and HTTP only.
+set -u
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+bun_bin=$(command -v bun) || { echo "bun not found" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'cleanup' EXIT INT TERM
+fail=0
+pass() { printf 'ok %s\n' "$1"; }
+bad() { printf 'not ok %s - %s\n' "$1" "${2:-}"; fail=$((fail + 1)); }
+
+cleanup() {
+  for rt in "$tmp/rt" "$tmp/rt-idle" "$tmp/rt-keep"; do
+    pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$rt/server.json" 2>/dev/null)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  done
+  [ "${OPENX_KEEP_TMP:-}" = "1" ] || rm -rf "$tmp"
+}
+
+free_port() {
+  "$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);'
+}
+
+req() { curl -sS --noproxy '*' --max-time 5 "$@"; }
+code() { req -o /dev/null -w '%{http_code}' "$@"; }
+
+mkdir -p "$tmp/work" "$tmp/rt" "$tmp/rt-idle" "$tmp/bin"
+chmod 700 "$tmp/rt" "$tmp/rt-idle"
+printf 'hello\nworld\n' >"$tmp/work/notes.txt"
+printf '\000\001\002BINARY' >"$tmp/work/data.bin"
+printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="served"</script></body></html>' >"$tmp/work/page.html"
+
+port=$(free_port)
+origin="http://127.0.0.1:$port"
+cd "$tmp/work" || exit 1
+
+# --- cold start prints one bare URL per path -------------------------------
+out=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" notes.txt 2>"$tmp/start.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "cold start exits 0" || bad "cold start exits 0" "rc=$rc $(cat "$tmp/start.err")"
+lines=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+[ "$lines" -eq 1 ] && pass "prints exactly one line" || bad "prints exactly one line" "got $lines"
+url=$(printf '%s' "$out" | head -n 1)
+case $url in
+  "$origin"/f/*/notes.txt\?token=*) pass "prints the canonical file URL with a token" ;;
+  *) bad "prints the canonical file URL with a token" "$url" ;;
+esac
+path=${url%%\?*}
+token=${url##*token=}
+
+# --- server.json and the log ----------------------------------------------
+srv="$tmp/rt/server.json"
+if [ -f "$srv" ]; then pass "server.json exists" ; else bad "server.json exists" ; fi
+mode=$(ls -l "$srv" 2>/dev/null | cut -c1-10)
+[ "$mode" = "-rw-------" ] && pass "server.json is 0600" || bad "server.json is 0600" "$mode"
+logmode=$(ls -l "$tmp/rt/openx.log" 2>/dev/null | cut -c1-10)
+[ "$logmode" = "-rw-------" ] && pass "log is 0600" || bad "log is 0600" "$logmode"
+daemon_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$srv")
+[ -n "$daemon_pid" ] && pass "server.json records the pid" || bad "server.json records the pid"
+
+# --- the daemon outlives the caller ---------------------------------------
+pgid=$(ps -o pgid= -p "$daemon_pid" 2>/dev/null | tr -d ' ')
+if [ -z "$pgid" ]; then
+  # ps is refused in some sandboxes; fall back to the observable requirement.
+  [ "$(code -H 'Sec-Fetch-Dest: document' "$url" 2>/dev/null || true)" = "302" ] && pass "daemon outlives its caller" || bad "daemon outlives its caller"
+elif [ "$pgid" = "$daemon_pid" ]; then
+  pass "daemon is its own session leader"
+else
+  bad "daemon is its own session leader" "pgid=$pgid pid=$daemon_pid"
+fi
+
+# --- auth -----------------------------------------------------------------
+body="$tmp/forbidden.body"
+got=$(req -o "$body" -w '%{http_code}' "$origin${path#"$origin"}")
+[ "$got" = "403" ] && pass "no token is 403" || bad "no token is 403" "got $got"
+expected='openx: token missing or expired — re-run the command that printed this URL'
+[ "$(cat "$body")" = "$expected" ] && pass "the 403 body is the fixed line" || bad "the 403 body is the fixed line" "$(cat "$body")"
+
+redirect=$(req -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Sec-Fetch-Dest: document' "$url")
+case $redirect in
+  302\ http://127.0.0.1:"$port"/*token=*) bad "first navigation redirects to the token-free path" "$redirect" ;;
+  302\ *) pass "first navigation redirects to the token-free path" ;;
+  *) bad "first navigation redirects to the token-free path" "$redirect" ;;
+esac
+
+jar="$tmp/jar"
+final=$(req -L -c "$jar" -b "$jar" -o "$tmp/page.out" -w '%{http_code} %{url_effective}' -H 'Sec-Fetch-Dest: document' "$url")
+case $final in
+  200\ http://127.0.0.1:"$port"/*) pass "following one redirect yields the body" ;;
+  *) bad "following one redirect yields the body" "$final" ;;
+esac
+[ "$(cat "$tmp/page.out")" = "hello
+world" ] && pass "text serves its raw bytes" || bad "text serves its raw bytes" "$(cat "$tmp/page.out")"
+
+if grep -q "$token" "$tmp/rt/openx.log" 2>/dev/null; then
+  bad "log has no token after tokenised requests"
+else
+  pass "log has no token after tokenised requests"
+fi
+
+tokenless=${path}
+got=$(code -b "$jar" "$tokenless")
+[ "$got" = "200" ] && pass "the cookie authorises the token-free URL" || bad "the cookie authorises the token-free URL" "got $got"
+
+# --- types ----------------------------------------------------------------
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless")
+case $got in
+  "200 text/plain"*) pass "plain text is text/plain" ;;
+  *) bad "plain text is text/plain" "$got" ;;
+esac
+disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
+case $disp in
+  inline*) pass "plain text is inline" ;;
+  *) bad "plain text is inline" "$disp" ;;
+esac
+
+bin_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" data.bin 2>/dev/null | head -n 1)
+bin_path=${bin_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path")
+case $got in
+  "200 application/octet-stream"*) pass "unknown binary is octet-stream" ;;
+  *) bad "unknown binary is octet-stream" "$got" ;;
+esac
+disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
+case $disp in
+  attachment*) pass "unknown binary downloads" ;;
+  *) bad "unknown binary downloads" "$disp" ;;
+esac
+
+html_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" page.html 2>/dev/null | head -n 1)
+html_path=${html_url%%\?*}
+got=$(req -o "$tmp/html.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$html_path")
+case $got in
+  "200 text/html"*) pass "html keeps its own type" ;;
+  *) bad "html keeps its own type" "$got" ;;
+esac
+grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
+
+headers=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r')
+case $headers in
+  *"Referrer-Policy: no-referrer"*) pass "Referrer-Policy on a file" ;;
+  *) bad "Referrer-Policy on a file" ;;
+esac
+case $headers in
+  *"X-Content-Type-Options: nosniff"*) pass "nosniff on a file" ;;
+  *) bad "nosniff on a file" ;;
+esac
+
+# --- browser handoff ------------------------------------------------------
+cat >"$tmp/bin/open" <<'SH'
+#!/bin/sh
+printf '%s' "$1" >"$OPENX_TEST_OPENED"
+SH
+chmod 755 "$tmp/bin/open"
+OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
+  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/open.out" 2>"$tmp/open.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "handoff exits 0" || bad "handoff exits 0" "rc=$rc $(cat "$tmp/open.err")"
+sleep 0.5
+opened=$(cat "$tmp/opened" 2>/dev/null)
+[ "$opened" = "$url" ] && pass "the opener receives the printed URL" || bad "the opener receives the printed URL" "got=$opened want=$url tmp=$tmp"
+
+cat >"$tmp/bin/open" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod 755 "$tmp/bin/open"
+OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/bin:$PATH" \
+  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/fail.out" 2>"$tmp/fail.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "a failing opener is not an error" || bad "a failing opener is not an error" "rc=$rc"
+[ "$(cat "$tmp/fail.out")" = "$url" ] && pass "the URL is printed even when the opener fails" || bad "the URL is printed even when the opener fails" "$(cat "$tmp/fail.out")"
+
+# a missing opener is not an error either
+mkdir -p "$tmp/nobin"
+OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/nobin" \
+  "$bun_bin" "$repo/src/main.ts" --port "$port" notes.txt >"$tmp/missing.out" 2>"$tmp/missing.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "a missing opener is not an error" || bad "a missing opener is not an error" "rc=$rc"
+[ "$(cat "$tmp/missing.out")" = "$url" ] && pass "the URL is printed without an opener" || bad "the URL is printed without an opener" "$(cat "$tmp/missing.out")"
+
+rm -f "$tmp/opened"
+OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
+  "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" notes.txt >/dev/null 2>&1
+sleep 0.5
+[ -f "$tmp/opened" ] && bad "--no-open does not launch the opener" || pass "--no-open does not launch the opener"
+
+# --- idle exit and a stale link -------------------------------------------
+port2=$(free_port)
+old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
+pid2=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-idle/server.json")
+i=0
+while [ "$i" -lt 80 ] && kill -0 "$pid2" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
+if kill -0 "$pid2" 2>/dev/null; then bad "idle exit" "still alive after 20s"; else pass "idle exit"; fi
+[ -f "$tmp/rt-idle/server.json" ] && bad "a clean exit clears server.json" || pass "a clean exit clears server.json"
+
+OPENX_RUNTIME_DIR="$tmp/rt-idle" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port2" notes.txt >"$tmp/new.out" 2>/dev/null
+got=$(req -o /dev/null -w '%{http_code}' "$old_url")
+[ "$got" = "403" ] && pass "an old URL is 403 after a restart" || bad "an old URL is 403 after a restart" "got $got"
+
+# --- idle 0 never exits ---------------------------------------------------
+mkdir -p "$tmp/rt-keep"
+chmod 700 "$tmp/rt-keep"
+port3=$(free_port)
+OPENX_RUNTIME_DIR="$tmp/rt-keep" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port3" --idle 0 notes.txt >/dev/null 2>&1
+pid3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-keep/server.json")
+sleep 2
+if kill -0 "$pid3" 2>/dev/null; then pass "--idle 0 keeps the daemon alive"; else bad "--idle 0 keeps the daemon alive"; fi
+OPENX_RUNTIME_DIR="$tmp/rt-keep" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+
+# --- stop -----------------------------------------------------------------
+OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+rc=$?
+[ "$rc" -eq 0 ] && pass "stop exits 0" || bad "stop exits 0" "rc=$rc"
+sleep 0.3
+kill -0 "$daemon_pid" 2>/dev/null && bad "stop ends the daemon" || pass "stop ends the daemon"
+
+printf '\n%s failure(s)\n' "$fail"
+[ "$fail" -eq 0 ]
