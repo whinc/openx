@@ -1,0 +1,155 @@
+name: release
+
+# One tag, two channels: four compiled binaries on the GitHub Release and the
+# same source published as @whinc/openx. Nothing here downloads binaries at
+# install time.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  # Pinned: the compiled binaries and the npm package must come from the same
+  # Bun the release was tested against.
+  BUN_VERSION: "1.4.5"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: The tag names the version in package.json
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::tag $GITHUB_REF_NAME names $tag, but package.json is $pkg"
+            exit 1
+          fi
+      - name: Unit tests
+        run: bun test
+      - name: End to end
+        run: sh tests/e2e.sh
+      - name: Packaging (tarball install and a compiled binary)
+        run: sh tests/package.sh
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Compile the four targets
+        run: |
+          mkdir -p dist
+          for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+            bun build --compile --target="bun-$target" --outfile "dist/openx-$target" src/main.ts
+            chmod +x "dist/openx-$target"
+          done
+          ls -l dist
+      - name: Every asset answers --version
+        run: |
+          version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)"
+          # Cross-compiled binaries cannot run here; the native one proves the
+          # build, and tests/package.sh proves the compiled channel's behaviour.
+          test "$(dist/openx-linux-x64 --version)" = "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openx-binaries
+          path: dist/openx-*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: openx-binaries
+          path: dist
+      - name: Four binaries are attached
+        run: |
+          for asset in openx-darwin-arm64 openx-darwin-x64 openx-linux-arm64 openx-linux-x64; do
+            test -f "dist/$asset" || { echo "::error::missing dist/$asset"; exit 1; }
+          done
+          ls -l dist
+      - name: Vendored assets are present
+        run: |
+          # Ticket 07 adds assets/ and the module-load guard that makes a
+          # package without it fail on every command. Until then the release
+          # must still build, but say so out loud.
+          if [ ! -d assets ]; then
+            echo "::warning::assets/ is missing; once ticket 07 lands, this package will fail at module load"
+          fi
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)"
+          if npm view "@whinc/openx@$version" version >/dev/null 2>&1; then
+            echo "@whinc/openx@$version is already published; skipping"
+          else
+            npm publish --access public
+          fi
+      - name: Release notes
+        run: |
+          version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)"
+          cat > release-notes.md <<EOF
+          openx $version
+
+          Turn a local file or directory into a temporary local URL the browser renders properly.
+
+          ## Binaries
+
+          Download openx-<os>-<arch> for your machine, make it executable, and run it:
+
+              chmod +x openx-darwin-arm64
+              ./openx-darwin-arm64 --version
+              ./openx-darwin-arm64 README.md
+
+          macOS quarantines a downloaded binary. If the first run says the developer
+          cannot be verified, or exits without output, clear the attribute once and retry:
+
+              xattr -d com.apple.quarantine openx-darwin-arm64
+
+          The first launch of a large binary can take a few seconds; openx waits up to
+          15 s for its daemon and then prints the log instead of hanging.
+
+          ## npm
+
+              npm install -g @whinc/openx
+
+          The npm channel runs on Bun 1.4 or newer; the shim says so and exits 1 when
+          Bun is missing or too old.
+
+          ## Both channels
+
+          One daemon per user, one port (8087 by default), one token. Files are served
+          at /f/<id>/<name> and directories at /d/<id>/<rel>; the daemon exits after
+          600 idle seconds unless a generated page is visible.
+          EOF
+          cat release-notes.md
+      - name: Attach the binaries to the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/openx-* \
+            --title "openx ${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md \
+            --verify-tag

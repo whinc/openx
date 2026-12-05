@@ -1,24 +1,49 @@
 #!/bin/sh
 # npm bin shim: the implementation needs Bun 1.4 (Bun.markdown, Bun.serve).
+# The compiled binaries in GitHub Releases do not go through this file.
 set -u
 
-if ! command -v bun >/dev/null 2>&1; then
-    printf 'openx: Bun 1.4 or newer is required (https://bun.sh)\n' >&2
+die() {
+    printf '%s\n' "$@" >&2
     exit 1
+}
+
+if ! command -v bun >/dev/null 2>&1; then
+    die \
+        'openx: Bun 1.4 or newer is required, but no bun was found on PATH.' \
+        'openx: install it with curl -fsSL https://bun.sh/install | bash (or brew install oven-sh/bun/bun), then re-run this command.'
 fi
 
 version=$(bun --version 2>/dev/null) || version=
-major=$(printf '%s' "$version" | cut -d. -f1)
-minor=$(printf '%s' "$version" | cut -d. -f2)
-case $major$minor in
-    '' | *[!0-9]*) ;;
-    *)
-        if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then
-            printf 'openx: Bun 1.4 or newer is required (found %s)\n' "$version" >&2
-            exit 1
-        fi
+major=${version%%.*}
+rest=${version#*.}
+minor=${rest%%.*}
+case ${major:-x}${minor:-x} in
+    *[!0-9]*)
+        die \
+            "openx: could not determine the Bun version (bun --version printed: ${version:-nothing})." \
+            'openx: Bun 1.4 or newer is required; install it from https://bun.sh and re-run this command.'
         ;;
 esac
+if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then
+    die \
+        "openx: Bun 1.4 or newer is required (found ${version})." \
+        'openx: run bun upgrade, then re-run this command.'
+fi
 
-dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
-exec bun "$dir/../src/main.ts" "$@"
+# npm installs the bin as a symlink into <prefix>/bin, so $0 is the link and
+# its own directory knows nothing about the package. Follow it first.
+self=$0
+case $self in
+    */*) ;;
+    *) self=$(command -v "$self") || exit 1 ;;
+esac
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+        /*) self=$target ;;
+        *) self=$(dirname "$self")/$target ;;
+    esac
+done
+root=$(CDPATH='' cd -- "$(dirname "$self")/.." && pwd -P) || exit 1
+exec bun "$root/src/main.ts" "$@"
