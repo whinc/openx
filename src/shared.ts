@@ -57,12 +57,21 @@ export interface ServerRecord {
   nonce: string;
 }
 
+export type EntryKind = "file" | "dir";
+
 export interface Entry {
   id: string;
   /** The absolute real path that was registered. */
   path: string;
   /** The directory requests resolve against. */
   root: string;
+  /**
+   * What was registered, decided once when the entry is built. A directory
+   * entry answers under /d/ and is listable; a file entry answers under /f/ and
+   * only exposes names below its parent. Nothing derives this from path and
+   * root: their equality is an accident of construction, not the definition.
+   */
+  kind: EntryKind;
 }
 
 export interface RuntimePaths {
@@ -429,12 +438,7 @@ export function canonicalPath(prefix: string, root: string, target: string): str
 }
 
 export function entryPrefix(entry: Entry): string {
-  return (entry.path === entry.root ? "/d/" : "/f/") + entry.id;
-}
-
-/** Composes the canonical, token-bearing URL of an entry's own path. */
-export function entryUrl(origin: string, entry: Entry, token: string): string {
-  return entryUrlFor(origin, entry, entry.path, token);
+  return (entry.kind === "dir" ? "/d/" : "/f/") + entry.id;
 }
 
 /** Composes the URL of any path served by an entry, reused paths included. */
@@ -470,6 +474,8 @@ export interface StatusEntry {
   path: string;
   /** The directory requests resolve against. */
   root: string;
+  /** See Entry.kind; `url` needs it to compose the canonical prefix. */
+  kind: EntryKind;
   watcher: WatcherState;
   missing: boolean;
   /** RFC 3339 UTC. */
@@ -650,11 +656,7 @@ export function parseEnvelopes(buffer: string): ParsedEnvelopes {
 export interface CallOptions {
   data?: unknown;
   timeoutMs?: number;
-  /** Held open after the reply, for `attach`. The caller closes the socket. */
-  keepOpen?: boolean;
 }
-
-export type DaemonCall = (op: string, options?: CallOptions) => Promise<Envelope>;
 
 /**
  * One newline-delimited JSON request/response over the unix socket. A connect
@@ -672,11 +674,11 @@ export async function callDaemon(socketPath: string, op: string, options: CallOp
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (!options.keepOpen) {
-        try {
-          socket?.end();
-        } catch {}
-      }
+      // One request per connection: `attach` is a protocol of its own and does
+      // not come through here.
+      try {
+        socket?.end();
+      } catch {}
       if (error) reject(error);
       else resolve(envelope!);
     };

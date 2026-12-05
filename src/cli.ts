@@ -25,8 +25,9 @@ import {
   bindWarning,
   callDaemon,
   encodePath,
-  entryUrl,
+  entryUrlFor,
   formatEntryLines,
+  isIpv4Literal,
   isLoopbackAddress,
   isProcessAlive,
   isWildcardAddress,
@@ -323,7 +324,9 @@ function parseArguments(argv: string[]): Parsed {
       }
       case "--host": {
         const value = argv[++i];
-        if (value === undefined || !isIpv4(value)) usageError(`invalid --host value: ${value ?? "(missing)"}`);
+        if (value === undefined || !isIpv4Literal(value)) {
+          usageError(`invalid --host value: ${value ?? "(missing)"}`);
+        }
         parsed.host = value;
         break;
       }
@@ -359,11 +362,6 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
-function isIpv4(value: string): boolean {
-  const parts = value.split(".");
-  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
-}
-
 function envPort(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.OPENX_PORT?.trim();
   if (!raw) return undefined;
@@ -377,7 +375,7 @@ function envPort(env: NodeJS.ProcessEnv): number | undefined {
 function envHost(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.OPENX_HOST?.trim();
   if (!raw) return undefined;
-  if (!isIpv4(raw)) {
+  if (!isIpv4Literal(raw)) {
     console.error(`openx: ignoring OPENX_HOST=${raw}: not an IPv4 address`);
     return undefined;
   }
@@ -1051,7 +1049,7 @@ async function urlCommand(entryId: string): Promise<number> {
     console.error(`openx: no such entry: ${entryId}`);
     return 1;
   }
-  console.log(entryUrl(status.record.origin, entry, status.record.token));
+  console.log(entryUrlFor(status.record.origin, entry, entry.path, status.record.token));
   // A loopback daemon hands out a URL that only this machine can reach, which a
   // caller about to send it somewhere else has to know. stdout stays bare.
   if (isLoopbackAddress(status.record.bind)) {

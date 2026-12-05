@@ -1,5 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { decide, isMarkdownPath, isTextSample } from "../src/render-policy.ts";
+import { decide, isMarkdownPath, isTextSample, needsSample, normalizeType } from "../src/render-policy.ts";
+
+describe("type normalisation", () => {
+  test("a reported type is compared without its parameters or case", () => {
+    expect(normalizeType("text/html; charset=UTF-8")).toBe("text/html");
+    expect(normalizeType("  APPLICATION/PDF ")).toBe("application/pdf");
+    expect(normalizeType("")).toBe("");
+  });
+
+  test("only an empty or octet-stream type asks for the sample", () => {
+    expect(needsSample("")).toBe(true);
+    expect(needsSample("application/octet-stream")).toBe(true);
+    expect(needsSample("application/octet-stream; x=y")).toBe(true);
+    expect(needsSample("text/plain")).toBe(false);
+    expect(needsSample("image/png")).toBe(false);
+  });
+});
 
 describe("decide", () => {
   test("html keeps its own type and runs its own scripts", () => {
