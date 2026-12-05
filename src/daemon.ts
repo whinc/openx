@@ -2,7 +2,7 @@
 // Every request path goes through resolvePath, and only regular files are read,
 // so no request can block the event loop.
 
-import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import {
   baseHeaders,
@@ -17,6 +17,7 @@ import {
   APP,
   FORBIDDEN_LINE,
   PROTOCOL_VERSION,
+  RotatingLog,
   VERSION,
   encodeSegment,
   entryUrlFor,
@@ -66,7 +67,9 @@ interface State {
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
-  logFd: number;
+  log: RotatingLog;
+  /** Held `attach` connections: each one keeps the daemon from idling out. */
+  attached: Set<unknown>;
 }
 
 const SAMPLE_BYTES = 8192;
@@ -75,7 +78,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   process.umask(0o77);
   prepareRuntimeDir(options.paths);
 
-  const logFd = openSync(options.paths.log, "a", 0o600);
+  const logFile = new RotatingLog(options.paths.log);
   // The starter's nonce is the lock generation identity; the daemon echoes it
   // into server.json so a waiter can tell this daemon from a stranger.
   const nonce = readLockHolder(options.paths.lock)?.nonce ?? process.env.OPENX_LOCK_NONCE ?? mintNonce();
@@ -91,7 +94,8 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     lastActivity: Date.now(),
     server: null,
     listener: null,
-    logFd,
+    log: logFile,
+    attached: new Set(),
   };
 
   log(state, `listening attempt on ${state.bind}:${state.port}`);
@@ -105,7 +109,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   // generation lost the port and must not unlink a live path.
   if (await unixSocketAnswers(options.paths.socket)) {
     log(state, "another daemon answers on the socket; exiting");
-    closeSync(logFd);
+    logFile.close();
     process.exit(1);
   }
   unlinkStaleSocket(options.paths.socket);
@@ -130,7 +134,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     state.listener = listenIpc(state, options);
   } catch (error) {
     log(state, `could not listen on the socket: ${error instanceof Error ? error.message : String(error)}`);
-    closeSync(state.logFd);
+    state.log.close();
     process.exit(1);
   }
 
@@ -159,7 +163,7 @@ async function bindWithRetry(state: State): Promise<ReturnType<typeof Bun.serve>
     }
   }
   log(state, "could not bind the port; exiting");
-  closeSync(state.logFd);
+  state.log.close();
   process.exit(1);
 }
 
@@ -175,11 +179,7 @@ function advertisedHost(state: State): string {
 }
 
 function log(state: State, message: string): void {
-  try {
-    writeFileSync(state.logFd, `[openx ${new Date().toISOString()}] ${message}\n`);
-  } catch {
-    // a full disk must not take the daemon down
-  }
+  state.log.write(`[openx ${new Date().toISOString()}] ${message}\n`);
 }
 
 function unlinkStaleSocket(socketPath: string): void {
@@ -443,7 +443,7 @@ function listenIpc(state: State, options: DaemonOptions) {
           const parsed = parseEnvelopes(peer.buffer);
           peer.buffer = parsed.rest;
           for (const envelope of parsed.messages) {
-            void handleOp(envelope, state, options)
+            void handleOp(envelope, state, options, socket)
               .then((reply) => {
                 try {
                   socket.write(JSON.stringify(reply) + "\n");
@@ -461,12 +461,21 @@ function listenIpc(state: State, options: DaemonOptions) {
         socket.data = { buffer: "" };
       },
       error() {},
-      close() {},
+      close(socket) {
+        // A follower that goes away stops counting as activity, and the idle
+        // window then starts from that moment rather than the last byte served.
+        if (state.attached.delete(socket)) state.lastActivity = Date.now();
+      },
     },
   });
 }
 
-async function handleOp(envelope: Envelope, state: State, options: DaemonOptions): Promise<Envelope> {
+async function handleOp(
+  envelope: Envelope,
+  state: State,
+  options: DaemonOptions,
+  socket?: unknown,
+): Promise<Envelope> {
   const reply = (ok: boolean, extra: Partial<Envelope> = {}): Envelope => ({
     v: PROTOCOL_VERSION,
     id: envelope.id,
@@ -552,6 +561,12 @@ async function handleOp(envelope: Envelope, state: State, options: DaemonOptions
       state.lastActivity = Date.now();
       return reply(true);
     }
+    case "attach":
+      // The reply is the ordinary envelope and the connection is then simply
+      // held: its existence is what keeps the daemon alive for the follower.
+      if (socket !== undefined) state.attached.add(socket);
+      state.lastActivity = Date.now();
+      return reply(true, { data: { app: APP, pid: process.pid } });
     case "stop":
       setTimeout(() => stop(state, options), 10);
       return reply(true);
@@ -658,6 +673,8 @@ function idsCovering(state: State, path: string): string[] {
 
 function tickIdle(state: State, options: DaemonOptions): void {
   if (state.idleSeconds <= 0) return;
+  // An attached follower is activity for as long as it is attached.
+  if (state.attached.size > 0) return;
   if (Date.now() - state.lastActivity < state.idleSeconds * 1000) return;
   log(state, "idle window elapsed; exiting");
   stop(state, options);
@@ -679,8 +696,6 @@ function stop(state: State, options: DaemonOptions): void {
   try {
     state.server?.stop(true);
   } catch {}
-  try {
-    closeSync(state.logFd);
-  } catch {}
+  state.log.close();
   process.exit(0);
 }

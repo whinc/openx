@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   canonicalPath,
   encodeSegment,
@@ -10,6 +12,7 @@ import {
   uniqueId,
   parseEnvelopes,
   requestLine,
+  RotatingLog,
 } from "../src/shared.ts";
 
 describe("encodeSegment", () => {
@@ -125,5 +128,50 @@ describe("status entry lines", () => {
 
   test("a missing path flips only the flag", () => {
     expect(formatEntryLine({ ...entry, missing: true }).split("\t")[4]).toBe("1");
+  });
+});
+
+describe("RotatingLog", () => {
+  const withLog = (limit: number, seed: string, lines: string[]): { path: string; dir: string } => {
+    const dir = mkdtempSync(join(import.meta.dir, ".tmp-log-"));
+    const path = join(dir, "openx.log");
+    if (seed) writeFileSync(path, seed, { mode: 0o600 });
+    const log = new RotatingLog(path, limit);
+    for (const line of lines) log.write(line);
+    log.close();
+    return { path, dir };
+  };
+
+  test("rotates to .1 when the next line would pass the limit, and keeps writing", () => {
+    const { path, dir } = withLog(40, "", ["aaaaaaaaaa\n", "bbbbbbbbbb\n", "cccccccccc\n", "dddddddddd\n"]);
+    try {
+      expect(readFileSync(path, "utf8")).toBe("dddddddddd\n");
+      expect(readFileSync(path + ".1", "utf8")).toBe("aaaaaaaaaa\nbbbbbbbbbb\ncccccccccc\n");
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(statSync(path + ".1").mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("counts the bytes already in the file, so a reused file rotates again", () => {
+    const seed = "x".repeat(30) + "\n";
+    const { path, dir } = withLog(40, seed, ["yyyyyyyyyy\n"]);
+    try {
+      expect(readFileSync(path, "utf8")).toBe("yyyyyyyyyy\n");
+      expect(readFileSync(path + ".1", "utf8")).toBe(seed);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a line below the limit is appended, not rotated", () => {
+    const { path, dir } = withLog(40, "", ["aaaaaaaaaa\n"]);
+    try {
+      expect(readFileSync(path, "utf8")).toBe("aaaaaaaaaa\n");
+      expect(() => readFileSync(path + ".1")).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
