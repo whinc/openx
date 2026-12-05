@@ -2,7 +2,7 @@
 // Every request path goes through resolvePath, and only regular files are read,
 // so no request can block the event loop.
 
-import { closeSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import {
   baseHeaders,
@@ -21,12 +21,18 @@ import {
   encodeSegment,
   entryUrl,
   id as newId,
+  mintNonce,
   parseEnvelopes,
   prepareRuntimeDir,
   procStartTime,
+  readLockHolder,
+  readServerRecord,
+  releaseLock,
   removeServerRecord,
   requestLine,
+  rewriteLockHolder,
   runtimePaths,
+  unixSocketAnswers,
   writeServerRecord,
   type Envelope,
   type Entry,
@@ -42,6 +48,8 @@ export interface DaemonOptions {
 
 interface State {
   token: string;
+  /** The lock generation this process owns; server.json carries the same value. */
+  nonce: string;
   bind: string;
   origin: string;
   port: number;
@@ -60,8 +68,12 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   prepareRuntimeDir(options.paths);
 
   const logFd = openSync(options.paths.log, "a", 0o600);
+  // The starter's nonce is the lock generation identity; the daemon echoes it
+  // into server.json so a waiter can tell this daemon from a stranger.
+  const nonce = readLockHolder(options.paths.lock)?.nonce ?? process.env.OPENX_LOCK_NONCE ?? mintNonce();
   const state: State = {
     token: mintToken(),
+    nonce,
     bind: options.host,
     origin: "",
     port: options.port,
@@ -80,6 +92,18 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   state.origin = `http://${advertisedHost(state)}:${state.port}`;
   log(state, `serving ${state.origin}`);
 
+  // A socket that still answers belongs to a daemon that never exited: this
+  // generation lost the port and must not unlink a live path.
+  if (await unixSocketAnswers(options.paths.socket)) {
+    log(state, "another daemon answers on the socket; exiting");
+    closeSync(logFd);
+    process.exit(1);
+  }
+  unlinkStaleSocket(options.paths.socket);
+
+  // The lock names a live process from here until exit, so a waiter can tell a
+  // starting daemon from a dead starter.
+  rewriteLockHolder(options.paths, state.nonce, process.pid, procStartTime(process.pid));
   writeServerRecord(options.paths, {
     app: APP,
     version: VERSION,
@@ -90,14 +114,16 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     origin: state.origin,
     port: state.port,
     token: state.token,
+    nonce: state.nonce,
   });
-  // The lock names a live process from here until exit, so a waiter can tell a
-  // starting daemon from a dead starter.
-  writeFileSync(join(options.paths.lock, "pid"), String(process.pid), { mode: 0o600 });
-  writeFileSync(join(options.paths.lock, "start"), procStartTime(process.pid), { mode: 0o600 });
 
-  unlinkStaleSocket(options.paths.socket);
-  state.listener = listenIpc(state, options);
+  try {
+    state.listener = listenIpc(state, options);
+  } catch (error) {
+    log(state, `could not listen on the socket: ${error instanceof Error ? error.message : String(error)}`);
+    closeSync(state.logFd);
+    process.exit(1);
+  }
 
   const timer = setInterval(() => tickIdle(state, options), 500);
   timer.unref?.();
@@ -523,12 +549,12 @@ function stop(state: State, options: DaemonOptions): void {
   try {
     unlinkSync(options.paths.socket);
   } catch {}
+  // Only clear state this generation still owns: a successor's lock and record
+  // must survive an older daemon's exit.
   try {
-    removeServerRecord(options.paths);
+    if (readServerRecord(options.paths)?.nonce === state.nonce) removeServerRecord(options.paths);
   } catch {}
-  try {
-    rmSync(options.paths.lock, { recursive: true, force: true });
-  } catch {}
+  releaseLock(options.paths, state.nonce);
   try {
     state.server?.stop(true);
   } catch {}
