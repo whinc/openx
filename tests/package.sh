@@ -50,7 +50,7 @@ else
 fi
 
 tar -tzf "$tarball" >"$tmp/list"
-for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/page.ts package/src/render-policy.ts; do
+for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/page.ts package/src/render-policy.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele; do
   if grep -qx "$want_file" "$tmp/list"; then
     pass "tarball contains $want_file"
   else
@@ -101,6 +101,27 @@ case $forbidden in
   *) bad "the tarball install keeps the fixed 403 line" "$forbidden" ;;
 esac
 
+# --- the vendored bundles, as the tarball install serves them --------------
+build=$(sed -n 's/.*ASSET_BUILD = "\([0-9a-f]\{16\}\)".*/\1/p' "$repo/src/assets.generated.ts")
+[ -n "$build" ] && pass "the published source records a build hash" || bad "the published source records a build hash"
+
+npm_asset_headers=$(req -D - -o "$tmp/npm-prism.js" -b "$jar" "$origin/__assets/$build/prism.js" | tr -d '\r')
+case $npm_asset_headers in
+  *"immutable"*) pass "the tarball install caches assets immutably" ;;
+  *) bad "the tarball install caches assets immutably" ;;
+esac
+cmp -s "$tmp/npm-prism.js" "$repo/assets/prism.js" && pass "the tarball install serves the committed Prism bytes" \
+  || bad "the tarball install serves the committed Prism bytes"
+req -o "$tmp/npm-pele.js" -b "$jar" "$origin/__assets/$build/pele.js"
+cmp -s "$tmp/npm-pele.js" "$repo/assets/pele.js" && pass "the tarball install serves the committed mermaid renderer" \
+  || bad "the tarball install serves the committed mermaid renderer"
+
+# --- the same page from both channels -------------------------------------
+printf '# Packaged\n\n```js\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n' >"$tmp/work/pack.md"
+npm_md_url=$(OPENX_RUNTIME_DIR="$tmp/rt-npm" "$tmp/prefix/bin/openx" --no-open --port "$port" "$tmp/work/pack.md" 2>/dev/null | head -n 1)
+npm_md_path=$(printf '%s' "$npm_md_url" | cut -d'?' -f1)
+req -o "$tmp/npm-page.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$npm_md_path"
+
 # --- the compiled binary --------------------------------------------------
 "$bun_bin" build --compile --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err"
 rc=$?
@@ -135,6 +156,48 @@ bin_body=$(req -L -c "$jar2" -b "$jar2" -H 'Sec-Fetch-Dest: document' "$bin_url"
 
 bin_forbidden=$(req "$bin_path")
 [ "$bin_forbidden" = "$forbidden" ] && pass "both channels answer 403 identically" || bad "both channels answer 403 identically" "$bin_forbidden"
+
+bin_asset_headers=$(req -D - -o "$tmp/bin-prism.js" -b "$jar2" "$origin2/__assets/$build/prism.js" | tr -d '\r')
+case $bin_asset_headers in
+  *"immutable"*) pass "the binary caches assets immutably" ;;
+  *) bad "the binary caches assets immutably" ;;
+esac
+cmp -s "$tmp/bin-prism.js" "$tmp/npm-prism.js" && pass "both channels serve identical Prism bytes" \
+  || bad "both channels serve identical Prism bytes"
+req -o "$tmp/bin-pele.js" -b "$jar2" "$origin2/__assets/$build/pele.js"
+cmp -s "$tmp/bin-pele.js" "$tmp/npm-pele.js" && pass "both channels serve identical mermaid bytes" \
+  || bad "both channels serve identical mermaid bytes"
+
+bin_md_url=$(OPENX_RUNTIME_DIR="$tmp/rt-bin" "$tmp/openx-bin" --no-open --port "$port2" "$tmp/work/pack.md" 2>/dev/null | head -n 1)
+bin_md_path=$(printf '%s' "$bin_md_url" | cut -d'?' -f1)
+req -o "$tmp/bin-page.html" -b "$jar2" -H 'Sec-Fetch-Dest: document' "$bin_md_path"
+for marker in "script src=\"/__assets/$build/prism.js\"" "script src=\"/__assets/$build/pele.js\"" "Prism.manual = true" "language-js" "language-mermaid" "Mermaid render failed" "--pele-font:"; do
+  if grep -qF -- "$marker" "$tmp/npm-page.html" && grep -qF -- "$marker" "$tmp/bin-page.html"; then
+    pass "both channels carry $marker"
+  else
+    bad "both channels carry $marker"
+  fi
+done
+
+# --- a package that lost its assets fails at module load -------------------
+mkdir -p "$tmp/missing"
+tar -xzf "$tarball" -C "$tmp/missing"
+rm -rf "$tmp/missing/package/assets"
+missing_err=$("$bun_bin" "$tmp/missing/package/src/main.ts" --version 2>&1)
+missing_rc=$?
+if [ "$missing_rc" -ne 0 ]; then
+  pass "a package without assets fails at module load"
+else
+  bad "a package without assets fails at module load" "rc=$missing_rc out=$missing_err"
+fi
+case $missing_err in
+  *"Cannot find module"*|*assets*) pass "the failure names the missing assets" ;;
+  *) bad "the failure names the missing assets" "$missing_err" ;;
+esac
+"$bun_bin" "$tmp/missing/package/src/main.ts" status >/dev/null 2>&1
+missing_status=$?
+[ "$missing_status" -ne 0 ] && pass "status fails too, not only --version" \
+  || bad "status fails too, not only --version" "rc=$missing_status"
 
 # --- the release workflow -------------------------------------------------
 workflow="$repo/.github/workflows/release.yml"

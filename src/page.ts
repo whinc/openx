@@ -4,6 +4,7 @@
 
 import { readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { assetUrl } from "./assets.ts";
 import { canonicalPath } from "./shared.ts";
 
 export const FILE_CSP =
@@ -48,7 +49,8 @@ const PAGE_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 // rules are GitHub light (highlight.js github.css token values carried under
 // Prism class names); the directory rules only touch their own class names.
 const PAGE_CSS = `
-:root { color-scheme: light; }
+:root { color-scheme: light;
+  --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #fff; color: #24292e;
   font: 16px/1.6 ${PAGE_FONT}; }
@@ -76,6 +78,9 @@ hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 .token.string, .token.char, .token.regex, .token.url { color: #032f62; }
 .token.builtin { color: #e36209; }
 .token.tag, .token.selector, .token.inserted { color: #22863a; }
+/* mermaid (pele) diagrams */
+.diagram { margin: 1em 0; }
+p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
 /* directory index */
 main > h1.path { margin: 0 0 16px; border: 0; padding: 0;
   font: 600 14px/1.4 ${PAGE_MONO}; word-break: break-all; }
@@ -129,6 +134,10 @@ export interface GeneratedPageInput {
    * through it and ticket 08 opens the change stream through it.
    */
   nonce?: string;
+  /** The inline script body; empty for a page that only reserves the slot. */
+  script?: string;
+  /** Embedded asset names to load, deferred, from this build's own origin. */
+  assets?: string[];
 }
 
 /**
@@ -136,14 +145,91 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
-export function generatedPage({ title, body, nonce }: GeneratedPageInput): string {
+export function generatedPage({
+  title,
+  body,
+  nonce,
+  script = "",
+  assets = [],
+}: GeneratedPageInput): string {
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
-    nonce ? `<script nonce="${escapeHtml(nonce)}"></script>` : "",
+    // The inline script comes before the deferred bundles: it is what tells
+    // Prism not to highlight on load, and both the nonce and the durable
+    // 'self' in script-src authorise this order.
+    nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
+    ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
     `</head><body><main>${body}</main></body></html>`,
   ].join("");
+}
+
+/**
+ * The one inline script a Markdown page carries. Both bundles load deferred and
+ * same-origin, so this runs first — which is where Prism is told not to
+ * highlight on load — and then at DOMContentLoaded, when pele is ready.
+ *
+ * render() does not give an svg its own id prefix the way mount() does, so
+ * every diagram on the page passes a different one. The two font stacks are the
+ * same strings the CSS variables carry, because pele measures labels with these
+ * options and draws them with those variables.
+ */
+function mermaidBoot(): string {
+  return `window.Prism = window.Prism || {};
+window.Prism.manual = true;
+addEventListener("DOMContentLoaded", () => {
+  const blocks = Array.from(document.querySelectorAll("pre > code.language-mermaid"));
+  if (window.pele) blocks.forEach((code, index) => {
+    const pre = code.parentElement;
+    try {
+      const { svg } = window.pele.render(code.textContent, {
+        idPrefix: "md" + index,
+        fontFamily: ${JSON.stringify(PAGE_FONT)},
+        fontFamilyMono: ${JSON.stringify(PAGE_MONO)},
+      });
+      const box = document.createElement("div");
+      box.className = "diagram";
+      box.innerHTML = svg;
+      // The rendered svg is the one place file content becomes live DOM, so it
+      // passes the same allowlist the Markdown source does.
+      box.querySelectorAll("[href],[src]").forEach((node) => {
+        const attr = node.hasAttribute("href") ? "href" : "src";
+        let url;
+        try {
+          url = new URL(node.getAttribute(attr), location.href);
+        } catch {
+          node.removeAttribute(attr);
+          return;
+        }
+        const allowed = attr === "src"
+          ? ["http:", "https:", "data:"]
+          : ["http:", "https:", "mailto:", "tel:"];
+        if (allowed.indexOf(url.protocol) === -1) node.removeAttribute(attr);
+      });
+      pre.before(box);
+      pre.remove();
+    } catch (error) {
+      // A broken diagram keeps its source and says why, with the line pele
+      // reported; its message is multi-line, so only the first line is shown.
+      const note = document.createElement("p");
+      note.className = "diagram-error";
+      const line = error && error.line ? " (line " + error.line + ")" : "";
+      const message = String((error && error.message) || error || "unknown error").split("\\n")[0];
+      note.textContent = "Mermaid render failed" + line + ": " + message;
+      pre.before(note);
+    }
+  });
+  if (!window.Prism || !window.Prism.highlightElement) return;
+  // Prism throws on a language it has no grammar for, and a throw here would
+  // stop every later block, so only known grammars are highlighted.
+  document.querySelectorAll("pre > code[class*='language-']").forEach((code) => {
+    const prefixed = code.className.split(" ").filter((name) => name.indexOf("language-") === 0)[0];
+    const language = prefixed ? prefixed.slice("language-".length) : "";
+    if (!language || language === "mermaid" || !window.Prism.languages[language]) return;
+    window.Prism.highlightElement(code);
+  });
+});`;
 }
 
 export interface MarkdownPageInput {
@@ -163,7 +249,13 @@ export function markdownPage({ source, name, nonce }: MarkdownPageInput): string
   const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(source);
   const title = heading ? heading[1]!.trim() : name;
   const body = sanitizeHtml(Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true }));
-  return generatedPage({ title, body, nonce });
+  return generatedPage({
+    title,
+    body,
+    nonce,
+    script: mermaidBoot(),
+    assets: ["pele.js", "prism.js"],
+  });
 }
 
 export function baseHeaders(): Headers {
