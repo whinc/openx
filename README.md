@@ -148,12 +148,16 @@ would invalidate links already handed out.
 ## Development
 
 ```sh
-bun test                      # pure functions and the shim
+bun test                      # pure functions, the parity ledger and the shim
 sh tests/e2e.sh               # the CLI and HTTP surface, black box
 sh tests/package.sh           # npm tarball install and a compiled binary
+sh tests/channels.sh          # the whole suite once per distribution channel
+sh tests/bench.sh --all       # warm and cold medians, per channel
 bun scripts/vendor-assets.ts --check   # vendored assets match their build record
 ```
 
 The end-to-end and packaging suites start their own daemons in a temporary runtime
 directory on an OS-assigned port, so they neither disturb a daemon you are using nor
-depend on the default port. Running openx itself needs Bun 1.4 or newer.
+depend on the default port. `tests/parity-map.md` records where every assertion of the
+old `yazi-serve` suite went, and `tests/parity.test.ts` checks that ledger against the
+suite; `docs/performance.md` records the benchmark numbers per release. Running openx itself needs Bun 1.4 or newer.
