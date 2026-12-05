@@ -5,6 +5,133 @@
 export const FILE_CSP =
   "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
+const URL_SCHEMES: Record<string, string[]> = {
+  href: ["http:", "https:", "mailto:", "tel:"],
+  src: ["http:", "https:", "data:"],
+};
+
+/**
+ * A file in a served tree is content, not a document we wrote: the parser lets
+ * a javascript: target through, so every URL attribute leaves through this
+ * allowlist. The value is normalised first, because browsers strip whitespace
+ * and control characters and decode entities before parsing a scheme.
+ */
+export function safeUrl(attr: string, raw: string): string {
+  const probe = raw
+    .replace(/&(?:amp|#0*38|#x0*26);/gi, "&")
+    .replace(/&(?:colon|#0*58|#x0*3a);/gi, ":")
+    .replace(/&(?:tab|newline|#0*9|#x0*9|#0*10|#x0*a);/gi, "")
+    .replace(/[\u0000-\u0020\u007f]/g, "");
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(probe);
+  const allowed = URL_SCHEMES[attr] ?? URL_SCHEMES.href!;
+  if (!m || allowed.includes(m[1]!.toLowerCase() + ":")) return raw;
+  return "#";
+}
+
+export function sanitizeHtml(html: string): string {
+  return html.replace(
+    /\b(href|src|action|formaction)="([^"]*)"/gi,
+    (_, attr: string, value: string) => attr.toLowerCase() + '="' + safeUrl(attr.toLowerCase(), value) + '"',
+  );
+}
+
+const PAGE_FONT =
+  '-apple-system, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+const PAGE_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+// GitHub light styling, inlined: the generated page must not fetch a
+// stylesheet, and style-src therefore allows only inline rules.
+const MARKDOWN_STYLE = `
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #24292e;
+  font: 16px/1.6 ${PAGE_FONT}; }
+main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+h1, h2 { border-bottom: 1px solid #d1d9e0; padding-bottom: .3em; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: ${PAGE_MONO}; }
+code { background: #f6f8fa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; padding: 16px; overflow: auto; }
+pre code { background: none; padding: 0; font-size: 85%; }
+table { border-collapse: collapse; margin: 1em 0; }
+th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
+tr:nth-child(2n) { background: #f6f8fa; }
+blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
+img { max-width: 100%; }
+hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
+/* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
+.token.punctuation { color: #24292e; }
+.token.keyword, .token.atrule, .token.important, .token.deleted { color: #d73a49; }
+.token.function, .token.class-name { color: #6f42c1; }
+.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
+.token.string, .token.char, .token.regex, .token.url { color: #032f62; }
+.token.builtin { color: #e36209; }
+.token.tag, .token.selector, .token.inserted { color: #22863a; }
+`;
+
+export interface PageCspOptions {
+  nonce: string;
+  /** Markdown documents may reference remote images, so diagram icons load. */
+  images?: boolean;
+}
+
+/**
+ * A generated page carries only our own markup plus inline styles, so nearly
+ * everything is off. script-src keeps 'self' for the embedded assets of ticket
+ * 07 and the nonce for the inline boot.
+ */
+export function pageCsp({ nonce, images = false }: PageCspOptions): string {
+  return [
+    "default-src 'none'",
+    "img-src 'self' data:" + (images ? " https: http:" : ""),
+    "media-src 'self' data:",
+    "style-src 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "connect-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+export function escapeHtml(value: string): string {
+  return String(value).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  );
+}
+
+export interface MarkdownPageInput {
+  /** The Markdown source, read by the caller. */
+  source: string;
+  /** The file name, used as the title when the document has no heading. */
+  name: string;
+  nonce: string;
+}
+
+/**
+ * Renders a Markdown document server-side. Raw HTML blocks and spans are
+ * escaped and every URL attribute passes the allowlist, because a .md file is
+ * untrusted content that shares the daemon's origin and its token cookie.
+ *
+ * The page is static apart from one inline script slot: ticket 07 mounts
+ * diagrams through it, ticket 08 opens the change stream through it.
+ */
+export function markdownPage({ source, name, nonce }: MarkdownPageInput): string {
+  const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(source);
+  const title = heading ? heading[1]!.trim() : name;
+  const body = sanitizeHtml(Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true }));
+  return [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(title)}</title><style>${MARKDOWN_STYLE}</style>`,
+    `<script nonce="${escapeHtml(nonce)}"></script>`,
+    `</head><body><main>${body}</main></body></html>`,
+  ].join("");
+}
+
 export function baseHeaders(): Headers {
   const headers = new Headers();
   headers.set("Cache-Control", "no-store");

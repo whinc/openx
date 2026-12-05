@@ -31,6 +31,8 @@ chmod 700 "$tmp/rt" "$tmp/rt-idle"
 printf 'hello\nworld\n' >"$tmp/work/notes.txt"
 printf '\000\001\002BINARY' >"$tmp/work/data.bin"
 printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="served"</script></body></html>' >"$tmp/work/page.html"
+printf '# Heading One\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com/x)\n' >"$tmp/work/readme.md"
+printf '# Upper Case\n' >"$tmp/work/UPPER.MD"
 
 port=$(free_port)
 origin="http://127.0.0.1:$port"
@@ -138,6 +140,57 @@ case $got in
 esac
 grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
 
+# --- markdown rendering ---------------------------------------------------
+md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
+md_path=$(printf '%s' "$md_url" | cut -d'?' -f1)
+got=$(req -D "$tmp/md.headers" -o "$tmp/md.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path")
+case $got in
+  "200 text/html"*) pass "markdown is rendered as html" ;;
+  *) bad "markdown is rendered as html" "$got" ;;
+esac
+grep -q '<h1>Heading One</h1>' "$tmp/md.out" && pass "markdown heading is rendered" || bad "markdown heading is rendered"
+grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from the first heading" || bad "the title comes from the first heading"
+grep -q '<ul>' "$tmp/md.out" && grep -q '<li>alpha</li>' "$tmp/md.out" && pass "lists keep their structure" || bad "lists keep their structure"
+grep -q '<table>' "$tmp/md.out" && grep -q '<th>a</th>' "$tmp/md.out" && pass "tables keep their structure" || bad "tables keep their structure"
+grep -q 'class="language-js"' "$tmp/md.out" && pass "fenced code carries a language class" || bad "fenced code carries a language class"
+grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$tmp/md.out" && pass "raw html is escaped" || bad "raw html is escaped"
+grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
+grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
+grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"
+grep -q '<script src=' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
+grep -qi '<link' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
+csp=$(tr -d '\r' <"$tmp/md.headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
+script_nonce=$(sed -n 's/.*<script nonce="\([^"]*\)".*/\1/p' "$tmp/md.out" | head -n 1)
+case $csp in
+  *"default-src 'none'"*) pass "the page carries a locking csp" ;;
+  *) bad "the page carries a locking csp" "$csp" ;;
+esac
+case $csp in
+  *"nonce-$script_nonce"*) pass "the csp nonce matches the inline script" ;;
+  *) bad "the csp nonce matches the inline script" "nonce=$script_nonce csp=$csp" ;;
+esac
+case $csp in
+  *"connect-src 'self'"*) pass "the page may open its own change stream" ;;
+  *) bad "the page may open its own change stream" "$csp" ;;
+esac
+head_len=$(req -I -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path")
+case $head_len in
+  "200 text/html"*) pass "head on markdown answers the page headers" ;;
+  *) bad "head on markdown answers the page headers" "$head_len" ;;
+esac
+head_headers=$(req -I -D - -o /dev/null -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path" | tr -d '\r')
+if printf '%s' "$head_headers" | grep -qi '^content-length: '; then
+  pass "head on markdown reports its length"
+else
+  bad "head on markdown reports its length"
+fi
+upper_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$bun_bin" "$repo/src/main.ts" --no-open --port "$port" UPPER.MD 2>/dev/null | head -n 1)
+upper_path=$(printf '%s' "$upper_url" | cut -d'?' -f1)
+got=$(req -o "$tmp/upper.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$upper_path")
+case $got in
+  "200 text/html"*) grep -q '<h1>Upper Case</h1>' "$tmp/upper.out" && pass "the extension match ignores case" || bad "the extension match ignores case" "body" ;;
+  *) bad "the extension match ignores case" "$got" ;;
+esac
 headers=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r')
 case $headers in
   *"Referrer-Policy: no-referrer"*) pass "Referrer-Policy on a file" ;;
