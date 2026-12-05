@@ -23,8 +23,9 @@ describe("encodeSegment", () => {
     expect(encodeSegment("a+b&c=d")).toBe("a%2Bb%26c%3Dd");
   });
 
-  test("leaves unreserved bytes alone", () => {
+  test("leaves unreserved bytes alone, tilde included", () => {
     expect(encodeSegment("notes-2026_01.txt")).toBe("notes-2026_01.txt");
+    expect(encodeSegment("~draft (v1).md")).toBe("~draft%20%28v1%29.md");
   });
 });
 

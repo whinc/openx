@@ -109,7 +109,9 @@ export function runtimePaths(env: NodeJS.ProcessEnv = process.env, platform = pr
   });
   const paths = at(dir);
   if (Buffer.byteLength(paths.socket) > SOCKET_PATH_LIMIT) {
-    return { ...at(fallbackDir()), fromEnv };
+    // The variable did not supply the directory that is used, so it must not be
+    // blamed for it either.
+    return { ...at(fallbackDir()), fromEnv: false };
   }
   return paths;
 }
@@ -128,27 +130,28 @@ export function prepareRuntimeDir(paths: RuntimePaths): void {
   try {
     stat = lstatSync(paths.dir);
   } catch {
-    fail(`cannot create the runtime directory ${paths.dir}`);
+    fail(paths, `cannot create the runtime directory ${paths.dir}`);
   }
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    fail(`${paths.dir} is not a real directory`);
+    fail(paths, `${paths.dir} is not a real directory`);
   }
   if (stat.uid !== process.getuid?.()) {
-    fail(`${paths.dir} is not owned by the current user`);
+    fail(paths, `${paths.dir} is not owned by the current user`);
   }
   if ((stat.mode & 0o777) !== 0o700) {
-    fail(`${paths.dir} must have mode 0700 (found ${(stat.mode & 0o777).toString(8)})`);
+    fail(paths, `${paths.dir} must have mode 0700 (found ${(stat.mode & 0o777).toString(8)})`);
   }
 }
 
-function fail(message: string): never {
-  if (process.env.OPENX_RUNTIME_DIR) {
-    console.error(
-      `openx: ${message}\nopenx: fix or remove that directory; do not point OPENX_RUNTIME_DIR at itself`,
-    );
-  } else {
-    console.error(`openx: ${message}`);
-  }
+/**
+ * Names the directory that is actually in use, and blames OPENX_RUNTIME_DIR
+ * only when that variable is what chose it: a relative or unusable value is
+ * ignored earlier, so pointing the reader at it would be advice they cannot act
+ * on.
+ */
+function fail(paths: RuntimePaths, message: string): never {
+  const source = paths.fromEnv ? " (from OPENX_RUNTIME_DIR)" : "";
+  console.error(`openx: ${message}\nopenx: using the runtime directory ${paths.dir}${source}`);
   process.exit(1);
 }
 
@@ -413,7 +416,9 @@ export function uniqueId(taken: (candidate: string) => boolean, draw: () => stri
 
 /** encodeURIComponent leaves characters the unreserved set excludes. */
 export function encodeSegment(segment: string): string {
-  return encodeURIComponent(segment).replace(/[!'()*~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  // encodeURIComponent already leaves the unreserved set (A-Z a-z 0-9 - _ . ~)
+  // alone; these five are the extra bytes it keeps and a path segment cannot.
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 }
 
 /** The URL path of `target` under an entry's served root and prefix. */
