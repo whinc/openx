@@ -2,7 +2,7 @@
 // envelope and URL composition. Nothing here knows about HTTP or rendering.
 
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
 
@@ -468,6 +468,125 @@ export function formatEntryLines(entries: StatusEntry[]): string[] {
     for (const path of entry.reused) lines.push(`+\t${encodePath(path)}`);
   }
   return lines;
+}
+
+// --- network scope --------------------------------------------------------
+//
+// Binding is IPv4-only in this version, and the advertised origin has to name an
+// address a caller can actually reach: for a wildcard bind that is the default
+// route interface's own address, never 0.0.0.0.
+
+export function isIpv4Literal(host: string): boolean {
+  const parts = host.split(".");
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+export function isLoopbackAddress(host: string): boolean {
+  return host === "::1" || (isIpv4Literal(host) && host.startsWith("127."));
+}
+
+export function isWildcardAddress(host: string): boolean {
+  return host === "0.0.0.0" || host === "::";
+}
+
+export function isPrivateOrLinkLocal(host: string): boolean {
+  if (!isIpv4Literal(host)) return false;
+  const [a, b] = host.split(".").map(Number) as [number, number];
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+/**
+ * The one warning a routable bind deserves. A wildcard is the explicit --lan
+ * request and is announced per registration instead, so it stays silent here.
+ */
+export function addressWarning(host: string): string | null {
+  if (!isIpv4Literal(host) || isLoopbackAddress(host) || isWildcardAddress(host) || isPrivateOrLinkLocal(host)) {
+    return null;
+  }
+  return `openx: warning: ${host} is neither loopback nor a private or link-local address; the token is sent in cleartext over that interface`;
+}
+
+/**
+ * The warning a listener deserves. A concrete bind is judged by itself; a
+ * wildcard is judged by the address it advertises, since 0.0.0.0 names no
+ * interface and the caller is reachable at the address the URL carries.
+ */
+export function bindWarning(bind: string, advertised: string): string | null {
+  if (!isWildcardAddress(bind)) return addressWarning(bind);
+  return addressWarning(advertised);
+}
+
+/** Runs one discovery command and returns its stdout, or null when it fails. */
+export type CommandRunner = (argv: string[]) => string | null;
+
+export function defaultCommandRunner(argv: string[]): string | null {
+  try {
+    const proc = Bun.spawnSync(argv, { stdout: "pipe", stderr: "ignore" });
+    if (proc.exitCode !== 0) return null;
+    return proc.stdout.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function localIpv4s(): string[] {
+  const found: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const address of list ?? []) {
+      if (address.family === "IPv4" && !address.internal) found.push(address.address);
+    }
+  }
+  return found;
+}
+
+export function parseDefaultRouteInterface(output: string): string | null {
+  const match = /^\s*interface:\s*(\S+)\s*$/m.exec(output);
+  return match?.[1] ?? null;
+}
+
+export function parseRouteSource(output: string): string | null {
+  const match = /\bsrc\s+(\d{1,3}(?:\.\d{1,3}){3})\b/.exec(output);
+  return match?.[1] ?? null;
+}
+
+export interface LanDiscovery {
+  /** The address the advertised origin uses; null when nothing is reachable. */
+  primary: string | null;
+  /** Further candidates, only for the no-default-route note on stderr. */
+  extras: string[];
+}
+
+export function chooseLanAddress(candidates: string[]): LanDiscovery {
+  const usable = [...new Set(candidates.filter((c) => isIpv4Literal(c) && !isLoopbackAddress(c)))];
+  return { primary: usable[0] ?? null, extras: usable.slice(1) };
+}
+
+/**
+ * The address a wildcard bind advertises: the default route's own interface,
+ * because that is the one a caller on the same network reaches. Without a
+ * default route the first non-loopback IPv4 stands in and the rest come back as
+ * extras, so the one-URL-per-path contract on stdout is never broken.
+ */
+export function lanDiscovery(
+  run: CommandRunner = defaultCommandRunner,
+  platform: string = process.platform,
+  addresses: () => string[] = localIpv4s,
+): LanDiscovery {
+  if (platform === "darwin") {
+    const iface = parseDefaultRouteInterface(run(["route", "-n", "get", "default"]) ?? "");
+    if (iface) {
+      const host = (run(["ipconfig", "getifaddr", iface]) ?? "").trim().split("\n")[0]?.trim() ?? "";
+      if (isIpv4Literal(host) && !isLoopbackAddress(host)) return { primary: host, extras: [] };
+    }
+  } else {
+    const host = parseRouteSource(run(["ip", "route", "get", "1.1.1.1"]) ?? "");
+    if (host !== null && !isLoopbackAddress(host)) return { primary: host, extras: [] };
+  }
+  return chooseLanAddress(addresses());
 }
 
 export interface ParsedEnvelopes {

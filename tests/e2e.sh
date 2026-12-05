@@ -888,5 +888,156 @@ stop_rc=$?
 sleep 0.3
 kill -0 "$fake_pid" 2>/dev/null && bad "stop ended the mismatched daemon" || pass "stop ended the mismatched daemon"
 
+
+# --- network scope --------------------------------------------------------
+# The default is loopback-only; a LAN listener is announced where it is used,
+# and every explicit start-up flag a running daemon cannot honour fails with
+# its real bind and port instead of silently reusing it.
+mkdir -p "$tmp/rt-loop" "$tmp/rt-net" "$tmp/rt-net2"
+chmod 700 "$tmp/rt-loop" "$tmp/rt-net" "$tmp/rt-net2"
+
+local_ips=$("$bun_bin" -e 'const os = require("node:os"); const out = []; for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) out.push(a.address); console.log(out.join(" "))')
+
+loop_port=$(free_port)
+loop_prefix="http://127.0.0.1:$loop_port/f/"
+host_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$loop_port" notes.txt 2>"$tmp/host.err")
+host_rc=$?
+[ "$host_rc" -eq 0 ] && pass "--host starts a daemon" || bad "--host starts a daemon" "rc=$host_rc $(cat "$tmp/host.err")"
+case $host_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "--host 127.0.0.1 advertises loopback" ;;
+  *) bad "--host 127.0.0.1 advertises loopback" "$host_url" ;;
+esac
+loop_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-loop/server.json")
+[ "$loop_bind" = "127.0.0.1" ] && pass "the default bind is 127.0.0.1" || bad "the default bind is 127.0.0.1" "$loop_bind"
+if grep -q "serving over LAN" "$tmp/host.err"; then
+  bad "a loopback listener is not announced as LAN"
+else
+  pass "a loopback listener is not announced as LAN"
+fi
+
+# An exported default is a preference: it never fights the daemon already up.
+env_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" env OPENX_PORT=1 OPENX_HOST=10.99.99.99 "$bun_bin" "$repo/src/main.ts" --no-open notes.txt 2>"$tmp/env.err")
+env_rc=$?
+[ "$env_rc" -eq 0 ] && pass "exported OPENX_PORT and OPENX_HOST do not break a running daemon" \
+  || bad "exported OPENX_PORT and OPENX_HOST do not break a running daemon" "rc=$env_rc $(cat "$tmp/env.err")"
+case $env_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "an exported default is ignored in favour of the listening daemon" ;;
+  *) bad "an exported default is ignored in favour of the listening daemon" "$env_url" ;;
+esac
+
+# An explicit flag the loopback daemon cannot honour fails and names it.
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$loop_port" notes.txt \
+  >"$tmp/lanloop.out" 2>"$tmp/lanloop.err"
+lanloop_rc=$?
+[ "$lanloop_rc" -eq 1 ] && pass "an explicit --lan against a loopback daemon fails" \
+  || bad "an explicit --lan against a loopback daemon fails" "rc=$lanloop_rc $(cat "$tmp/lanloop.err")"
+grep -q "127.0.0.1:$loop_port" "$tmp/lanloop.err" && grep -q "openx stop" "$tmp/lanloop.err" \
+  && pass "the --lan conflict reports the actual bind and openx stop" \
+  || bad "the --lan conflict reports the actual bind and openx stop" "$(cat "$tmp/lanloop.err")"
+[ -s "$tmp/lanloop.out" ] && bad "a refused registration prints no URL" || pass "a refused registration prints no URL"
+
+other_port=$(free_port)
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --port "$other_port" notes.txt \
+  >"$tmp/portloop.out" 2>"$tmp/portloop.err"
+portloop_rc=$?
+[ "$portloop_rc" -eq 1 ] && pass "an explicit --port the daemon does not hold fails" \
+  || bad "an explicit --port the daemon does not hold fails" "rc=$portloop_rc $(cat "$tmp/portloop.err")"
+grep -q "127.0.0.1:$loop_port" "$tmp/portloop.err" && grep -q "openx stop" "$tmp/portloop.err" \
+  && pass "the --port conflict reports the actual bind and openx stop" \
+  || bad "the --port conflict reports the actual bind and openx stop" "$(cat "$tmp/portloop.err")"
+
+# --host wins over --lan, and the overridden --lan takes no part in the check.
+both_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --lan notes.txt 2>"$tmp/both.err")
+both_rc=$?
+[ "$both_rc" -eq 0 ] && pass "--host wins over --lan on a loopback daemon" \
+  || bad "--host wins over --lan on a loopback daemon" "rc=$both_rc $(cat "$tmp/both.err")"
+case $both_url in
+  "$loop_prefix"*/notes.txt\?token=*) pass "--host decides the advertised origin when both are given" ;;
+  *) bad "--host decides the advertised origin when both are given" "$both_url" ;;
+esac
+grep -q "serving over LAN" "$tmp/both.err" && bad "the overridden --lan is not announced" || pass "the overridden --lan is not announced"
+
+if [ -z "$local_ips" ]; then
+  pass "no non-loopback IPv4 to exercise --lan with (skipped)"
+else
+  lan_port=$(free_port)
+  lan_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --lan --port "$lan_port" notes.txt 2>"$tmp/lan.err")
+  lan_rc=$?
+  [ "$lan_rc" -eq 0 ] && pass "--lan starts a daemon" || bad "--lan starts a daemon" "rc=$lan_rc $(cat "$tmp/lan.err")"
+  lan_url=$(printf '%s\n' "$lan_out" | head -n 1)
+  lan_host=${lan_url#http://}
+  lan_host=${lan_host%%:*}
+  lan_prefix="http://$lan_host:$lan_port/f/"
+  case $lan_url in
+    "http://127.0.0.1:"*) bad "--lan does not advertise loopback" "$lan_url" ;;
+    "$lan_prefix"*) pass "--lan prints one non-loopback URL on its port" ;;
+    *) bad "--lan prints one non-loopback URL on its port" "$lan_url" ;;
+  esac
+  lan_lines=$(printf '%s\n' "$lan_out" | wc -l | tr -d ' ')
+  [ "$lan_lines" -eq 1 ] && pass "stdout stays one line under --lan" || bad "stdout stays one line under --lan" "got $lan_lines"
+  case " $local_ips " in
+    *" $lan_host "*) pass "--lan advertises a local interface address" ;;
+    *) bad "--lan advertises a local interface address" "$lan_host vs $local_ips" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$lan_port" "$tmp/lan.err" \
+    && pass "the starting invocation announces the LAN origin on stderr" \
+    || bad "the starting invocation announces the LAN origin on stderr" "$(cat "$tmp/lan.err")"
+  lan_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net/server.json")
+  [ "$lan_bind" = "0.0.0.0" ] && pass "--lan records the wildcard bind" || bad "--lan records the wildcard bind" "$lan_bind"
+  lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' "$lan_url")
+  [ "$lan_code" = "200" ] && pass "the LAN URL serves through the interface" || bad "the LAN URL serves through the interface" "got $lan_code"
+  [ "$(cat "$tmp/lan.body")" = "hello
+world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves the file bytes" "$(cat "$tmp/lan.body")"
+
+  # A later registration inherits the listener and is told so.
+  lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open page.html 2>"$tmp/lan2.err")
+  case $lan2_out in
+    "http://$lan_host:$lan_port/f/"*) pass "a later registration inherits the LAN origin" ;;
+    *) bad "a later registration inherits the LAN origin" "$lan2_out" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$lan_port" "$tmp/lan2.err" \
+    && pass "a later registration is told it lands on the LAN" \
+    || bad "a later registration is told it lands on the LAN" "$(cat "$tmp/lan2.err")"
+
+  # A wildcard daemon still refuses a loopback-only request, per the rule that
+  # an explicit bind address must match the one in force.
+  OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" --no-open --host 127.0.0.1 --port "$lan_port" page.html \
+    >"$tmp/lanrefuse.out" 2>"$tmp/lanrefuse.err"
+  lanrefuse_rc=$?
+  [ "$lanrefuse_rc" -eq 1 ] && pass "a bind the wildcard daemon does not hold fails" \
+    || bad "a bind the wildcard daemon does not hold fails" "rc=$lanrefuse_rc $(cat "$tmp/lanrefuse.err")"
+  grep -q "0.0.0.0:$lan_port" "$tmp/lanrefuse.err" && grep -q "openx stop" "$tmp/lanrefuse.err" \
+    && pass "the bind conflict names the wildcard bind and openx stop" \
+    || bad "the bind conflict names the wildcard bind and openx stop" "$(cat "$tmp/lanrefuse.err")"
+
+  # An explicit non-wildcard LAN bind is advertised as written.
+  spec_port=$(free_port)
+  spec_prefix="http://$lan_host:$spec_port/f/"
+  spec_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" --no-open --host "$lan_host" --port "$spec_port" notes.txt 2>"$tmp/spec.err")
+  spec_rc=$?
+  [ "$spec_rc" -eq 0 ] && pass "--host binds a specific LAN address" || bad "--host binds a specific LAN address" "rc=$spec_rc $(cat "$tmp/spec.err")"
+  case $spec_out in
+    "$spec_prefix"*/notes.txt\?token=*) pass "--host advertises the address it was given" ;;
+    *) bad "--host advertises the address it was given" "$spec_out" ;;
+  esac
+  grep -q "serving over LAN at http://$lan_host:$spec_port" "$tmp/spec.err" \
+    && pass "a specific LAN bind is announced on stderr" \
+    || bad "a specific LAN bind is announced on stderr" "$(cat "$tmp/spec.err")"
+  spec_bind=$(sed -n 's/.*"bind": *"\([^"]*\)".*/\1/p' "$tmp/rt-net2/server.json")
+  [ "$spec_bind" = "$lan_host" ] && pass "--host records the requested bind" || bad "--host records the requested bind" "$spec_bind"
+  OPENX_RUNTIME_DIR="$tmp/rt-net2" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+fi
+
+# IPv6 is a usage error in this version.
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" --no-open --host ::1 notes.txt \
+  >"$tmp/v6.out" 2>"$tmp/v6.err"
+v6_rc=$?
+[ "$v6_rc" -eq 2 ] && pass "--host ::1 is a usage error" || bad "--host ::1 is a usage error" "rc=$v6_rc"
+grep -q "invalid --host" "$tmp/v6.err" && pass "the IPv6 refusal names --host" || bad "the IPv6 refusal names --host" "$(cat "$tmp/v6.err")"
+[ -s "$tmp/v6.out" ] && bad "a usage error prints nothing on stdout" || pass "a usage error prints nothing on stdout"
+
+OPENX_RUNTIME_DIR="$tmp/rt-net" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-loop" "$bun_bin" "$repo/src/main.ts" stop >/dev/null 2>&1
+
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]
