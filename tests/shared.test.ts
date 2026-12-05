@@ -3,7 +3,11 @@ import {
   canonicalPath,
   encodeSegment,
   entryUrl,
+  entryUrlFor,
+  formatEntryLine,
+  formatEntryLines,
   id,
+  uniqueId,
   parseEnvelopes,
   requestLine,
 } from "../src/shared.ts";
@@ -64,5 +68,62 @@ describe("parseEnvelopes", () => {
 describe("requestLine", () => {
   test("records the path without the query string", () => {
     expect(requestLine("GET", "/f/3x7kq9ab/a.md?token=secret")).toBe("GET /f/3x7kq9ab/a.md");
+  });
+});
+describe("entryUrlFor", () => {
+  test("a reused path inside a directory entry keeps the entry's id and prefix", () => {
+    expect(
+      entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a" }, "/a/sub/x y.md", "deadbeef"),
+    ).toBe("http://127.0.0.1:8087/d/3x7kq9ab/sub/x%20y.md?token=deadbeef");
+  });
+});
+
+describe("id uniqueness", () => {
+  test("consecutive ids are not sequential", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 20; i++) seen.add(id());
+    expect(seen.size).toBeGreaterThan(18);
+  });
+
+  test("the allocator draws again when an id is already live", () => {
+    const draws = ["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"];
+    const taken = (candidate: string) => candidate === "aaaaaaaa";
+    expect(uniqueId(taken, () => draws.shift()!)).toBe("bbbbbbbb");
+  });
+});
+
+describe("status entry lines", () => {
+  const entry = {
+    id: "3x7kq9ab",
+    path: "/Users/me/report #1\t(final).md",
+    root: "/Users/me/my docs",
+    watcher: "watching" as const,
+    missing: false,
+    registeredAt: "2026-12-05T10:00:00.000Z",
+    reused: ["/Users/me/my docs/sub/line\nbreak.md"],
+  };
+
+  test("an entry line has six tab-separated columns with encoded paths", () => {
+    const line = formatEntryLine(entry);
+    const columns = line.split("\t");
+    expect(columns).toHaveLength(6);
+    expect(columns[0]).toBe("3x7kq9ab");
+    expect(columns[1]).toBe("/Users/me/report%20%231%09%28final%29.md");
+    expect(columns[2]).toBe("/Users/me/my%20docs");
+    expect(columns[3]).toBe("watching");
+    expect(columns[4]).toBe("0");
+    expect(columns[5]).toBe("2026-12-05T10:00:00.000Z");
+    expect(line).not.toContain("\n");
+  });
+
+  test("a reused path follows its entry as a + line", () => {
+    expect(formatEntryLines([entry])).toEqual([
+      formatEntryLine(entry),
+      "+\t/Users/me/my%20docs/sub/line%0Abreak.md",
+    ]);
+  });
+
+  test("a missing path flips only the flag", () => {
+    expect(formatEntryLine({ ...entry, missing: true }).split("\t")[4]).toBe("1");
   });
 });

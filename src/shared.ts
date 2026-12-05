@@ -173,11 +173,20 @@ export function procStartTime(pid: number): string {
 
 /** Eight base-36 characters: 41 bits of randomness, short enough to type. */
 export function id(): string {
-  const limit = 36 ** 8;
-  const value = crypto.getRandomValues(new Uint32Array(1))[0]! * 2 ** 9;
-  return Math.floor((value + crypto.getRandomValues(new Uint32Array(1))[0]! % 512) % limit)
-    .toString(36)
-    .padStart(8, "0");
+  const draw = crypto.getRandomValues(new Uint32Array(2));
+  // 32 bits shifted by 9 plus 9 more: 41 bits, which is the whole space eight
+  // base-36 characters can hold without leaning on a per-daemon sequence.
+  const value = draw[0]! * 512 + (draw[1]! & 0x1ff);
+  return value.toString(36).padStart(8, "0");
+}
+
+/** The allocator draws until the candidate is not already live. */
+export function uniqueId(taken: (candidate: string) => boolean, draw: () => string = id): string {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const candidate = draw();
+    if (!taken(candidate)) return candidate;
+  }
+  throw new Error("could not allocate an entry id");
 }
 
 /** encodeURIComponent leaves characters the unreserved set excludes. */
@@ -196,9 +205,58 @@ export function entryPrefix(entry: Entry): string {
   return (entry.path === entry.root ? "/d/" : "/f/") + entry.id;
 }
 
-/** Composes the canonical, token-bearing URL the CLI prints. */
+/** Composes the canonical, token-bearing URL of an entry's own path. */
 export function entryUrl(origin: string, entry: Entry, token: string): string {
-  return `${origin}${canonicalPath(entryPrefix(entry), entry.root, entry.path)}?token=${token}`;
+  return entryUrlFor(origin, entry, entry.path, token);
+}
+
+/** Composes the URL of any path served by an entry, reused paths included. */
+export function entryUrlFor(origin: string, entry: Entry, target: string, token: string): string {
+  return `${origin}${canonicalPath(entryPrefix(entry), entry.root, target)}?token=${token}`;
+}
+
+export type WatcherState = "watching" | "polling" | "off";
+
+/** What the daemon reports for one entry, and what `status`/`ls` print. */
+export interface StatusEntry {
+  id: string;
+  /** The absolute registered path. */
+  path: string;
+  /** The directory requests resolve against. */
+  root: string;
+  watcher: WatcherState;
+  missing: boolean;
+  /** RFC 3339 UTC. */
+  registeredAt: string;
+  /** Paths folded into this directory entry by later registrations. */
+  reused: string[];
+}
+
+/** Percent-encodes every segment but keeps the separators a path needs. */
+export function encodePath(value: string): string {
+  return value.split("/").map(encodeSegment).join("/");
+}
+
+/** `<id>\t<path>\t<root>\t<watcher>\t<missing>\t<registered>`, tab-separated. */
+export function formatEntryLine(entry: StatusEntry): string {
+  return [
+    entry.id,
+    encodePath(entry.path),
+    encodePath(entry.root),
+    entry.watcher,
+    entry.missing ? "1" : "0",
+    entry.registeredAt,
+  ].join("\t");
+}
+
+/** One entry line followed by its `+\t<path>` reused lines. */
+export function formatEntryLines(entries: StatusEntry[]): string[] {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    lines.push(formatEntryLine(entry));
+    for (const path of entry.reused) lines.push(`+\t${encodePath(path)}`);
+  }
+  return lines;
 }
 
 export interface ParsedEnvelopes {

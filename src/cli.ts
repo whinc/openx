@@ -8,6 +8,8 @@ import {
   DEFAULT_PORT,
   VERSION,
   callDaemon,
+  encodePath,
+  formatEntryLines,
   isProcessAlive,
   prepareRuntimeDir,
   procStartTime,
@@ -15,6 +17,7 @@ import {
   runtimePaths,
   type RuntimePaths,
   type ServerRecord,
+  type StatusEntry,
 } from "./shared.ts";
 
 export interface Parsed {
@@ -28,10 +31,13 @@ export interface Parsed {
   attach: boolean;
   version: boolean;
   help: boolean;
-  subcommand?: "stop";
+  subcommand?: "stop" | "status" | "close";
+  ids: string[];
 }
 
 const USAGE = `Usage: openx [options] <path...>
+       openx status
+       openx close <id...>
        openx stop
 
 Turn a local file or directory into a temporary local URL.
@@ -58,6 +64,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (parsed.subcommand === "stop") return stopDaemon();
+  if (parsed.subcommand === "status") return statusCommand();
+  if (parsed.subcommand === "close") return closeCommand(parsed.ids);
   if (parsed.paths.length === 0) {
     console.error(USAGE);
     return 2;
@@ -106,8 +114,12 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`openx: ${reply.error ?? "registration failed"}`);
     return 1;
   }
-  const entries = (reply.data as { entries: { url: string }[] }).entries;
-  for (const entry of entries) console.log(entry.url);
+  const entries = (reply.data as { entries: { url: string; path: string; reused?: boolean }[] }).entries;
+  for (const entry of entries) {
+    console.log(entry.url);
+    // A path folded into a directory entry is not a new entry of its own.
+    if (entry.reused) console.error(`reused: ${entry.path}`);
+  }
 
   if (!parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv))) handoff(entries[0]!.url);
   if (parsed.attach) return followLog(paths);
@@ -123,12 +135,14 @@ function parseArguments(argv: string[]): Parsed {
     attach: false,
     version: false,
     help: false,
+    ids: [],
   };
   let positionalOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (positionalOnly) {
-      parsed.paths.push(arg);
+      if (parsed.subcommand === "close") parsed.ids.push(arg);
+      else parsed.paths.push(arg);
       continue;
     }
     if (arg === "--") {
@@ -136,8 +150,14 @@ function parseArguments(argv: string[]): Parsed {
       continue;
     }
     if (!arg.startsWith("-") || arg === "-") {
-      if (parsed.paths.length === 0 && parsed.subcommand === undefined && arg === "stop") {
-        parsed.subcommand = "stop";
+      if (
+        parsed.paths.length === 0 &&
+        parsed.subcommand === undefined &&
+        (arg === "stop" || arg === "status" || arg === "close")
+      ) {
+        parsed.subcommand = arg;
+      } else if (parsed.subcommand === "close") {
+        parsed.ids.push(arg);
       } else {
         parsed.paths.push(arg);
       }
@@ -190,6 +210,9 @@ function parseArguments(argv: string[]): Parsed {
       default:
         usageError(`unknown option: ${arg}`);
     }
+  }
+  if (parsed.subcommand !== undefined && parsed.paths.length > 0) {
+    usageError(`${parsed.subcommand} does not take paths`);
   }
   if (parsed.paths.length === 0 && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
     usageError("--lan, --host and --port need at least one path to register");
@@ -400,6 +423,90 @@ async function followLog(paths: RuntimePaths): Promise<number> {
       resolve(0);
     });
   });
+}
+
+interface StatusData {
+  app: string;
+  version: string;
+  pid: number;
+  origin: string;
+  bind: string;
+  port: number;
+  uptime: number;
+  idle: number;
+  remaining: number | null;
+  entries: StatusEntry[];
+}
+
+interface CloseData {
+  closed: { id: string; path: string }[];
+  unknown: string[];
+  stillServed: { id: string; path: string; by: string[] }[];
+}
+
+/** A read-only subcommand never prepares the runtime directory. */
+async function statusCommand(): Promise<number> {
+  const paths = runtimePaths(process.env);
+  if (!readServerRecord(paths)) return noDaemon();
+  let reply;
+  try {
+    reply = await callDaemon(paths.socket, "status", { timeoutMs: 2_000 });
+  } catch (error) {
+    return daemonCallFailed(error);
+  }
+  if (!reply.ok) {
+    console.error(`openx: ${reply.error ?? "status failed"}`);
+    return 1;
+  }
+  const data = reply.data as StatusData;
+  // The header is human-readable; only the origin and the remaining budget are
+  // read by anything mechanical. A null remaining means no window is running.
+  const remaining = data.remaining === null ? "-" : `${data.remaining}s`;
+  console.log(`openx ${data.version} · protocol ${reply.v}`);
+  console.log(`pid ${data.pid} · bind ${data.bind}:${data.port}`);
+  console.log(
+    `origin ${data.origin} · uptime ${data.uptime}s · idle ${data.idle}s · remaining ${remaining}`,
+  );
+  for (const line of formatEntryLines(data.entries)) console.log(line);
+  return 0;
+}
+
+async function closeCommand(ids: string[]): Promise<number> {
+  if (ids.length === 0) usageError("close needs at least one entry id");
+  const paths = runtimePaths(process.env);
+  if (!readServerRecord(paths)) return noDaemon();
+  let reply;
+  try {
+    reply = await callDaemon(paths.socket, "close", { data: { ids }, timeoutMs: 2_000 });
+  } catch (error) {
+    return daemonCallFailed(error);
+  }
+  if (!reply.ok) {
+    console.error(`openx: ${reply.error ?? "close failed"}`);
+    return 1;
+  }
+  const data = reply.data as CloseData;
+  for (const entry of data.closed) console.log(`closed ${entry.id}\t${encodePath(entry.path)}`);
+  for (const unknown of data.unknown) console.error(`openx: no such entry: ${unknown}`);
+  // The token is not rotated, so a covered path survives under its other id.
+  for (const entry of data.stillServed) {
+    console.error(`openx: ${encodePath(entry.path)} is still served by ${entry.by.join(",")}`);
+  }
+  return data.unknown.length > 0 ? 1 : 0;
+}
+
+function noDaemon(): number {
+  console.error("openx: no daemon is running");
+  return 1;
+}
+
+function daemonCallFailed(error: unknown): number {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === "timeout") {
+    console.error("openx: daemon is busy or not responding");
+    return 1;
+  }
+  return noDaemon();
 }
 
 async function stopDaemon(): Promise<number> {
