@@ -39,6 +39,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      - name: Install the dev dependencies
+        run: bun install --frozen-lockfile
       - name: The tag names the version in package.json
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -48,12 +50,16 @@ jobs:
           fi
       - name: Vendored assets match their build record
         run: bun scripts/vendor-assets.ts --check
+      - name: Types
+        run: bun run typecheck
       - name: Unit tests
         run: bun test
       - name: End to end
         run: sh tests/e2e.sh
       - name: Packaging (tarball install and a compiled binary)
         run: sh tests/package.sh
+      - name: Both channels (the whole suite against each artifact)
+        run: sh tests/channels.sh
 
   build:
     needs: [version, verify]

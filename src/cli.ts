@@ -103,7 +103,15 @@ Binding belongs to the daemon: --host and --lan decide it when this command
 starts one, and a later registration inherits the listener it finds.`;
 
 export async function main(argv: string[]): Promise<number> {
-  const parsed = parseArguments(argv);
+  let parsed: Parsed;
+  try {
+    parsed = parseArguments(argv);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    console.error(`openx: ${error.message}`);
+    console.error(USAGE);
+    return 2;
+  }
   if (parsed.version) {
     console.log(VERSION);
     return 0;
@@ -356,10 +364,19 @@ function takesIds(subcommand: Subcommand | undefined): boolean {
   return subcommand === "url" || subcommand === "close";
 }
 
+/**
+ * A usage error is thrown, not printed and exited: the parser has no business
+ * ending the process, and main() is the one place that owns the exit code.
+ */
+class UsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UsageError";
+  }
+}
+
 function usageError(message: string): never {
-  console.error(`openx: ${message}`);
-  console.error(USAGE);
-  process.exit(2);
+  throw new UsageError(message);
 }
 
 function envPort(env: NodeJS.ProcessEnv): number | undefined {
@@ -385,11 +402,12 @@ function envHost(env: NodeJS.ProcessEnv): string | undefined {
 function envIdle(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.OPENX_IDLE?.trim();
   if (!raw) return undefined;
-  if (!/^\d+$/.test(raw)) {
+  const seconds = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(seconds)) {
     console.error(`openx: ignoring OPENX_IDLE=${raw}: not a whole number of seconds`);
     return undefined;
   }
-  return Number(raw);
+  return seconds;
 }
 
 function noOpenEnv(env: NodeJS.ProcessEnv): boolean {
@@ -446,6 +464,9 @@ interface Started {
   started: boolean;
 }
 
+/** How many times the start path may look at the lock before giving up. */
+const START_ROUNDS = 3;
+
 /**
  * Returns the record of a daemon that answers, starting one when none does.
  * Every step takes min(its own timeout, what the deadline leaves after the
@@ -459,7 +480,7 @@ async function ensureDaemon(paths: RuntimePaths, wanted: Wanted, deadline: Deadl
   }
 
   let waited = false;
-  for (let step = 0; step < 3; step++) {
+  for (let round = 0; round < START_ROUNDS; round++) {
     if (deadline.remaining() <= 0) {
       console.error("openx: start budget exhausted");
       printTail(paths.log);
@@ -998,7 +1019,7 @@ async function fetchStatus(): Promise<StatusLookup> {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
   if (!record) return { kind: "fail", code: noDaemon() };
-  let reply;
+  let reply: Envelope;
   try {
     reply = await callDaemon(paths.socket, "status", { timeoutMs: 2_000 });
   } catch (error) {
@@ -1008,7 +1029,20 @@ async function fetchStatus(): Promise<StatusLookup> {
     console.error(`openx: ${reply.error ?? "status failed"}`);
     return { kind: "fail", code: 1 };
   }
-  return { kind: "ok", record, data: reply.data as StatusData };
+  const data = reply.data as StatusData;
+  // The record was read before the call. A daemon that exited and was replaced
+  // in between answers with a new pid and a new token, and a URL built from the
+  // old record would carry an expired token; take the record that matches what
+  // actually answered, or say so.
+  if (data.pid !== record.pid) {
+    const fresh = readServerRecord(paths);
+    if (!fresh || fresh.pid !== data.pid) {
+      console.error("openx: the daemon restarted; retry the command");
+      return { kind: "fail", code: 1 };
+    }
+    return { kind: "ok", record: fresh, data };
+  }
+  return { kind: "ok", record, data };
 }
 
 async function statusCommand(): Promise<number> {
@@ -1063,7 +1097,7 @@ async function urlCommand(entryId: string): Promise<number> {
 async function closeCommand(ids: string[]): Promise<number> {
   const paths = runtimePaths(process.env);
   if (!readServerRecord(paths)) return noDaemon();
-  let reply;
+  let reply: Envelope;
   try {
     reply = await callDaemon(paths.socket, "close", { data: { ids }, timeoutMs: 2_000 });
   } catch (error) {

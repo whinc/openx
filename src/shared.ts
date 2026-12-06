@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import type { Stats } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
@@ -135,7 +136,7 @@ export function prepareRuntimeDir(paths: RuntimePaths): void {
   } catch {
     // a concurrent start may have created it; validation below decides
   }
-  let stat;
+  let stat: Stats;
   try {
     stat = lstatSync(paths.dir);
   } catch {
@@ -723,6 +724,9 @@ export const LOG_LIMIT_BYTES = 5 * 1024 * 1024;
 export class RotatingLog {
   private fd: number;
   private written: number;
+  /** Set when a rotation could not open its replacement: logging stops rather
+   * than taking the daemon down on a full disk. */
+  private broken = false;
 
   constructor(
     readonly path: string,
@@ -733,6 +737,7 @@ export class RotatingLog {
   }
 
   write(line: string): void {
+    if (this.broken) return;
     const bytes = Buffer.byteLength(line);
     // Only a non-empty file rotates: a single line longer than the limit must
     // still land somewhere instead of spinning through rotation forever.
@@ -758,8 +763,16 @@ export class RotatingLog {
     try {
       closeSync(this.fd);
     } catch {}
-    this.fd = openSync(this.path, "w", 0o600);
-    this.written = 0;
+    try {
+      this.fd = openSync(this.path, "w", 0o600);
+      this.written = 0;
+    } catch {
+      // The replacement file could not be created (a full disk, no free fds).
+      // Dropping the log is recoverable; throwing here would kill the daemon at
+      // the moment its log matters most.
+      this.broken = true;
+      this.fd = -1;
+    }
   }
 }
 

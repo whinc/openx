@@ -14,6 +14,7 @@ import {
   watch,
   writeFileSync,
 } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
 import {
@@ -57,6 +58,7 @@ import {
   type Entry,
   type EntryKind,
   type RuntimePaths,
+  type WatcherState,
 } from "./shared.ts";
 
 export interface DaemonOptions {
@@ -106,6 +108,14 @@ interface State {
 }
 
 const SAMPLE_BYTES = 8192;
+/**
+ * A rendered Markdown page is read and parsed on the request path, so the whole
+ * document is in memory and the event loop is blocked while it renders. Past
+ * this size the document is served as plain text instead, which streams.
+ */
+const MARKDOWN_RENDER_LIMIT = 4 * 1024 * 1024;
+/** One IPC frame. A peer that never sends a newline must not grow the buffer. */
+const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
 export async function runDaemon(options: DaemonOptions): Promise<never> {
   process.umask(0o77);
@@ -366,7 +376,7 @@ function serveResource(
 ): Response {
   const file = resolvePath(entry.root, rawRest);
   if (!file) return plain("Not Found", 404);
-  let stat;
+  let stat: Stats;
   try {
     stat = statSync(file);
   } catch {
@@ -381,7 +391,7 @@ function serveResource(
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name);
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, stat.size);
 
   const reported = Bun.file(file).type || "";
   const decision = navigation
@@ -440,7 +450,23 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
  * directory index: one nonced inline script slot, the shared generated-page
  * CSP, a known length and a body only on GET.
  */
-function serveMarkdown(req: Request, headers: Headers, entry: Entry, file: string, name: string): Response {
+function serveMarkdown(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  size: number,
+): Response {
+  // A document past the render limit keeps its bytes but loses the rendered
+  // page: reading and parsing it here would stall every other request.
+  if (size > MARKDOWN_RENDER_LIMIT) {
+    headers.set("Content-Type", "text/plain; charset=utf-8");
+    headers.set("Content-Disposition", contentDisposition(true, name));
+    headers.set("Content-Length", String(size));
+    headers.set("Accept-Ranges", "bytes");
+    return new Response(isHead(req) ? null : Bun.file(file), { status: 200, headers });
+  }
   const nonce = crypto.randomUUID();
   // The stream compares event paths against this one, so it is encoded the
   // same way the daemon encodes the paths it sends.
@@ -664,6 +690,12 @@ function listenIpc(state: State, options: DaemonOptions) {
         try {
           const peer = socket.data;
           peer.buffer += chunk.toString();
+          if (peer.buffer.length > MAX_IPC_FRAME_CHARS) {
+            log(state, "ipc peer exceeded the frame limit; dropping it");
+            peer.buffer = "";
+            socket.end();
+            return;
+          }
           const parsed = parseEnvelopes(peer.buffer);
           peer.buffer = parsed.rest;
           for (const envelope of parsed.messages) {
@@ -834,7 +866,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
     } catch {
       return reply(false, { error: `no such file or directory: ${given}` });
     }
-    let stat;
+    let stat: Stats;
     try {
       stat = statSync(real);
     } catch {
@@ -979,7 +1011,7 @@ const fsBackend: WatchBackend = {
   scan(root) {
     const signatures = new Map<string, string>();
     const walk = (dir: string, prefix: string): void => {
-      let entries;
+      let entries: Dirent[];
       try {
         entries = readdirSync(dir, { withFileTypes: true });
       } catch (error) {

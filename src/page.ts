@@ -3,6 +3,7 @@
 // pages built on it - a directory index and a rendered Markdown document.
 
 import { readdirSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
 import { canonicalPath, encodePath } from "./shared.ts";
@@ -38,10 +39,32 @@ export function safeUrl(attr: string, raw: string): string {
   return "#";
 }
 
+/**
+ * Every attribute that can carry a URL, whatever quoting the parser chose: an
+ * unquoted or single-quoted value must not slip past the allowlist just because
+ * it is not the shape a well-behaved serialiser emits. `srcset` is absent on
+ * purpose — Bun's Markdown output never produces one, and half-parsing a
+ * candidate list would be worse than not touching it.
+ */
+const URL_ATTRIBUTE =
+  /\b(href|src|action|formaction|poster|background|xlink:href)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+
 export function sanitizeHtml(html: string): string {
   return html.replace(
-    /\b(href|src|action|formaction)="([^"]*)"/gi,
-    (_, attr: string, value: string) => attr.toLowerCase() + '="' + safeUrl(attr.toLowerCase(), value) + '"',
+    URL_ATTRIBUTE,
+    (
+      _match: string,
+      attr: string,
+      _quoted: string,
+      doubleQuoted: string | undefined,
+      singleQuoted: string | undefined,
+      bare: string | undefined,
+    ) => {
+      const name = attr.toLowerCase();
+      const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
+      const quote = singleQuoted === undefined ? '"' : "'";
+      return `${name}=${quote}${safeUrl(name, value)}${quote}`;
+    },
   );
 }
 
@@ -349,11 +372,16 @@ const CLIENT_CODE = String.raw`(function () {
       })
       .then(function (body) {
         if (body === null || body === undefined) return;
-        var seen = -1;
+        // Not seen: that name is the outer "has this page ever received an
+        // event" flag, which the reconnect query depends on.
+        var latest = -1;
         var idPattern = /(?:^|\n)id: (\d+)/g;
         var hit;
-        while ((hit = idPattern.exec(body)) !== null) seen = Number(hit[1]);
-        if (seen > counter) counter = seen;
+        while ((hit = idPattern.exec(body)) !== null) latest = Number(hit[1]);
+        if (latest > counter) {
+          counter = latest;
+          seen = true;
+        }
         if (/(?:^|\n)event: replay/.test(body)) show("File changed ·", true);
         if (/(?:^|\n)event: closed/.test(body)) {
           finished = true;
@@ -564,8 +592,11 @@ export function percentEncodeFilename(name: string): string {
   );
 }
 
+/** A quoted-string filename falls back to ASCII, so a pre-RFC 6266 client still
+ * gets a name; `filename*` carries the real one for everything else. */
 export function contentDisposition(inline: boolean, name: string): string {
-  return `${inline ? "inline" : "attachment"}; filename*=UTF-8''${percentEncodeFilename(name)}`;
+  const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${percentEncodeFilename(name)}`;
 }
 
 // --- directory index ------------------------------------------------------
@@ -661,7 +692,7 @@ function renderRow(row: Row): string {
  * Links are absolute and address the entry by id, not by a relative path.
  */
 export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): string | null {
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {

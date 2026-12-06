@@ -9,12 +9,20 @@ import { ASSET_BUILD } from "../src/assets.generated.ts";
 describe("contentDisposition", () => {
   test("an inline non-ASCII name survives as an RFC 5987 filename*", () => {
     expect(contentDisposition(true, "报告 1.pdf")).toBe(
-      "inline; filename*=UTF-8''%E6%8A%A5%E5%91%8A%201.pdf",
+      'inline; filename="__ 1.pdf"; filename*=UTF-8\'\'%E6%8A%A5%E5%91%8A%201.pdf',
     );
   });
 
   test("an attachment says so", () => {
-    expect(contentDisposition(false, "a b.bin")).toBe("attachment; filename*=UTF-8''a%20b.bin");
+    expect(contentDisposition(false, "a b.bin")).toBe(
+      'attachment; filename="a b.bin"; filename*=UTF-8\'\'a%20b.bin',
+    );
+  });
+
+  test("a client that only knows filename= still gets an ASCII name", () => {
+    expect(contentDisposition(true, "a\"b\\c.txt")).toBe(
+      'inline; filename="a_b_c.txt"; filename*=UTF-8\'\'a%22b%5Cc.txt',
+    );
   });
 });
 
@@ -67,6 +75,14 @@ describe("sanitizeHtml", () => {
       '<a href="javascript:alert(1)" title="t">x</a><img src="https://x/i.png"><form action="javascript:y"><button formaction="ftp://x">b</button></form>';
     expect(sanitizeHtml(html)).toBe(
       '<a href="#" title="t">x</a><img src="https://x/i.png"><form action="#"><button formaction="#">b</button></form>',
+    );
+  });
+
+  test("a quote style or an attribute the parser could emit is filtered too", () => {
+    const html =
+      "<img src='javascript:alert(1)'><a href=javascript:x>y</a><image xlink:href=\"javascript:z\" poster='javascript:p' background=\"javascript:q\">";
+    expect(sanitizeHtml(html)).toBe(
+      "<img src='#'><a href=\"#\">y</a><image xlink:href=\"#\" poster='#' background=\"#\">",
     );
   });
 });

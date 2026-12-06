@@ -72,13 +72,17 @@ describe("resolvePath", () => {
 
 describe("contentDisposition", () => {
   test("an ascii name keeps its bytes under filename*", () => {
-    expect(contentDisposition(true, "notes.txt")).toBe("inline; filename*=UTF-8''notes.txt");
-    expect(contentDisposition(false, "data.bin")).toBe("attachment; filename*=UTF-8''data.bin");
+    expect(contentDisposition(true, "notes.txt")).toBe(
+      'inline; filename="notes.txt"; filename*=UTF-8\'\'notes.txt',
+    );
+    expect(contentDisposition(false, "data.bin")).toBe(
+      'attachment; filename="data.bin"; filename*=UTF-8\'\'data.bin',
+    );
   });
 
   test("a non-ascii name is percent-encoded for RFC 5987", () => {
     expect(contentDisposition(false, "bärit ö.bin")).toBe(
-      "attachment; filename*=UTF-8''b%C3%A4rit%20%C3%B6.bin",
+      'attachment; filename="b_rit _.bin"; filename*=UTF-8\'\'b%C3%A4rit%20%C3%B6.bin',
     );
   });
 

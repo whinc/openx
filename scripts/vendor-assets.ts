@@ -149,12 +149,42 @@ function extract(tarball: string, into: string): void {
   }
 }
 
+interface VersionMeta {
+  dist?: { integrity?: string };
+}
+
+/**
+ * The digest the registry publishes for a version. Pinning the version number is
+ * not enough: a compromised or mis-served registry can answer the same version
+ * with different bytes, and every check afterwards would still agree with
+ * itself.
+ */
+async function expectedIntegrity(name: string, version: string): Promise<string> {
+  const metaUrl = `https://registry.npmjs.org/${name}/${version}`;
+  const response = await fetch(metaUrl);
+  if (!response.ok) throw new Error(`${metaUrl} answered ${response.status}`);
+  const meta = (await response.json()) as VersionMeta;
+  const strong = (meta.dist?.integrity ?? "")
+    .split(/\s+/)
+    .find((entry) => entry.startsWith("sha512-"));
+  if (!strong) throw new Error(`${metaUrl} records no sha512 dist.integrity`);
+  return strong.slice("sha512-".length);
+}
+
+function verifyIntegrity(bytes: Uint8Array, expected: string, source: string): void {
+  const actual = createHash("sha512").update(bytes).digest("base64");
+  if (actual !== expected) throw new Error(`${source} does not match its published dist.integrity`);
+}
+
 async function download(name: string, version: string, dir: string): Promise<string> {
   const url = `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`;
+  const expected = await expectedIntegrity(name, version);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  verifyIntegrity(bytes, expected, url);
   const tarball = join(dir, `${name}.tgz`);
-  writeFileSync(tarball, new Uint8Array(await response.arrayBuffer()));
+  writeFileSync(tarball, bytes);
   const extracted = join(dir, name);
   mkdirSync(extracted, { recursive: true });
   extract(tarball, extracted);
@@ -184,7 +214,8 @@ function prismBundle(pkg: string): string {
       throw new Error(`cycle in prism components: ${[...trail, language].join(" -> ")}`);
     }
     state.set(language, "visiting");
-    const required = [].concat(meta.languages[language]?.require ?? []);
+    const requires = meta.languages[language]?.require ?? [];
+    const required = Array.isArray(requires) ? requires : [requires];
     for (const dependency of required) {
       if (!known.has(dependency)) throw new Error(`${language} requires unknown component ${dependency}`);
       visit(dependency, [...trail, language]);

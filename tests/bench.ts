@@ -33,7 +33,7 @@ const PROBE_MS = 25;
 
 function freePort(): number {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") });
-  const port = server.port;
+  const port = server.port ?? 0;
   server.stop(true);
   return port;
 }

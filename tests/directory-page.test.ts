@@ -45,7 +45,7 @@ describe("directoryPage", () => {
     mkdirSync(join(root, "zdir"));
     mkdirSync(join(root, "adir"));
 
-    const html = directoryPage({ id: ID, root, dir: root });
+    const html = directoryPage({ id: ID, root, dir: root })!;
     const at = (name: string) => html.indexOf(`>${name}</a>`);
 
     expect(at("adir/")).toBeGreaterThan(-1);
