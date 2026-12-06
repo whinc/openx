@@ -868,6 +868,10 @@ cat >"$tmp/bin2/open" <<'SH'
 printf '%s' "$1" >"$OPENX_ATTACH_OPENED"
 SH
 chmod 755 "$tmp/bin2/open"
+# The CLI uses open on macOS and xdg-open elsewhere; stub both so the assertion
+# measures the handoff rather than the platform.
+cp "$tmp/bin2/open" "$tmp/bin2/xdg-open"
+chmod 755 "$tmp/bin2/xdg-open"
 OPENX_ATTACH_OPENED="$tmp/attach-opened" PATH="$tmp/bin2:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-attach" \
   "$cli_bin" --attach --idle 3 --port "$port_at" notes.txt >"$tmp/attach3.out" 2>"$tmp/attach3.err" &
 attach3_pid=$!
@@ -974,6 +978,9 @@ cat >"$tmp/bin/open" <<'SH'
 printf '%s' "$1" >"$OPENX_TEST_OPENED"
 SH
 chmod 755 "$tmp/bin/open"
+# Stub the other platform's opener too: open on macOS, xdg-open elsewhere.
+cp "$tmp/bin/open" "$tmp/bin/xdg-open"
+chmod 755 "$tmp/bin/xdg-open"
 OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
   "$cli_bin" --port "$port" notes.txt >"$tmp/open.out" 2>"$tmp/open.err"
 rc=$?
@@ -987,6 +994,8 @@ cat >"$tmp/bin/open" <<'SH'
 exit 1
 SH
 chmod 755 "$tmp/bin/open"
+cp "$tmp/bin/open" "$tmp/bin/xdg-open"
+chmod 755 "$tmp/bin/xdg-open"
 OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/bin:$PATH" \
   "$cli_bin" --port "$port" notes.txt >"$tmp/fail.out" 2>"$tmp/fail.err"
 rc=$?
