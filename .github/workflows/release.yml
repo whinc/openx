@@ -17,10 +17,39 @@ env:
   BUN_VERSION: "1.4.5"
 
 jobs:
+  # GitHub does not evaluate `paths` for tag pushes, so this is a job rather than
+  # a filter: a tag that only moves docs still starts a run, and it stops here.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.diff.outputs.cli }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The comparison is against the previous tag, so history is required.
+          fetch-depth: 0
+      - name: Anything that reaches the CLI?
+        id: diff
+        run: |
+          if ! base=$(git describe --tags --abbrev=0 --exclude "$GITHUB_REF_NAME" "$GITHUB_REF_NAME^" 2>/dev/null); then
+            # No earlier tag: everything committed is new.
+            base=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+          fi
+          changed=$(git diff --name-only "$base" "$GITHUB_REF_NAME")
+          printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Eq '^(src|bin|assets|scripts)/|^package\.json$|^bun\.lock$'; then
+            echo "cli=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "cli=false" >>"$GITHUB_OUTPUT"
+            echo "No source change in $GITHUB_REF_NAME: nothing to build or publish." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
   # Read once: the tag check, the compiled binary and both publish steps all
   # name the same version, and four copies of the extraction is four copies of
   # the pattern to keep in step with package.json.
   version:
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
     runs-on: ubuntu-latest
     outputs:
       value: ${{ steps.read.outputs.value }}
