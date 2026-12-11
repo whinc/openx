@@ -219,8 +219,75 @@ else
   bad "the workflow runs on a v* tag"
 fi
 grep -q 'npm publish' "$workflow" 2>/dev/null && pass "the workflow publishes npm" || bad "the workflow publishes npm"
+grep -q 'gh release create.*dist/SHA256SUMS.*scripts/install.sh' "$workflow" 2>/dev/null \
+  && pass "the release carries both the checksums and the installer" \
+  || bad "the release carries both the checksums and the installer"
 grep -q 'xattr' "$workflow" 2>/dev/null && pass "the release note explains the Gatekeeper quarantine" || bad "the release note explains the Gatekeeper quarantine"
 grep -q '"assets"' "$repo/package.json" && pass "the package files list reserves the assets directory" || bad "the package files list reserves the assets directory"
+
+# --- the curl installer ---------------------------------------------------
+# Only the platform mapping is checked here; the download needs a real release.
+installer="$repo/scripts/install.sh"
+sh -n "$installer" && pass "the installer parses" || bad "the installer parses"
+for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+  got=$(OPENX_DRYRUN=1 OPENX_OS=${target%%-*} OPENX_ARCH=${target#*-} sh "$installer" 2>&1)
+  case $got in
+    "https://github.com/whinc/openx/releases/latest/download/openx-$target") pass "the installer picks openx-$target" ;;
+    *) bad "the installer picks openx-$target" "$got" ;;
+  esac
+done
+got=$(OPENX_DRYRUN=1 OPENX_VERSION="v$version" OPENX_OS=Linux OPENX_ARCH=x86_64 sh "$installer" 2>&1)
+case $got in
+  "https://github.com/whinc/openx/releases/download/v$version/openx-linux-x64") pass "the installer pins a version and reads uname spellings" ;;
+  *) bad "the installer pins a version and reads uname spellings" "$got" ;;
+esac
+OPENX_DRYRUN=1 OPENX_OS=plan9 sh "$installer" >/dev/null 2>&1 \
+  && bad "the installer refuses an unknown OS" || pass "the installer refuses an unknown OS"
+
+# The download path: a local directory stands in for the release and the
+# compiled binary is the asset, so checksum, install and both refusals run here.
+rel="$tmp/rel"
+mkdir -p "$rel" "$tmp/rel-bin"
+asset="openx-linux-x64"
+cp "$tmp/openx-bin" "$rel/$asset"
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi
+}
+(cd "$rel" && hash_of "$asset" >SHA256SUMS)
+inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_INSTALL_DIR="$tmp/rel-bin" sh "$installer" 2>&1)
+rc=$?
+[ "$rc" -eq 0 ] && [ -x "$tmp/rel-bin/openx" ] && pass "the installer installs a verified asset" \
+  || bad "the installer installs a verified asset" "rc=$rc $inst_out"
+[ "$("$tmp/rel-bin/openx" --version 2>/dev/null)" = "$version" ] && pass "the installed binary runs" \
+  || bad "the installed binary runs"
+
+# A shadowing openx earlier on PATH is named rather than silently ignored.
+mkdir -p "$tmp/shadow"
+printf '#!/bin/sh\necho 9.9.9\n' >"$tmp/shadow/openx"
+chmod 755 "$tmp/shadow/openx"
+inst_out=$(PATH="$tmp/shadow:$PATH" OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_INSTALL_DIR="$tmp/rel-shadow" sh "$installer" 2>&1)
+case $inst_out in
+  *"$tmp/shadow/openx wins on PATH"*) pass "the installer names a shadowing openx" ;;
+  *) bad "the installer names a shadowing openx" "$inst_out" ;;
+esac
+
+# http is refused before any download, so a redirect cannot downgrade it.
+inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="http://127.0.0.1:9/rel" OPENX_INSTALL_DIR="$tmp/rel-http" sh "$installer" 2>&1) && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$tmp/rel-http/openx" ] && pass "an http base is refused" \
+  || bad "an http base is refused" "rc=$rc $inst_out"
+
+printf 'x' >>"$rel/$asset"
+inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_INSTALL_DIR="$tmp/rel-bad" sh "$installer" 2>&1) && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$tmp/rel-bad/openx" ] && pass "a corrupt download installs nothing" \
+  || bad "a corrupt download installs nothing" "rc=$rc $inst_out"
+case $inst_out in
+  *"checksum mismatch"*) pass "the refusal names the mismatch" ;;
+  *) bad "the refusal names the mismatch" "$inst_out" ;;
+esac
+
+printf 'short  openx-linux-x64\n' >"$rel/SHA256SUMS"
+inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_INSTALL_DIR="$tmp/rel-bad" sh "$installer" 2>&1) && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && pass "a malformed checksum is refused" || bad "a malformed checksum is refused" "rc=$rc $inst_out"
 
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]

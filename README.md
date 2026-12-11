@@ -10,11 +10,23 @@ registration rather than a server.
 
 ## Install
 
-**npm** — needs Bun 1.4 or newer on `PATH`. The bin shim checks, and says what to do when
-Bun is missing or too old:
+**curl** — no runtime and nothing to pick: the installer resolves the asset for this
+machine from `uname`, proves it runs, and writes `~/.local/bin/openx`.
 
 ```sh
-npm install -g @whinc/openx
+curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
+openx --version
+```
+
+`OPENX_INSTALL_DIR` moves the target, `OPENX_VERSION=0.1.0` pins a release. The download
+must match the release's `SHA256SUMS`, or nothing is installed. curl does not set the
+macOS quarantine flag, so no `xattr` step is needed.
+
+**npm or bun** — needs Bun 1.4 or newer on `PATH`. The bin shim checks, and says what to
+do when Bun is missing or too old:
+
+```sh
+npm install -g @whinc/openx   # or: bun install -g @whinc/openx
 openx --version
 ```
 
@@ -26,8 +38,8 @@ chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-Both channels are built from the same source and behave the same. On macOS a downloaded
-binary is quarantined: if the first run is blocked, clear the attribute once with
+Every channel comes from the same source and behaves the same. A binary saved through a
+browser is quarantined: if the first run is blocked, clear the attribute once with
 `xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is large (about 90 MB) and
 its first launch can take a few seconds.
 

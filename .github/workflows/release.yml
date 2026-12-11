@@ -50,6 +50,8 @@ jobs:
           fi
       - name: Vendored assets match their build record
         run: bun scripts/vendor-assets.ts --check
+      - name: The curl installer parses
+        run: sh -n scripts/install.sh
       - name: Types
         run: bun run typecheck
       - name: Unit tests
@@ -83,10 +85,18 @@ jobs:
           # Cross-compiled binaries cannot run here; the native one proves the
           # build, and tests/package.sh proves the compiled channel's behaviour.
           test "$(dist/openx-linux-x64 --version)" = "$version"
+      - name: Checksums cover every asset
+        run: |
+          cd dist
+          sha256sum openx-* > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: openx-binaries
-          path: dist/openx-*
+          path: |
+            dist/openx-*
+            dist/SHA256SUMS
           if-no-files-found: error
 
   publish:
@@ -110,6 +120,10 @@ jobs:
           for asset in openx-darwin-arm64 openx-darwin-x64 openx-linux-arm64 openx-linux-x64; do
             test -f "dist/$asset" || { echo "::error::missing dist/$asset"; exit 1; }
           done
+          test -s scripts/install.sh || { echo "::error::missing scripts/install.sh"; exit 1; }
+          # The installer refuses a download that does not match these, so prove
+          # they describe the bytes that are about to be published.
+          ( cd dist && sha256sum -c SHA256SUMS )
           ls -l dist
       - name: Vendored assets are present
         run: |
@@ -153,14 +167,18 @@ jobs:
           The first launch of a large binary can take a few seconds; openx waits up to
           15 s for its daemon and then prints the log instead of hanging.
 
-          ## npm
+          ## curl
 
-              npm install -g @whinc/openx
+              curl -fsSL https://github.com/whinc/openx/releases/download/$GITHUB_REF_NAME/install.sh | sh
+
+          ## npm or bun
+
+              npm install -g @whinc/openx   # or: bun install -g @whinc/openx
 
           The npm channel runs on Bun 1.4 or newer; the shim says so and exits 1 when
           Bun is missing or too old.
 
-          ## Both channels
+          ## Every channel
 
           One daemon per user, one port (8087 by default), one token. Files are served
           at /f/<id>/<name> and directories at /d/<id>/<rel>; the daemon exits after
@@ -171,7 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/openx-* \
+          gh release create "$GITHUB_REF_NAME" dist/openx-* dist/SHA256SUMS scripts/install.sh \
             --title "openx ${GITHUB_REF_NAME#v}" \
             --notes-file release-notes.md \
             --verify-tag
