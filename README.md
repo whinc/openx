@@ -10,45 +10,36 @@ registration rather than a server.
 
 ## Install
 
-**curl** — no runtime and nothing to pick: the installer resolves the asset for this
-machine from `uname`, takes the compressed copy when the release has one, proves the
-binary runs, and writes `~/.local/bin/openx`.
-
 ```sh
-curl -fsSL -o /tmp/openx-install.sh https://github.com/whinc/openx/releases/latest/download/install.sh
-sh /tmp/openx-install.sh
-~/.local/bin/openx --version
+curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
 ```
 
-Two steps rather than `curl … | sh`, so a failed download exits non-zero; the path is
-spelled out because `~/.local/bin` is not always on `PATH` and another `openx` can come
-first — the installer says when that happens. `OPENX_INSTALL_DIR` moves the target,
-`OPENX_VERSION=0.2.0` pins a release. The download must match the release's
-`SHA256SUMS`, or nothing is installed. curl does not set the macOS quarantine flag, so
-no `xattr` step is needed.
+The installer picks the asset for your machine, checks it against `SHA256SUMS`, and
+writes `~/.local/bin/openx`. Add `~/.local/bin` to `PATH` if `openx` is not found.
 
-**npm or bun** — not published yet: the release workflow skips `npm publish` until a
-registry token exists, so both commands return 404 for now. Once it is published this
-needs Bun 1.4 or newer on `PATH`; the bin shim checks, and says what to do when Bun is
-missing or too old:
+`OPENX_INSTALL_DIR` sets another directory. `OPENX_VERSION=0.2.0` installs a pinned
+release.
+
+**npm or bun.** Not on the registry yet: the release workflow skips `npm publish` until a
+token exists. When it is published, both commands install the same source and need Bun
+1.4 or newer on `PATH`.
 
 ```sh
 npm install -g @whinc/openx   # or: bun install -g @whinc/openx
-openx --version
 ```
 
-**Release binary** — no runtime required. Take the `openx-<os>-<arch>` asset for your
-machine (darwin and linux, arm64 and x64) from the Releases page, then:
+**Release binary.** Download `openx-<os>-<arch>` from Releases (darwin and linux, arm64
+and x64) and make it executable:
 
 ```sh
 chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-Every channel comes from the same source and behaves the same. A binary saved through a
-browser is quarantined: if the first run is blocked, clear the attribute once with
-`xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is large (about 90 MB) and
-its first launch can take a few seconds.
+All three channels build from the same source. A browser download is quarantined on
+macOS; if the first run is blocked, clear the attribute once with
+`xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is 90 MB to 110 MB, so
+the first launch takes a few seconds.
 
 ## Use
 
