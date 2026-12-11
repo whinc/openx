@@ -103,11 +103,16 @@ Binding belongs to the daemon: --host and --lan decide it when this command
 starts one, and a later registration inherits the listener it finds.`;
 
 /**
- * Orange on a terminal so a warning reads as a warning. A redirected stderr or
- * NO_COLOR keeps the plain line that scripts and tests match on.
+ * Orange on a terminal so a warning reads as a warning. A redirected stderr, a
+ * dumb terminal or NO_COLOR keeps the plain line that scripts and tests match
+ * on. `colored` is a parameter so a test can check both forms without a pty.
  */
-function tint(text: string): string {
-  return process.stderr.isTTY && !process.env.NO_COLOR ? `\x1b[38;5;208m${text}\x1b[0m` : text;
+export function warningLine(text: string, colored: boolean = colorWarnings()): string {
+  return colored ? `\x1b[38;5;208m${text}\x1b[0m` : text;
+}
+
+function colorWarnings(): boolean {
+  return process.stderr.isTTY === true && process.env.TERM !== "dumb" && !process.env.NO_COLOR;
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -251,7 +256,7 @@ export async function main(argv: string[]): Promise<number> {
   for (const entry of entries) {
     console.log(entry.url);
     // A path folded into a directory entry is not a new entry of its own.
-    if (entry.reused) console.error(tint(`reused: ${entry.path}`));
+    if (entry.reused) console.error(warningLine(`reused: ${entry.path}`));
   }
 
   // A file that lands on a listener others can reach must say so, and a URL
@@ -259,7 +264,7 @@ export async function main(argv: string[]): Promise<number> {
   const discovery: LanDiscovery = isWildcardAddress(record.bind)
     ? lanDiscovery()
     : { primary: null, extras: [] };
-  for (const line of registrationNotes(record, discovery)) console.error(line);
+  for (const line of registrationNotes(record, discovery)) console.error(warningLine(line));
 
   // A follower is watching the log, not the page, so --attach takes the place
   // of the browser handoff rather than adding to it.
