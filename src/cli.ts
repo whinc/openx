@@ -102,6 +102,14 @@ minimised window releases its stream, which is what lets the daemon exit.
 Binding belongs to the daemon: --host and --lan decide it when this command
 starts one, and a later registration inherits the listener it finds.`;
 
+/**
+ * Orange on a terminal so a warning reads as a warning. A redirected stderr or
+ * NO_COLOR keeps the plain line that scripts and tests match on.
+ */
+function tint(text: string): string {
+  return process.stderr.isTTY && !process.env.NO_COLOR ? `\x1b[38;5;208m${text}\x1b[0m` : text;
+}
+
 export async function main(argv: string[]): Promise<number> {
   let parsed: Parsed;
   try {
@@ -132,7 +140,8 @@ export async function main(argv: string[]): Promise<number> {
     // one: they either apply to a daemon that exists or they fail.
     if (parsed.attach) return attachOnly();
     if (parsed.idle !== undefined) return setIdleOnly(parsed.idle);
-    console.error(USAGE);
+    // Asking for nothing is a usage error, but the help is not an error message.
+    console.log(USAGE);
     return 2;
   }
 
@@ -242,7 +251,7 @@ export async function main(argv: string[]): Promise<number> {
   for (const entry of entries) {
     console.log(entry.url);
     // A path folded into a directory entry is not a new entry of its own.
-    if (entry.reused) console.error(`reused: ${entry.path}`);
+    if (entry.reused) console.error(tint(`reused: ${entry.path}`));
   }
 
   // A file that lands on a listener others can reach must say so, and a URL

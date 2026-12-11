@@ -834,10 +834,11 @@ status_of | grep -Eq 'idle 25s' && pass "--idle with paths sets the window" || b
 cli_cmd --idle 600 >/dev/null 2>&1
 
 # no arguments at all is a usage error
-cli_cmd >/dev/null 2>"$tmp/noargs.err"
+cli_cmd >"$tmp/noargs.out" 2>"$tmp/noargs.err"
 rc=$?
 [ "$rc" -eq 2 ] && pass "no arguments exits 2" || bad "no arguments exits 2" "rc=$rc"
-grep -q 'Usage: openx' "$tmp/noargs.err" && pass "no arguments prints usage on stderr" || bad "no arguments prints usage on stderr"
+grep -q 'Usage: openx' "$tmp/noargs.out" && pass "no arguments prints usage on stdout" || bad "no arguments prints usage on stdout" "$(cat "$tmp/noargs.out")"
+[ -s "$tmp/noargs.err" ] && bad "no arguments keeps stderr quiet" "$(cat "$tmp/noargs.err")" || pass "no arguments keeps stderr quiet"
 
 # --help carries the three disclosures the spec requires of it.
 "$cli_bin" --help >"$tmp/help.out" 2>/dev/null
