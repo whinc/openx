@@ -22,8 +22,10 @@ openx --version
 must match the release's `SHA256SUMS`, or nothing is installed. curl does not set the
 macOS quarantine flag, so no `xattr` step is needed.
 
-**npm or bun** — needs Bun 1.4 or newer on `PATH`. The bin shim checks, and says what to
-do when Bun is missing or too old:
+**npm or bun** — not published yet: the release workflow skips `npm publish` until a
+registry token exists, so both commands return 404 for now. Once it is published this
+needs Bun 1.4 or newer on `PATH`; the bin shim checks, and says what to do when Bun is
+missing or too old:
 
 ```sh
 npm install -g @whinc/openx   # or: bun install -g @whinc/openx
