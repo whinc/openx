@@ -49,12 +49,16 @@ if [ "${OPENX_DRYRUN:-0}" = 1 ]; then
 fi
 
 # HTTPS only, so a redirect cannot downgrade the download to plain http. A
-# file:// base is a local mirror and skips the network options.
+# file:// base is a local mirror and skips the network options. -C - lets a
+# retry resume the bytes already on disk; the progress bar only appears on a
+# terminal, so a piped install stays quiet.
+progress=
+[ -t 2 ] && progress=--progress-bar
 fetch() {
     case $base in
         file://*) curl -fsSL "$@" ;;
-        *) curl -fsSL --retry 3 --connect-timeout 15 \
-            --speed-limit 1024 --speed-time 30 \
+        *) curl -fsSL --retry 3 --connect-timeout 15 --max-time 900 -C - \
+            --speed-limit 10240 --speed-time 60 $progress \
             --proto '=https' --proto-redir '=https' "$@" ;;
     esac
 }
@@ -69,19 +73,36 @@ sha256() {
     fi
 }
 
+check() {
+    want=$(awk -v a="$1" '$2 == a || $2 == "*" a { print $1 }' "$tmp/SHA256SUMS")
+    [ -n "$want" ] || die "$1 is not listed in $sums"
+    [ ${#want} -eq 64 ] || die "malformed checksum for $1 in $sums"
+}
+
 command -v curl >/dev/null 2>&1 || die "curl is required"
 tmp=$(mktemp -d) || die "cannot create a temporary directory"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 fetch -o "$tmp/SHA256SUMS" "$sums" || die "download failed: $sums"
-want=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$tmp/SHA256SUMS")
-[ -n "$want" ] || die "$asset is not listed in $sums"
-[ ${#want} -eq 64 ] || die "malformed checksum for $asset in $sums"
 
-fetch -o "$tmp/$asset" "$url" || die "download failed: $url"
-got=$(sha256 "$tmp/$asset")
-[ "$got" = "$want" ] || die "checksum mismatch for $asset: expected $want, got $got"
+# Releases since 0.2 carry the compressed asset; 0.1.0 and older ship the bare
+# binary, so fall back to it rather than failing on the .gz lookup.
+file=$asset
+url_file=$url
+if awk -v a="$asset.gz" '$2 == a || $2 == "*" a { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; then
+    file="$asset.gz"
+    url_file="$url.gz"
+fi
+check "$file"
 
+printf 'downloading %s\n' "$file"
+fetch -o "$tmp/$file" "$url_file" || die "download failed: $url_file"
+got=$(sha256 "$tmp/$file")
+[ "$got" = "$want" ] || die "checksum mismatch for $file: expected $want, got $got"
+
+if [ "$file" != "$asset" ]; then
+    gzip -dc "$tmp/$file" > "$tmp/$asset" || die "cannot unpack $file"
+fi
 chmod 755 "$tmp/$asset"
 # Prove the binary runs here before it replaces anything.
 "$tmp/$asset" --version >/dev/null 2>&1 || die "$asset does not run on this machine"

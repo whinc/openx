@@ -276,6 +276,21 @@ inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="http://127.0.0.1:9/r
 [ "$rc" -ne 0 ] && [ ! -e "$tmp/rel-http/openx" ] && pass "an http base is refused" \
   || bad "an http base is refused" "rc=$rc $inst_out"
 
+# A release that ships the compressed asset too: the installer prefers it.
+relgz="$tmp/rel-gz"
+mkdir -p "$relgz" "$tmp/gz-bin"
+cp "$tmp/openx-bin" "$relgz/$asset"
+( cd "$relgz" && gzip -9 -c "$asset" >"$asset.gz" && hash_of "$asset" >SHA256SUMS && hash_of "$asset.gz" >>SHA256SUMS )
+inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$relgz" OPENX_INSTALL_DIR="$tmp/gz-bin" sh "$installer" 2>&1)
+rc=$?
+case $inst_out in
+  *"downloading $asset.gz"*) pass "the installer prefers the compressed asset" ;;
+  *) bad "the installer prefers the compressed asset" "$inst_out" ;;
+esac
+[ "$rc" -eq 0 ] && [ "$("$tmp/gz-bin/openx" --version 2>/dev/null)" = "$version" ] \
+  && pass "the compressed asset installs the same binary" \
+  || bad "the compressed asset installs the same binary" "rc=$rc $inst_out"
+
 printf 'x' >>"$rel/$asset"
 inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_INSTALL_DIR="$tmp/rel-bad" sh "$installer" 2>&1) && rc=0 || rc=$?
 [ "$rc" -ne 0 ] && [ ! -e "$tmp/rel-bad/openx" ] && pass "a corrupt download installs nothing" \

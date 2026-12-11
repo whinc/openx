@@ -114,11 +114,14 @@ jobs:
           # Cross-compiled binaries cannot run here; the native one proves the
           # build, and tests/package.sh proves the compiled channel's behaviour.
           test "$(dist/openx-linux-x64 --version)" = "$version"
-      - name: Checksums cover every asset
+      - name: Compress the assets and checksum every file
         run: |
           cd dist
+          # The installer downloads the .gz; the bare binary stays for the manual
+          # channel, where a browser download is the whole point.
+          gzip -9 -k openx-*
           sha256sum openx-* > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 4
+          test "$(wc -l < SHA256SUMS)" -eq 8
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -152,6 +155,7 @@ jobs:
         run: |
           for asset in openx-darwin-arm64 openx-darwin-x64 openx-linux-arm64 openx-linux-x64; do
             test -f "dist/$asset" || { echo "::error::missing dist/$asset"; exit 1; }
+            test -f "dist/$asset.gz" || { echo "::error::missing dist/$asset.gz"; exit 1; }
           done
           test -s scripts/install.sh || { echo "::error::missing scripts/install.sh"; exit 1; }
           # The installer refuses a download that does not match these, so prove

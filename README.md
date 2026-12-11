@@ -11,16 +11,21 @@ registration rather than a server.
 ## Install
 
 **curl** — no runtime and nothing to pick: the installer resolves the asset for this
-machine from `uname`, proves it runs, and writes `~/.local/bin/openx`.
+machine from `uname`, takes the compressed copy when the release has one, proves the
+binary runs, and writes `~/.local/bin/openx`.
 
 ```sh
-curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
-openx --version
+curl -fsSL -o /tmp/openx-install.sh https://github.com/whinc/openx/releases/latest/download/install.sh
+sh /tmp/openx-install.sh
+~/.local/bin/openx --version
 ```
 
-`OPENX_INSTALL_DIR` moves the target, `OPENX_VERSION=0.1.0` pins a release. The download
-must match the release's `SHA256SUMS`, or nothing is installed. curl does not set the
-macOS quarantine flag, so no `xattr` step is needed.
+Two steps rather than `curl … | sh`, so a failed download exits non-zero; the path is
+spelled out because `~/.local/bin` is not always on `PATH` and another `openx` can come
+first — the installer says when that happens. `OPENX_INSTALL_DIR` moves the target,
+`OPENX_VERSION=0.1.0` pins a release. The download must match the release's
+`SHA256SUMS`, or nothing is installed. curl does not set the macOS quarantine flag, so
+no `xattr` step is needed.
 
 **npm or bun** — not published yet: the release workflow skips `npm publish` until a
 registry token exists, so both commands return 404 for now. Once it is published this
