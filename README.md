@@ -23,7 +23,7 @@ sh /tmp/openx-install.sh
 Two steps rather than `curl … | sh`, so a failed download exits non-zero; the path is
 spelled out because `~/.local/bin` is not always on `PATH` and another `openx` can come
 first — the installer says when that happens. `OPENX_INSTALL_DIR` moves the target,
-`OPENX_VERSION=0.1.0` pins a release. The download must match the release's
+`OPENX_VERSION=0.2.0` pins a release. The download must match the release's
 `SHA256SUMS`, or nothing is installed. curl does not set the macOS quarantine flag, so
 no `xattr` step is needed.
 
