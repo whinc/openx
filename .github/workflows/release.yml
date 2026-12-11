@@ -102,6 +102,10 @@ jobs:
   publish:
     needs: [version, build]
     runs-on: ubuntu-latest
+    env:
+      # Skipped until this secret exists, so a release still ships both binary
+      # channels; adding the secret turns npm publishing back on, with no edit.
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -134,6 +138,7 @@ jobs:
           done
           bun scripts/vendor-assets.ts --check
       - name: Publish to npm
+        if: env.NPM_TOKEN != ''
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
