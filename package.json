@@ -1,6 +1,6 @@
 {
   "name": "@whinc/openx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Turn a local file or directory into a temporary local URL the browser renders properly.",
   "license": "MIT",
   "type": "module",
