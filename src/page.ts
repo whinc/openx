@@ -120,6 +120,13 @@ header.frontmatter dl { display: grid; grid-template-columns: max-content 1fr; g
   margin: 12px 0 0; padding-top: 12px; border-top: 1px solid #d1d9e0; font-size: 13px; }
 header.frontmatter dt { color: #59636e; }
 header.frontmatter dd { margin: 0; font-family: ${PAGE_MONO}; white-space: pre-wrap; word-break: break-word; }
+/* landing page: the reason comes first, the guidance after */
+.notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid #d4a72c;
+  border-left: 4px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
+.notice p { margin: 0; }
+.notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
+.notice .notice-detail { font-size: 14px; line-height: 1.5; }
+.notice code { background: #ffffffb3; word-break: break-all; }
 /* directory index */
 main > h1.path { margin: 0 0 16px; border: 0; padding: 0;
   font: 600 14px/1.4 ${PAGE_MONO}; word-break: break-all; }
@@ -849,21 +856,44 @@ export const REPO_URL = "https://github.com/whinc/openx";
  * status the caller pairs it with still tells the truth.
  */
 export function landingPage({ kind, nonce, path }: LandingPageInput): string {
-  const notice: Record<LandingKind, string> = {
-    home: "The daemon is running. It serves the links openx prints; nothing else is registered at this address.",
-    "not-found": "The path you asked for is not registered on this daemon.",
-    "bad-token":
-      "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
-    revoked:
-      "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
+  // The page answers a question first: a reason that fits the case, in a
+  // banner, before anything about the tool. Only then does it introduce itself
+  // and hand out the ways in.
+  const alert: Record<Exclude<LandingKind, "home">, { title: string; detail: string }> = {
+    "not-found": {
+      title: "Path not found",
+      detail: "The path you asked for is not registered on this daemon.",
+    },
+    "bad-token": {
+      title: "Token not accepted",
+      detail:
+        "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
+    },
+    revoked: {
+      title: "Link unavailable",
+      detail:
+        "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
+    },
   };
-  const asked =
-    kind === "not-found" && path ? `<p>Requested path: <code>${escapeHtml(path)}</code></p>` : "";
+  const notice =
+    kind === "home"
+      ? ""
+      : [
+          '<section class="notice" role="status">',
+          `<p class="notice-title">${alert[kind].title}</p>`,
+          `<p class="notice-detail">${alert[kind].detail}</p>`,
+          kind === "not-found" && path
+            ? `<p class="notice-detail">Requested: <code>${escapeHtml(path)}</code></p>`
+            : "",
+          "</section>",
+        ].join("");
   const body = [
+    notice,
     "<h1>openx</h1>",
     "<p>Turn a local file or directory into a temporary local URL the browser renders properly.</p>",
-    kind === "home" ? `<p class="empty">${notice.home}</p>` : `<blockquote>${notice[kind]}</blockquote>`,
-    asked,
+    kind === "home"
+      ? '<p class="empty">The daemon is running. It serves the links openx prints; nothing else is registered at this address.</p>'
+      : "",
     "<h2>Install</h2>",
     "<pre><code>bun install -g github:whinc/openx</code></pre>",
     "<h2>Use</h2>",

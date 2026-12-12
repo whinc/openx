@@ -358,10 +358,15 @@ describe("landingPage", () => {
     expect(html).toContain(REPO_URL);
   });
 
-  test("a missed path is shown back, escaped", () => {
+  test("a missed path is shown back, escaped, above the guidance", () => {
     const html = landingPage({ kind: "not-found", nonce: "n1", path: "/a/<script>" });
-    expect(html).toContain("Requested path: <code>/a/&lt;script&gt;</code>");
+    expect(html).toContain("Path not found");
+    expect(html).toContain("Requested: <code>/a/&lt;script&gt;</code>");
     expect(html).not.toContain("<script>");
+    const banner = html.indexOf('<section class="notice"');
+    expect(banner).toBeGreaterThan(-1);
+    expect(banner).toBeLessThan(html.indexOf("<h1>"));
+    expect(banner).toBeLessThan(html.indexOf("<h2>Install</h2>"));
   });
 
   test("each reason says something different, and only the miss echoes a path", () => {
