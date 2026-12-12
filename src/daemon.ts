@@ -22,8 +22,10 @@ import {
   contentDisposition,
   FILE_CSP,
   directoryPage,
+  landingPage,
   markdownPage,
   pageCsp,
+  type LandingKind,
 } from "./page.ts";
 import { decide, isMarkdownPath, needsSample } from "./render-policy.ts";
 import {
@@ -295,13 +297,15 @@ function handleRequest(req: Request, state: State): Response {
       if (req.method !== "GET") return plain("Method Not Allowed", 405);
       return json({ app: APP, uid: process.getuid?.() ?? 0, pid: process.pid, version: VERSION });
     }
+    // The port's own root is public: it says what this daemon is instead of
+    // answering a bare 403 the visitor cannot act on.
+    if (url.pathname === "/") return landing(req, "home", 200);
     const byToken = url.searchParams.get("token") === state.token;
-    if (!byToken && !hasCookie(req, state)) return plain(FORBIDDEN_LINE, 403);
+    if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403);
     state.lastActivity = Date.now();
     log(state, requestLine(req.method, url.pathname));
 
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
-    if (url.pathname === "/") return plain("Not Found", 404);
 
     // The change stream sits inside the auth gate like every other route, and
     // answers a method other than GET with 405 rather than pretending to be a
@@ -314,14 +318,14 @@ function handleRequest(req: Request, state: State): Response {
     }
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
-    if (!match) return plain("Not Found", 404);
+    if (!match) return miss(req, "not-found", 404, url.pathname);
     const [, prefix, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
-    if (!entry) return plain("Not Found", 404);
+    if (!entry) return miss(req, "revoked", 404);
     // The prefix names the kind of entry, and the kind is what decides which
     // prefix an entry answers under: the other one is a miss, never a
     // second route to the same tree.
-    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return plain("Not Found", 404);
+    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return miss(req, "not-found", 404, url.pathname);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -421,17 +425,17 @@ function serveResource(
   navigation: boolean,
 ): Response {
   const file = resolvePath(entry.root, rawRest);
-  if (!file) return plain("Not Found", 404);
+  if (!file) return miss(req, "not-found", 404);
   let stat: Stats;
   try {
     stat = statSync(file);
   } catch {
-    return plain("Not Found", 404);
+    return miss(req, "not-found", 404);
   }
   if (stat.isDirectory()) return serveIndex(req, headers, entry, file);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
-  if (!stat.isFile()) return plain("Not Found", 404);
+  if (!stat.isFile()) return miss(req, "not-found", 404);
 
   const name = basename(file);
   // Markdown is chosen by extension before the type table and before the
@@ -468,7 +472,7 @@ function serveResource(
  * there only so relative subresources resolve. It stays unlistable.
  */
 function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): Response {
-  if (entry.kind !== "dir") return plain("Not Found", 404);
+  if (entry.kind !== "dir") return miss(req, "not-found", 404);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
   // reports the index's headers without a redirect (a 302 cannot carry them).
@@ -482,7 +486,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
 
   const nonce = crypto.randomUUID();
   const html = directoryPage({ id: entry.id, root: entry.root, dir, nonce });
-  if (html === null) return plain("Not Found", 404);
+  if (html === null) return miss(req, "not-found", 404);
 
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce }));
@@ -707,6 +711,26 @@ export function resolvePath(root: string, rawRest: string): string | null {
   }
   if (real !== root && !real.startsWith(root + sep)) return null;
   return real;
+}
+
+/** The landing page as a response, for the root and for any navigation. */
+function landing(req: Request, kind: LandingKind, status: number, path?: string): Response {
+  const nonce = crypto.randomUUID();
+  const html = landingPage({ kind, nonce, path });
+  const headers = baseHeaders();
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status, headers });
+}
+
+/**
+ * A miss a browser can act on: the landing page when the request navigates,
+ * the short plain line when it does not, so scripts keep a body they can parse.
+ */
+function miss(req: Request, kind: LandingKind, status: number, path?: string): Response {
+  if (isNavigation(req)) return landing(req, kind, status, path);
+  return plain(status === 403 ? FORBIDDEN_LINE : "Not Found", status);
 }
 
 function plain(body: string, status: number): Response {

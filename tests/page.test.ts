@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { directoryPage } from "../src/page.ts";
-import { FILE_CSP, URL_SCHEMES, baseHeaders, contentDisposition, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
@@ -347,5 +347,28 @@ describe("a directory index", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("landingPage", () => {
+  test("a visitor who lands on the daemon gets the install line, a usage line and the repository", () => {
+    const html = landingPage({ kind: "home", nonce: "n1" });
+    expect(html).toContain("bun install -g github:whinc/openx");
+    expect(html).toContain("openx README.md");
+    expect(html).toContain(REPO_URL);
+  });
+
+  test("a missed path is shown back, escaped", () => {
+    const html = landingPage({ kind: "not-found", nonce: "n1", path: "/a/<script>" });
+    expect(html).toContain("Requested path: <code>/a/&lt;script&gt;</code>");
+    expect(html).not.toContain("<script>");
+  });
+
+  test("each reason says something different, and only the miss echoes a path", () => {
+    const pages = (["home", "not-found", "bad-token", "revoked"] as const).map((kind) =>
+      landingPage({ kind, nonce: "n1", path: "/x" }),
+    );
+    expect(new Set(pages).size).toBe(4);
+    expect(pages[0]).not.toContain("Requested path");
   });
 });

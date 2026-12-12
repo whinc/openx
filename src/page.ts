@@ -828,3 +828,48 @@ export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): str
     script,
   });
 }
+
+// --- landing page ---------------------------------------------------------
+
+export type LandingKind = "home" | "not-found" | "bad-token" | "revoked";
+
+export interface LandingPageInput {
+  kind: LandingKind;
+  nonce?: string;
+  /** The path that missed, shown back so a reader can see what was asked for. */
+  path?: string;
+}
+
+export const REPO_URL = "https://github.com/whinc/openx";
+
+/**
+ * What a browser sees when it lands on the daemon itself rather than on a
+ * link: the port's root, an unknown path, a bad token, a closed entry. A local
+ * tool has no crawler to answer, so this is always 200-shaped in content; the
+ * status the caller pairs it with still tells the truth.
+ */
+export function landingPage({ kind, nonce, path }: LandingPageInput): string {
+  const notice: Record<LandingKind, string> = {
+    home: "The daemon is running. It serves the links openx prints; nothing else is registered at this address.",
+    "not-found": "The path you asked for is not registered on this daemon.",
+    "bad-token":
+      "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
+    revoked:
+      "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
+  };
+  const asked =
+    kind === "not-found" && path ? `<p>Requested path: <code>${escapeHtml(path)}</code></p>` : "";
+  const body = [
+    "<h1>openx</h1>",
+    "<p>Turn a local file or directory into a temporary local URL the browser renders properly.</p>",
+    kind === "home" ? `<p class="empty">${notice.home}</p>` : `<blockquote>${notice[kind]}</blockquote>`,
+    asked,
+    "<h2>Install</h2>",
+    "<pre><code>bun install -g github:whinc/openx</code></pre>",
+    "<h2>Use</h2>",
+    "<pre><code>openx README.md\nopenx ./docs</code></pre>",
+    `<p>Each command prints a link. Source and releases: <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
+  ].join("");
+  return generatedPage({ title: "openx", body, nonce });
+}
+

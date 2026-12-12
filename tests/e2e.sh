@@ -99,6 +99,31 @@ got=$(req -o "$body" -w '%{http_code}' "$origin${path#"$origin"}")
 expected='openx: token missing or expired — re-run the command that printed this URL'
 [ "$(cat "$body")" = "$expected" ] && pass "the 403 body is the fixed line" || bad "the 403 body is the fixed line" "$(cat "$body")"
 
+# --- the landing page --------------------------------------------------------
+# A local tool answers the port itself: the root is public, and a browser that
+# hits a miss gets a page it can act on rather than a bare status line.
+root_code=$(req -o "$tmp/root.html" -w '%{http_code}' "$origin/")
+[ "$root_code" = "200" ] && pass "the port root is 200" || bad "the port root is 200" "got $root_code"
+grep -q 'github.com/whinc/openx' "$tmp/root.html" && pass "the root page names the repository" \
+  || bad "the root page names the repository"
+grep -q 'bun install -g github:whinc/openx' "$tmp/root.html" && pass "the root page carries the install command" \
+  || bad "the root page carries the install command"
+
+miss_code=$(req -o "$tmp/miss.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/nope.txt?token=$token")
+[ "$miss_code" = "404" ] && pass "a missed path is still 404" || bad "a missed path is still 404" "got $miss_code"
+grep -q 'not registered on this daemon' "$tmp/miss.html" && pass "a missed path renders the landing page" \
+  || bad "a missed path renders the landing page"
+
+badtok_code=$(req -o "$tmp/badtok.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/f/00000000/x.txt?token=wrong")
+[ "$badtok_code" = "403" ] && pass "a wrong token is still 403" || bad "a wrong token is still 403" "got $badtok_code"
+grep -q 'token is no longer valid' "$tmp/badtok.html" && pass "a wrong token renders the landing page" \
+  || bad "a wrong token renders the landing page"
+
+gone_code=$(req -o "$tmp/gone.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/f/00000000/x.txt?token=$token")
+[ "$gone_code" = "404" ] && pass "an unregistered id is 404" || bad "an unregistered id is 404" "got $gone_code"
+grep -q 'no longer registered' "$tmp/gone.html" && pass "an unregistered id renders the landing page" \
+  || bad "an unregistered id renders the landing page"
+
 redirect=$(req -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Sec-Fetch-Dest: document' "$url")
 case $redirect in
   302\ http://127.0.0.1:"$port"/*token=*) bad "first navigation redirects to the token-free path" "$redirect" ;;

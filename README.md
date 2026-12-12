@@ -6,7 +6,9 @@ Turn a local file or directory into a temporary local URL the browser renders pr
 source. A directory becomes an `ls -al`-style index; an image, a video, a PDF or an HTML
 file opens the way it was built; a config file shows as plain text; anything else
 downloads. One background daemon per user serves every path, so the second file costs a
-registration rather than a server.
+registration rather than a server. The daemon's own root answers with a short page that
+shows how to install and use it, and a broken or expired link explains itself instead of
+showing a bare error.
 
 ## Install
 
