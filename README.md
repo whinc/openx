@@ -1,201 +1,125 @@
 # openx
 
-Turn a local file or directory into a temporary local URL the browser renders properly.
+简体中文 | [English](./README.en.md)
 
-`openx README.md` prints a link, and the browser shows formatted Markdown instead of
-source. A directory becomes an `ls -al`-style index; an image, a video, a PDF or an HTML
-file opens the way it was built; a config file shows as plain text; anything else
-downloads. One background daemon per user serves every path, so the second file costs a
-registration rather than a server. The daemon's own root answers with a short page that
-shows how to install and use it, and a broken or expired link explains itself instead of
-showing a bare error.
+把本地文件或目录变成一个浏览器能正确渲染的临时本地链接。
 
-## Install
+`openx README.md` 打印一个链接，浏览器里看到的是格式化后的 Markdown，而不是源码。目录变成 `ls -al` 风格的索引；图片、视频、PDF 或 HTML 文件按它本来的样子打开；配置文件按纯文本显示；其余文件下载。每个用户只有一个后台守护进程服务所有路径，所以第二个文件只需一次登记，不必再起一个服务。守护进程自己的根路径返回一张简短页面，说明如何安装和使用；失效或过期的链接会自己解释原因，而不是只显示一个裸错误。
 
-**Straight from this repository.** With Bun 1.4 or newer on `PATH`, Bun fetches the
-source and links one shim; there is no binary to download and nothing to build.
+## 安装
+
+**直接从本仓库安装。** `PATH` 上有 Bun 1.4 或更新版本时，Bun 取源码并链接一个 shim；不下载二进制，也没有构建步骤。
 
 ```sh
 bun install -g github:whinc/openx
 ```
 
-`github:whinc/openx#v0.5.0` pins a release. To move an existing install to the branch
-head, run `bun update -g @whinc/openx`: running `bun install -g` again keeps the commit
-already recorded in Bun's global lockfile.
+`github:whinc/openx#v0.5.0` 固定某个 release。要把已有安装推进到分支最新提交，运行 `bun update -g @whinc/openx`：再执行一次 `bun install -g` 会沿用 Bun 全局 lockfile 里已记录的提交。
 
-**curl, no Bun needed.**
+**curl，不需要 Bun。**
 
 ```sh
 curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
 ```
 
-The installer picks the asset for your machine, checks it against `SHA256SUMS`, and
-writes `~/.local/bin/openx`. Add `~/.local/bin` to `PATH` if `openx` is not found.
+安装脚本挑选适配你机器的资产，用 `SHA256SUMS` 校验，并写入 `~/.local/bin/openx`。找不到 `openx` 时，把 `~/.local/bin` 加进 `PATH`。
 
-`OPENX_INSTALL_DIR` sets another directory. `OPENX_VERSION=0.5.0` installs a pinned
-release.
+`OPENX_INSTALL_DIR` 指定别的目录。`OPENX_VERSION=0.5.0` 安装固定版本的 release。
 
-**npm or bun.** Not on the registry yet: the release workflow skips `npm publish` until a
-token exists. Until then the repository command above installs the same source. Once it
-is published, both commands need Bun 1.4 or newer on `PATH`.
+**npm 或 bun。** 还没上 registry：在拿到 token 之前，发布流程会跳过 `npm publish`。在那之前，上面那条仓库命令装的是同一份源码。发布之后，两条命令都要求 `PATH` 上有 Bun 1.4 或更新版本。
 
 ```sh
-npm install -g @whinc/openx   # or: bun install -g @whinc/openx
+npm install -g @whinc/openx   # 或 bun install -g @whinc/openx
 ```
 
-**Release binary.** Download `openx-<os>-<arch>` from Releases (darwin and linux, arm64
-and x64) and make it executable:
+**Release 二进制。** 从 Releases 下载 `openx-<os>-<arch>`（darwin 与 linux，arm64 与 x64），然后加上可执行权限：
 
 ```sh
 chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-Every channel installs the same source. A browser download is quarantined on
-macOS; if the first run is blocked, clear the attribute once with
-`xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is 90 MB to 110 MB, so
-the first launch takes a few seconds.
+所有渠道装的是同一份源码。macOS 上从浏览器下载的文件带隔离属性；首次运行被拦时，用 `xattr -d com.apple.quarantine openx-darwin-arm64` 清一次。二进制 90 MB 到 110 MB，所以首次启动要几秒钟。
 
-## Use
+## 使用
 
 ```sh
-openx README.md            # render Markdown in the browser and print the URL
-openx docs/ GLOSSARY.md    # one URL per path, in argument order
-openx --lan docs/          # print a LAN address you can open from a phone
-openx --no-open docs/      # print the URL and skip the browser
-openx --idle 0 docs/       # keep the daemon up until `openx stop`
+openx README.md            # 在浏览器里渲染 Markdown，并打印 URL
+openx docs/ GLOSSARY.md    # 每个路径一个 URL，按参数顺序
+openx --lan docs/          # 打印可以在手机上打开的局域网地址
+openx --no-open docs/      # 只打印 URL，不打开浏览器
+openx --idle 0 docs/       # 守护进程一直存活，直到 openx stop
 ```
 
-Every registration prints exactly one bare URL per path on stdout, in argument order, so
-stdout is a list a script can use as it is. Warnings and `reused:` notes go to stderr.
-The browser opens for the first path only.
+每次登记都按参数顺序，为每个路径在 stdout 打印恰好一条裸 URL，所以 stdout 本身就是脚本可以直接使用的列表。警告和 `reused:` 提示写到 stderr。浏览器只为第一个路径打开。
 
-Day to day:
+日常命令：
 
 ```sh
-openx status          # daemon state and one line per entry
-openx ls              # just the entry lines
-openx url <id>        # the entry's token-bearing URL again (id from `openx ls`)
-openx close <id>      # revoke one entry; the rest keep serving
-openx stop            # shut the daemon down and revoke its links
-openx restart         # restart the daemon, keeping every link
-openx upgrade         # install the latest release, then restart the daemon
-openx --version       # CLI version, then the daemon's
+openx status          # 守护进程状态，每条登记一行
+openx ls              # 只看登记行
+openx url <id>        # 重新打印该条目的带 token URL（id 来自 openx ls）
+openx close <id>      # 撤销一条登记，其余继续服务
+openx stop            # 关闭守护进程并撤销它的链接
+openx restart         # 重启守护进程，保留所有链接
+openx upgrade         # 安装最新 release，然后重启守护进程
+openx --version       # 先 CLI 版本，再守护进程版本
 ```
 
-`openx --help` lists every flag. `-f`/`--attach` follows the daemon log instead of opening
-a browser, and Ctrl-C there only detaches. The environment supplies defaults:
-`OPENX_PORT`, `OPENX_HOST`, `OPENX_IDLE`, `OPENX_NO_OPEN`, and `OPENX_RUNTIME_DIR` to move
-the runtime directory (and with it the daemon).
+`openx --help` 列出所有参数。`-f`/`--attach` 跟随守护进程日志而不是打开浏览器，在那里按 Ctrl-C 只会脱离。环境变量提供默认值：`OPENX_PORT`、`OPENX_HOST`、`OPENX_IDLE`、`OPENX_NO_OPEN`，以及用 `OPENX_RUNTIME_DIR` 挪动运行时目录（守护进程随之移动）。
 
-## What gets rendered
+## 渲染规则
 
-- **Markdown** (`.md`, `.markdown`, any case) becomes a GitHub-light page with tables,
-  lists, fenced code highlighted by Prism, and mermaid fences drawn in the browser. A
-  title comes from the first heading, or from the file name when there is none. A
-  `SKILL.md` with YAML frontmatter renders it as the page header instead of prose. Raw
-  HTML in the source is escaped, links are restricted to safe schemes, and each page is
-  self-contained: no external script or stylesheet, so it renders without network access.
-- **A directory** becomes a pre-formatted listing with mode string, link count, owner,
-  size and mtime, directories first, hidden entries dimmed. Every level below the
-  directory gets a parent link.
-- **A `.html` file** is served as HTML and runs its own scripts.
-- **Raster images, audio, video and PDF** open inline. **SVG** downloads on a navigation
-  (see the limits below).
-- **Text** — by MIME type, or by sniffing the first 8 KiB — is shown as plain text, so a
-  `.toml` or `LICENSE` file is readable rather than downloaded.
-- **Everything else** is served as an attachment, so the browser never tries to render
-  bytes it does not understand.
+- **Markdown**（`.md`、`.markdown`，大小写不限）渲染成 GitHub 浅色风格的页面，支持表格、列表、由 Prism 高亮的代码块，以及在浏览器里绘制的 mermaid 代码块。标题取自第一个标题，没有标题时取文件名。带 YAML frontmatter 的 `SKILL.md` 会把 frontmatter 当作页头而不是正文。源码里的原始 HTML 会被转义，链接只允许安全协议，每个页面自包含：不引用外部脚本或样式表，所以没有网络也能渲染。
+- **目录**渲染成预格式化的列表，含权限串、链接数、所属用户、大小和修改时间，目录在前，隐藏项变暗。目录以下每一层都有返回上级的链接。
+- **`.html` 文件**按 HTML 提供，它自己的脚本会执行。
+- **位图、音频、视频和 PDF** 就地打开。**SVG** 在导航时下载（见下面的限制）。
+- **文本**——按 MIME 类型，或嗅探前 8 KiB——按纯文本显示，所以 `.toml` 或 `LICENSE` 是能读的，而不是被下载。
+- **其余文件**按附件提供，浏览器不会去渲染它不认识的字节。
 
-Relative links and sibling images inside a rendered page resolve, because a file is served
-through its parent directory. The page shows a "file changed" bar when the file changes
-on disk; it never reloads by itself, so your scroll position survives.
+渲染出来的页面里，相对链接和同级图片能解析，因为文件是经由它的父目录提供的。文件在磁盘上变化时，页面会显示一条「文件已变化」的提示条；它不会自己刷新，所以你的滚动位置能保住。
 
-## How it works
+## 工作原理
 
-Every invocation registers absolute real paths with one daemon. The first invocation
-starts that daemon detached — one process, one listener, one token — and later ones send
-it a path over a unix socket in a private runtime directory. Files serve at
-`/f/<id>/<name>` and directories at `/d/<id>/<rel>`, where `<id>` is eight random base-36
-characters.
+每次调用都把绝对真实路径登记到同一个守护进程。第一次调用分离启动该守护进程——一个进程、一个监听、一个 token——之后的调用通过私有运行时目录里的 unix socket 把路径发给它。文件在 `/f/<id>/<name>` 提供，目录在 `/d/<id>/<rel>`，其中 `<id>` 是八个随机的 base-36 字符。
 
-The printed URL carries the token. The first navigation trades it for an `HttpOnly`
-cookie and redirects to the token-free path, so the address bar, history and a bookmark
-stay clean and every subresource is authorised. A registration into a listener that is
-not loopback says `serving over LAN at <origin>` on stderr.
+打印出来的 URL 带着 token。首次导航会用它换一个 `HttpOnly` cookie，并重定向到不带 token 的路径，所以地址栏、历史和书签保持干净，同时每个子资源都得到授权。登记到非回环监听时，stderr 会输出 `serving over LAN at <origin>`。
 
-The daemon exits when its idle window (600 s by default) elapses without activity: no
-authorised request, no open stream, no attached follower. A visible Markdown page or
-directory index holds a stream and keeps it alive; a hidden tab does not. Without
-`~/.openx`, a printed URL lives exactly as long as the daemon, so a link sent to a phone
-stops working after that window. Pass `--idle 0` to disable the exit, and `openx status`
-to see the remaining budget.
+空闲窗口（默认 600 秒）内没有活动时，守护进程退出：没有授权请求、没有打开的流、没有挂着的 follower。可见的 Markdown 页面或目录索引会持有一条流让它活着；隐藏的标签页不会。没有 `~/.openx` 时，打印出的 URL 只活到守护进程退出，所以发到手机上的链接过了这个窗口就失效。传 `--idle 0` 关掉这个退出，用 `openx status` 看剩余时间。
 
-## Persistent links
+## 持久链接
 
-Create `~/.openx` once and the daemon keeps its registry and token there: the same URL
-answers again after an idle exit or a reboot, and `openx restart` survives an upgrade
-without changing any link. The state file is 0600 and holds the token, so keep it out of
-backups; `openx stop` deletes it, which is what revokes the links. `OPENX_STATE_DIR`
-moves the directory, and a custom `OPENX_RUNTIME_DIR` keeps links runtime-only unless
-that variable is set explicitly.
+创建一次 `~/.openx`，守护进程就把注册表和 token 放在那里：同一个 URL 在空闲退出或重启后还能用，`openx restart` 能在升级后保留所有链接不变。状态文件权限 0600 且含 token，所以别把它放进备份；`openx stop` 会删掉它，这就是撤销链接的方式。`OPENX_STATE_DIR` 改变这个目录，而自定义 `OPENX_RUNTIME_DIR` 时链接默认只在运行时有效，除非显式设置该变量。
 
-The port is 8087 and does not drift. When it cannot be bound, openx retries briefly,
-diagnoses what holds it, and asks for `--port` instead of silently moving to a port that
-would invalidate links already handed out.
+端口固定 8087，不会漂移。绑不上时，openx 会短暂重试、诊断谁占着它，并要求改用 `--port`，而不是悄悄换到一个会让已发出的链接失效的端口。
 
-## Known limitations
+## 已知限制
 
-- **Four live pages, then polling.** A visible generated page holds one event stream; the
-  daemon caps those at four, and a fifth page is answered with `event: poll` and refreshes
-  over a short request every 5 s instead. The cap keeps page streams from starving the
-  browser's per-origin connection pool, which is about six connections on HTTP/1.1.
-- **A PDF, image, audio or video does not keep the daemon alive.** Only a generated page
-  can carry the keepalive stream without altering the bytes served. Use `--idle 0` for a
-  long reading or demo session.
-- **A LAN listener is inherited by every later registration.** Binding belongs to the
-  daemon: once it was started with `--lan`, every path registered afterwards — from any
-  shell using the same runtime directory — is reachable on the network too. Each such
-  registration says so on stderr, and `openx stop` returns the machine to loopback.
-- **SVG downloads on a navigation.** An SVG served as a document is an attachment so it
-  cannot run script on the daemon origin. As a subresource it keeps `image/svg+xml`, so
-  `<img src="x.svg">` inside a page still works.
-- **A file entry exposes its parent directory.** `openx ~/notes/x.md` serves through
-  `~/notes`, so siblings are readable by name at any depth — nothing under it is listable,
-  but `openx ~/.ssh/id_rsa` exposes `~/.ssh` to anyone holding the token.
-- **A served `.html` runs its own scripts with the token cookie.** That is what makes
-  single-file reports and diagrams work; it also means the page can read every registered
-  entry and send it anywhere. Only serve files you would open yourself.
-- **The token is briefly visible in the process table.** The platform opener receives the
-  token-bearing URL as an argument, so a local account can read it while the opener runs.
-  The runtime directory is 0700 and the token moves into a cookie on first load, so this
-  is the one local channel left open.
+- **四个活跃页面，之后轮询。** 一个可见的生成页面持有一条事件流；守护进程最多允许四条，第五个页面会收到 `event: poll`，改用每 5 秒一次的短请求刷新。这个上限避免页面流耗尽浏览器每个源的连接池——HTTP/1.1 下大约六个连接。
+- **PDF、图片、音频或视频不会让守护进程存活。** 只有生成的页面能在不改动所服务字节的前提下携带保活流。长时间阅读或演示时用 `--idle 0`。
+- **LAN 监听会被之后每次登记继承。** 绑定属于守护进程：一旦用 `--lan` 启动过，之后登记的每个路径——来自任何使用同一运行时目录的 shell——也能在网络上访问。每次这样的登记都会在 stderr 说明，`openx stop` 让机器回到回环。
+- **SVG 在导航时下载。** 作为文档提供的 SVG 按附件处理，这样它无法在守护进程源上执行脚本。作为子资源时它保持 `image/svg+xml`，所以页面里的 `<img src="x.svg">` 仍然可用。
+- **文件条目会暴露它的父目录。** `openx ~/notes/x.md` 经由 `~/notes` 提供服务，所以同级文件按名字在任何深度都可读——它下面没有可列举的内容，但 `openx ~/.ssh/id_rsa` 会把 `~/.ssh` 暴露给任何持有 token 的人。
+- **提供的 `.html` 会带着 token cookie 运行自己的脚本。** 单文件报告和图表因此可用；这也意味着该页面能读取每一条登记，并发到任何地方。只服务你自己愿意打开的文件。
+- **token 会短暂出现在进程表里。** 平台 opener 收到带 token 的 URL 作为参数，所以本地账户能在 opener 运行期间读到它。运行时目录是 0700，token 在首次加载后进入 cookie，这是剩下唯一还开着的本地通道。
 
-## Docs
+## 文档
 
-- [GLOSSARY.md](GLOSSARY.md) — the words this project uses, and what they mean here.
-- [docs/adr/0001-one-daemon-one-port.md](docs/adr/0001-one-daemon-one-port.md) — why one
-  shared daemon and one fixed port.
-- [docs/adr/0002-registry-addressing.md](docs/adr/0002-registry-addressing.md) — why
-  entries are addressed by id instead of one served root.
-- [docs/adr/0003-embedded-assets.md](docs/adr/0003-embedded-assets.md) — why the highlighter
-  and the diagram renderer are in the binary.
-- [docs/manual-checklist.md](docs/manual-checklist.md) — the ten browser checks that no
-  automated test covers.
+- [GLOSSARY.md](GLOSSARY.md) — 本项目使用的术语，以及它们在这里的含义。
+- [docs/adr/0001-one-daemon-one-port.md](docs/adr/0001-one-daemon-one-port.md) — 为什么是一个共享守护进程和一个固定端口。
+- [docs/adr/0002-registry-addressing.md](docs/adr/0002-registry-addressing.md) — 为什么按 id 寻址条目，而不是用一个被服务的根目录。
+- [docs/adr/0003-embedded-assets.md](docs/adr/0003-embedded-assets.md) — 为什么高亮器和图表渲染器在二进制里。
+- [docs/manual-checklist.md](docs/manual-checklist.md) — 自动化测试覆盖不到的十项浏览器检查。
 
-## Development
+## 开发
 
 ```sh
-bun test                      # pure functions, the parity ledger and the shim
-sh tests/e2e.sh               # the CLI and HTTP surface, black box
-sh tests/package.sh           # npm tarball install and a compiled binary
-sh tests/channels.sh          # the whole suite once per distribution channel
-sh tests/bench.sh --all       # warm and cold medians, per channel
-bun scripts/vendor-assets.ts --check   # vendored assets match their build record
+bun test                      # 纯函数、parity 账本和 shim
+sh tests/e2e.sh               # CLI 与 HTTP 表面，黑盒
+sh tests/package.sh           # npm tarball 安装与编译后的二进制
+sh tests/channels.sh          # 每个分发渠道各跑一遍全套
+sh tests/bench.sh --all       # 各渠道的冷热中位数
+bun scripts/vendor-assets.ts --check   # vendored 资产与构建记录一致
 ```
 
-The end-to-end and packaging suites start their own daemons in a temporary runtime
-directory on an OS-assigned port, so they neither disturb a daemon you are using nor
-depend on the default port. `tests/parity-map.md` records where every assertion of the
-old `yazi-serve` suite went, and `tests/parity.test.ts` checks that ledger against the
-suite; `docs/performance.md` records the benchmark numbers per release. Running openx itself needs Bun 1.4 or newer.
+端到端和打包测试套件会在临时运行时目录里、操作系统分配的端口上起自己的守护进程，所以既不会打扰你正在用的守护进程，也不依赖默认端口。`tests/parity-map.md` 记录旧 `yazi-serve` 套件的每条断言去了哪里，`tests/parity.test.ts` 用这份账本核对；`docs/performance.md` 按 release 记录基准数字。运行 openx 本身需要 Bun 1.4 或更新版本。
