@@ -187,52 +187,15 @@ jobs:
           fi
       - name: Release notes
         run: |
-          version="${{ needs.version.outputs.value }}"
-          cat > release-notes.md <<EOF
-          openx $version
-
-          Turn a local file or directory into a temporary local URL the browser renders properly.
-
-          ## From the repository
-
-              bun install -g github:whinc/openx#$GITHUB_REF_NAME
-
-          Needs Bun 1.4 or newer. Bun fetches the source and links the shim; no binary is
-          downloaded and nothing is built.
-
-          ## Binaries
-
-          Download openx-<os>-<arch> for your machine, make it executable, and run it:
-
-              chmod +x openx-darwin-arm64
-              ./openx-darwin-arm64 --version
-              ./openx-darwin-arm64 README.md
-
-          macOS quarantines a downloaded binary. If the first run says the developer
-          cannot be verified, or exits without output, clear the attribute once and retry:
-
-              xattr -d com.apple.quarantine openx-darwin-arm64
-
-          The first launch of a large binary can take a few seconds; openx waits up to
-          15 s for its daemon and then prints the log instead of hanging.
-
-          ## curl
-
-              curl -fsSL https://github.com/whinc/openx/releases/download/$GITHUB_REF_NAME/install.sh | sh
-
-          ## npm or bun
-
-              npm install -g @whinc/openx   # or: bun install -g @whinc/openx
-
-          The npm channel runs on Bun 1.4 or newer; the shim says so and exits 1 when
-          Bun is missing or too old.
-
-          ## Every channel
-
-          One daemon per user, one port (8087 by default), one token. Files are served
-          at /f/<id>/<name> and directories at /d/<id>/<rel>; the daemon exits after
-          600 idle seconds unless a generated page is visible.
-          EOF
+          # The changelog is the annotated tag's message, written when the tag was
+          # cut: the Releases page and `git tag -n` print the same text, and no
+          # second edit can drift from it.
+          git fetch --no-tags --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
+          if [ -z "$(git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME")" ]; then
+            echo "::error::$GITHUB_REF_NAME has no changelog body; cut the tag with -F release-notes.md"
+            exit 1
+          fi
           cat release-notes.md
       - name: Attach the binaries to the Release
         env:

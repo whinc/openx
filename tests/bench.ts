@@ -1,7 +1,7 @@
 /**
  * Benchmarks for the two invocation shapes in the spec's goals. Reported, never
  * asserted: tests/bench.sh drives this file, CI does not run it, and the numbers
- * go into a release note (docs/performance.md).
+ * go into docs/performance.md, one row per release.
  *
  * Warm: one daemon, eleven registrations, each of a file it has not seen, timed
  *       from spawn to exit. The first run pays for the daemon's start-up and is

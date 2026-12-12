@@ -34,8 +34,8 @@ with `performance.now()` so no shell wrapper is inside the interval.
   resource's headers and never redirects).
 - 11 samples are printed beside the median so a noisy run is visible.
 
-Reported, never asserted: CI does not run timings. Every release note records
-the medians on the machine it was cut from, so a regression is visible against
+Reported, never asserted: CI does not run timings. Every release adds one row
+here, measured on the machine it was cut from, so a regression is visible against
 the previous release even though no test fails.
 
 ## This machine (2026-12-06, openx 0.1.0)

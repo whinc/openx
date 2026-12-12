@@ -222,7 +222,10 @@ grep -q 'npm publish' "$workflow" 2>/dev/null && pass "the workflow publishes np
 grep -q 'gh release create.*dist/SHA256SUMS.*scripts/install.sh' "$workflow" 2>/dev/null \
   && pass "the release carries both the checksums and the installer" \
   || bad "the release carries both the checksums and the installer"
-grep -q 'xattr' "$workflow" 2>/dev/null && pass "the release note explains the Gatekeeper quarantine" || bad "the release note explains the Gatekeeper quarantine"
+grep -q "git tag -l --format='%(contents)'" "$workflow" 2>/dev/null \
+  && pass "the release body is the annotated tag's message" \
+  || bad "the release body is the annotated tag's message"
+grep -q 'xattr' "$repo/README.md" 2>/dev/null && pass "README explains the Gatekeeper quarantine" || bad "README explains the Gatekeeper quarantine"
 grep -q '"assets"' "$repo/package.json" && pass "the package files list reserves the assets directory" || bad "the package files list reserves the assets directory"
 
 # --- the curl installer ---------------------------------------------------
