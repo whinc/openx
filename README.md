@@ -17,8 +17,9 @@ source and links one shim; there is no binary to download and nothing to build.
 bun install -g github:whinc/openx
 ```
 
-`github:whinc/openx#v0.4.0` pins a release, and `bun update -g` moves an existing
-install to the branch head.
+`github:whinc/openx#v0.4.0` pins a release. To move an existing install to the branch
+head, run `bun update -g @whinc/openx`: running `bun install -g` again keeps the commit
+already recorded in Bun's global lockfile.
 
 **curl, no Bun needed.**
 
