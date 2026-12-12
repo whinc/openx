@@ -109,9 +109,9 @@ describe("bin/openx as npm installs it", () => {
 });
 
 describe("the published manifest", () => {
-  test("is the scoped package the spec names, at 0.4.0", () => {
+  test("is the scoped package the spec names, at 0.5.0", () => {
     expect(manifest.name).toBe("@whinc/openx");
-    expect(manifest.version).toBe("0.4.0");
+    expect(manifest.version).toBe("0.5.0");
     expect(manifest.bin).toEqual({ openx: "bin/openx" });
     expect(manifest.engines.bun).toBe(">=1.4");
   });

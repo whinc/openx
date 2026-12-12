@@ -19,7 +19,7 @@ source and links one shim; there is no binary to download and nothing to build.
 bun install -g github:whinc/openx
 ```
 
-`github:whinc/openx#v0.4.0` pins a release. To move an existing install to the branch
+`github:whinc/openx#v0.5.0` pins a release. To move an existing install to the branch
 head, run `bun update -g @whinc/openx`: running `bun install -g` again keeps the commit
 already recorded in Bun's global lockfile.
 
@@ -32,7 +32,7 @@ curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | 
 The installer picks the asset for your machine, checks it against `SHA256SUMS`, and
 writes `~/.local/bin/openx`. Add `~/.local/bin` to `PATH` if `openx` is not found.
 
-`OPENX_INSTALL_DIR` sets another directory. `OPENX_VERSION=0.4.0` installs a pinned
+`OPENX_INSTALL_DIR` sets another directory. `OPENX_VERSION=0.5.0` installs a pinned
 release.
 
 **npm or bun.** Not on the registry yet: the release workflow skips `npm publish` until a
