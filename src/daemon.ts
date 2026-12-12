@@ -30,6 +30,8 @@ import {
   STATE_FORMAT,
   readPersistedState,
   removePersistedState,
+  stateMatches,
+  toPersistedEntry,
   writePersistedState,
   type PersistedState,
 } from "./state.ts";
@@ -143,19 +145,19 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   const restorePath = process.env.OPENX_RESTORE?.trim() || stateFile;
   const saved = restorePath ? readPersistedState(restorePath) : null;
   // State describes the daemon that wrote it: another runtime directory or a
-  // different listener would hand out URLs that nothing here answers.
+  // different listener would hand out URLs that nothing here answers. The
+  // protocol version is not part of the test — the state format is — so an
+  // upgrade that bumps the IPC protocol still restores the old links.
   const resume =
-    saved &&
-    saved.protocol === PROTOCOL_VERSION &&
-    saved.runtimeDir === options.paths.dir &&
-    saved.bind === options.host &&
-    saved.port === options.port
+    saved && stateMatches(saved, { runtimeDir: options.paths.dir, bind: options.host, port: options.port })
       ? saved
       : null;
   const state: State = {
     startedAt: Date.now(),
     token: resume?.token ?? mintToken(),
-    stateFile,
+    // A state file this daemon refused to resume belongs to another daemon:
+    // writing here would revoke those links, so it stays untouched.
+    stateFile: saved && !resume ? null : stateFile,
     runtimeDir: options.paths.dir,
     nonce,
     bind: options.host,
@@ -888,6 +890,9 @@ async function handleOp(
       state.lastActivity = Date.now();
       return reply(true, { data: { app: APP, pid: process.pid } });
     case "stop":
+      // An explicit stop revokes the saved links; a SIGTERM (shutdown) keeps
+      // them, which is why this lives here and not in stop().
+      removePersistedState(state.stateFile);
       setTimeout(() => stop(state, options), 10);
       return reply(true);
     default:
@@ -915,7 +920,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
       kind: persisted.kind,
       registeredAt: persisted.registeredAt,
       reused: [...persisted.reused],
-      counter: 0,
+      counter: persisted.counter,
     };
     // A path that vanished while the daemon was down keeps its entry (status
     // says missing); there is simply nothing to watch.
@@ -936,14 +941,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
 /** The state file is a convenience: a failed write must not fail a request. */
 function saveState(state: State): void {
   if (state.stateFile === null) return;
-  const entries = [...state.entries.values()].map((entry) => ({
-    id: entry.id,
-    path: entry.path,
-    root: entry.root,
-    kind: entry.kind,
-    reused: [...entry.reused],
-    registeredAt: entry.registeredAt,
-  }));
+  const entries = [...state.entries.values()].map(toPersistedEntry);
   try {
     writePersistedState(state.stateFile, {
       format: STATE_FORMAT,

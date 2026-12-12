@@ -9,13 +9,6 @@ describe("installChannel", () => {
     });
   });
 
-  test("the windows bunfs root counts as compiled too", () => {
-    expect(installChannel("B:/~BUN/root", "C:\\bin\\openx.exe")).toEqual({
-      kind: "binary",
-      dir: "C:\\bin",
-    });
-  });
-
   test("a bun global git install is recognised", () => {
     expect(
       installChannel(

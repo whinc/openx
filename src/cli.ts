@@ -49,6 +49,8 @@ import {
   readPersistedState,
   removePersistedState,
   stateFileFor,
+  stateMatches,
+  toPersistedEntry,
   writePersistedState,
   type PersistedState,
 } from "./state.ts";
@@ -591,7 +593,7 @@ async function startDaemon(
   if (stateFile) {
     env.OPENX_STATE_FILE = stateFile;
     const saved = readPersistedState(stateFile);
-    if (saved && (saved.port !== wanted.port || saved.bind !== wanted.host || saved.runtimeDir !== paths.dir)) {
+    if (saved && !stateMatches(saved, { runtimeDir: paths.dir, bind: wanted.host, port: wanted.port })) {
       console.error(
         warningLine(
           `openx: saved links belong to ${saved.bind}:${saved.port}; this daemon starts without them`,
@@ -600,6 +602,10 @@ async function startDaemon(
     }
   }
   if (wanted.restore) env.OPENX_RESTORE = wanted.restore;
+  // A restart's new daemon may speak a newer protocol than this CLI (the
+  // upgrade that replaced it): the token it was told to resume is the proof
+  // that this is the process we started for that state.
+  const restoreToken = wanted.restore ? readPersistedState(wanted.restore)?.token ?? null : null;
   const child = Bun.spawn({
     cmd: daemonCommand(),
     env,
@@ -615,7 +621,11 @@ async function startDaemon(
     if (child.exitCode !== null) break;
     if (await ping(paths, Math.min(1_000, Math.max(100, startedAt + readiness - Date.now())))) {
       const started = readServerRecord(paths);
-      if (started && started.protocol === PROTOCOL_VERSION) {
+      if (
+        started &&
+        (started.protocol === PROTOCOL_VERSION ||
+          (restoreToken !== null && started.token === restoreToken))
+      ) {
         const warning = bindWarning(started.bind, originHost(started.origin));
         if (warning !== null) console.error(warning);
         return started;
@@ -1097,7 +1107,7 @@ async function fetchStatus(): Promise<StatusLookup> {
 async function restartCommand(): Promise<number> {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
-  if (!record || !isProcessAlive(record.pid)) {
+  if (!record || !recordAlive(record)) {
     console.log("openx: not running");
     return 0;
   }
@@ -1118,15 +1128,18 @@ async function restartCommand(): Promise<number> {
     port: data.port,
     idle: data.idle,
     // An older daemon may predate a field; a missing one has a safe default.
-    entries: data.entries.map((entry) => ({
-      id: entry.id,
-      path: entry.path,
-      root: entry.root,
-      kind: entry.kind,
-      reused: Array.isArray(entry.reused) ? [...entry.reused] : [],
-      registeredAt: entry.registeredAt ?? new Date().toISOString(),
-    })),
+    entries: data.entries.map(toPersistedEntry),
   };
+  for (const entry of data.entries) {
+    if (entry.missing) {
+      console.error(warningLine(`openx: ${entry.path} is gone; its link will answer 404`));
+    }
+  }
+
+  const stopped = await stopDaemon(true);
+  if (stopped !== 0) return stopped;
+  // Written after the stop: an explicit stop deletes the persistent state, so
+  // the snapshot has to be the thing the new daemon resumes from.
   try {
     writePersistedState(target, snapshot);
   } catch (error) {
@@ -1134,12 +1147,6 @@ async function restartCommand(): Promise<number> {
       `openx: could not save the state to restart from: ${error instanceof Error ? error.message : String(error)}`,
     );
     return 1;
-  }
-
-  const stopped = await stopDaemon(true);
-  if (stopped !== 0) {
-    if (transient) removePersistedState(target);
-    return stopped;
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
@@ -1159,7 +1166,12 @@ async function restartCommand(): Promise<number> {
   }
   if (transient) removePersistedState(target);
   if (!started.started) {
-    console.error(warningLine("openx: another daemon answered; the saved links may not be restored"));
+    console.error(warningLine("openx: another daemon answered the port; the links were not restored"));
+    return 1;
+  }
+  if (started.record.token !== status.record.token) {
+    console.error("openx: the new daemon did not resume the saved links; they were revoked");
+    return 1;
   }
   const count = data.entries.length;
   console.log(
@@ -1194,8 +1206,12 @@ async function upgradeCommand(): Promise<number> {
     return 1;
   }
 
-  if (!isNewer(tag, VERSION)) {
+  if (tag.replace(/^v/, "") === VERSION) {
     console.log(`openx ${VERSION} is the latest (${tag})`);
+    return alignDaemon(VERSION);
+  }
+  if (!isNewer(tag, VERSION)) {
+    console.log(`openx ${VERSION} is newer than the latest release (${tag})`);
     return alignDaemon(VERSION);
   }
 
@@ -1214,7 +1230,12 @@ async function alignDaemon(target: string): Promise<number> {
   const record = readServerRecord(paths);
   if (!record || !isProcessAlive(record.pid)) return 0;
   const status = await fetchStatus();
-  if (status.kind === "fail") return status.code;
+  if (status.kind === "fail") {
+    // The install succeeded; a daemon that cannot answer yet is reported, not
+    // turned into an upgrade failure.
+    console.error("openx: installed, but the running daemon did not answer; run openx restart");
+    return 0;
+  }
   const daemon = status.data.version;
   if (daemon === target || !isNewer(target, daemon)) return 0;
   return restartCommand();
@@ -1257,8 +1278,23 @@ async function installBinary(tag: string, dir: string): Promise<string | null> {
     return null;
   }
   const probe = Bun.spawnSync([join(dir, "openx"), "--version"]);
-  if (probe.exitCode !== 0) return null;
+  if (probe.exitCode !== 0) {
+    console.error(`openx: installed ${join(dir, "openx")} but it does not run`);
+    return null;
+  }
   return probe.stdout.toString().trim().split("\n")[0] || null;
+}
+
+/**
+ * A record with a live pid is not enough: the pid may have been recycled. The
+ * start stamp catches that where the platform can report it, and is treated as
+ * unavailable — not as a mismatch — where it cannot.
+ */
+function recordAlive(record: ServerRecord): boolean {
+  if (!isProcessAlive(record.pid)) return false;
+  if (record.startedAt === "") return true;
+  const started = procStartTime(record.pid);
+  return started === "" || started === record.startedAt;
 }
 
 /**
@@ -1269,7 +1305,7 @@ async function installBinary(tag: string, dir: string): Promise<string | null> {
 function printVersion(): void {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
-  const running = record !== null && isProcessAlive(record.pid);
+  const running = record !== null && recordAlive(record);
   console.log(VERSION);
   console.log(`daemon ${running ? record!.version : "not running"}`);
   if (running && record!.version !== VERSION) {
@@ -1330,7 +1366,10 @@ async function urlCommand(entryId: string): Promise<number> {
 
 async function closeCommand(ids: string[]): Promise<number> {
   const paths = runtimePaths(process.env);
-  if (!readServerRecord(paths)) return noDaemon();
+  const record = readServerRecord(paths);
+  // With persistence on, a exited daemon's links still exist: close is the one
+  // command that must work without it, or the only way out is stop (all of them).
+  if (!record || !recordAlive(record)) return closeFromState(ids);
   let reply: Envelope;
   try {
     reply = await callDaemon(paths.socket, "close", { data: { ids }, timeoutMs: 2_000 });
@@ -1349,6 +1388,32 @@ async function closeCommand(ids: string[]): Promise<number> {
     console.error(`openx: ${encodePath(entry.path)} is still served by ${entry.by.join(",")}`);
   }
   return data.unknown.length > 0 ? 1 : 0;
+}
+
+/** close against a saved registry when no daemon is running. */
+function closeFromState(ids: string[]): number {
+  const stateFile = stateFileFor();
+  const state = stateFile ? readPersistedState(stateFile) : null;
+  if (stateFile === null || state === null) return noDaemon();
+  const wanted = new Set(ids);
+  const closed = state.entries.filter((entry) => wanted.has(entry.id));
+  for (const entry of closed) console.log(`closed ${entry.id}\t${encodePath(entry.path)}`);
+  if (closed.length > 0) {
+    try {
+      writePersistedState(stateFile, {
+        ...state,
+        entries: state.entries.filter((entry) => !wanted.has(entry.id)),
+      });
+    } catch (error) {
+      console.error(
+        `openx: could not update the saved state: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
+  }
+  const unknown = ids.filter((id) => !state.entries.some((entry) => entry.id === id));
+  for (const id of unknown) console.error(`openx: no such entry: ${id}`);
+  return unknown.length > 0 ? 1 : 0;
 }
 
 function noDaemon(detail?: string): number {
@@ -1374,30 +1439,32 @@ function daemonCallFailed(error: unknown): number {
  * same pid, or ps must still report the recorded start stamp.
  */
 async function stopDaemon(preserveState = false): Promise<number> {
-  const code = await stopDaemonProcess();
-  // A stop revokes every link this install can still see, even when the daemon
-  // was already gone. A restart keeps them, which is the whole difference.
-  if (code === 0 && !preserveState) removePersistedState(stateFileFor());
-  return code;
+  const stopped = await stopDaemonProcess();
+  // A daemon that answered deleted its own state, which may live somewhere this
+  // shell's environment does not name; only the pid fallback needs the guess.
+  if (stopped.code === 0 && !preserveState && !stopped.ipc) {
+    removePersistedState(stateFileFor());
+  }
+  return stopped.code;
 }
 
-async function stopDaemonProcess(): Promise<number> {
+async function stopDaemonProcess(): Promise<{ code: number; ipc: boolean }> {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
   if (!record) {
     console.log("openx: not running");
-    return 0;
+    return { code: 0, ipc: false };
   }
   try {
     const reply = await callDaemon(paths.socket, "stop", { timeoutMs: 2_000 });
     if (reply.ok) {
       await waitGone(record.pid, 2_000);
-      return 0;
+      return { code: 0, ipc: true };
     }
   } catch {
     // escalate to the recorded pid below
   }
-  return stopByPid(record);
+  return { code: await stopByPid(record), ipc: false };
 }
 
 async function stopByPid(record: ServerRecord): Promise<number> {

@@ -40,6 +40,7 @@ function sample(over: Partial<PersistedState> = {}): PersistedState {
         kind: "file",
         reused: [],
         registeredAt: "2026-01-01T00:00:00.000Z",
+        counter: 3,
       },
     ],
     ...over,
@@ -103,23 +104,23 @@ describe("readPersistedState", () => {
   });
 
   test("entries a build cannot trust are dropped, the rest survive", () => {
-    const dir = temp();
-    const file = join(dir, "state.json");
+    const file = join(temp(), "state.json");
+    // No counter: a state file written before that field existed still reads.
     writeFileSync(
       file,
-      JSON.stringify(
-        sample({
-          entries: [
-            { id: "badid", path: "/x", root: "/", kind: "file", reused: [], registeredAt: "" },
-            { id: "abcd1234", path: "/tmp/a.md", root: "/tmp", kind: "file", reused: ["/tmp/b"], registeredAt: "2026-01-01T00:00:00.000Z" },
-          ],
-        }),
-      ),
+      JSON.stringify({
+        ...sample(),
+        entries: [
+          { id: "badid", path: "/x", root: "/", kind: "file", reused: [], registeredAt: "" },
+          { id: "abcd1234", path: "/tmp/a.md", root: "/tmp", kind: "file", reused: ["/tmp/b"], registeredAt: "2026-01-01T00:00:00.000Z" },
+        ],
+      }),
     );
     const state = readPersistedState(file);
     expect(state?.entries).toHaveLength(1);
     expect(state?.entries[0]!.id).toBe("abcd1234");
     expect(state?.entries[0]!.reused).toEqual(["/tmp/b"]);
+    expect(state?.entries[0]!.counter).toBe(0);
   });
 });
 

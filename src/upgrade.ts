@@ -1,7 +1,7 @@
 // Install channels and release tags: the decisions behind `openx upgrade`,
 // kept pure so they are testable without a network or a package manager.
 
-import { dirname, win32 } from "node:path";
+import { dirname } from "node:path";
 
 export type InstallChannel =
   | { kind: "bun-global" }
@@ -17,8 +17,9 @@ const BUN_GLOBAL_SUFFIX = "/install/global/node_modules/@whinc/openx";
  * a compiled binary, which is the one difference that decides the channel.
  */
 export function installChannel(sourceDir: string, execPath: string): InstallChannel {
+  // A compiled binary runs from /$bunfs; releases ship darwin and linux only,
+  // so there is no Windows installer to point at.
   if (sourceDir.startsWith("/$bunfs")) return { kind: "binary", dir: dirname(execPath) };
-  if (/^[A-Za-z]:[/\\]~BUN/.test(sourceDir)) return { kind: "binary", dir: win32.dirname(execPath) };
   const root = dirname(sourceDir).replaceAll("\\", "/");
   if (root.endsWith(BUN_GLOBAL_SUFFIX)) return { kind: "bun-global" };
   return {

@@ -1828,20 +1828,29 @@ sleep 2.5
 p_cli status >/dev/null 2>&1
 [ $? -eq 1 ] && pass "an idle daemon exits" || bad "an idle daemon exits"
 [ -f "$tmp/state/state.json" ] && pass "an idle exit keeps the state" || bad "an idle exit keeps the state"
-p_reg state/two.txt >/dev/null 2>&1
+p_url3=$(p_reg state/two.txt 2>/dev/null)
+p_id3=$(id_of "$p_url3")
 p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
 [ "$p_count" = "2" ] && pass "a new start resumes the saved entry and adds one" || bad "a new start resumes the saved entry and adds one" "$p_cli status 2>/dev/null | head -n 5"
 [ "$(code "$p_url2")" = "200" ] && pass "the resumed entry keeps its URL" || bad "the resumed entry keeps its URL" "got $(code "$p_url2")"
 
-# stop with no daemon still revokes the saved links
+# close works without a daemon: the saved entry is the registry
 p_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-state/server.json")
 kill -TERM "$p_pid" 2>/dev/null
 sleep 1
+p_cli close "$p_id3" >/dev/null 2>"$tmp/p-close.err"
+[ $? -eq 0 ] && pass "close works without a daemon" || bad "close works without a daemon" "$(cat "$tmp/p-close.err")"
+grep -Fq "$p_id3" "$tmp/state/state.json" && bad "close drops the entry from the saved state" || pass "close drops the entry from the saved state"
+p_cli close "$p_id3" >/dev/null 2>"$tmp/p-close2.err"
+[ $? -eq 1 ] && grep -q 'no such entry' "$tmp/p-close2.err"   && pass "the closed id is gone from the saved state" || bad "the closed id is gone from the saved state" "$(cat "$tmp/p-close2.err")"
+
+# stop with no daemon still revokes the saved links
 p_cli stop >/dev/null 2>&1
 [ -f "$tmp/state/state.json" ] && bad "stop revokes the state even with no daemon" || pass "stop revokes the state even with no daemon"
 
-# a state saved for one port is not restored onto another
-p_reg state/one.txt >/dev/null 2>&1
+# a state saved for one port is not restored onto another, and is left alone
+m_url=$(p_reg state/one.txt 2>/dev/null)
+m_id=$(id_of "$m_url")
 p_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-state/server.json")
 kill -TERM "$p_pid" 2>/dev/null
 sleep 1
@@ -1852,7 +1861,16 @@ rc=$?
 grep -q "saved links belong to" "$tmp/p-mismatch.err" && pass "a mismatched port says the saved links stay behind" || bad "a mismatched port says the saved links stay behind" "$(cat "$tmp/p-mismatch.err")"
 p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
 [ "$p_count" = "1" ] && pass "a mismatched port restores nothing" || bad "a mismatched port restores nothing" "count=$p_count"
+grep -Fq "$m_id" "$tmp/state/state.json" && pass "a mismatched port leaves the saved state alone" || bad "a mismatched port leaves the saved state alone"
+OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" status 2>/dev/null | grep -Fxq "state runtime only"   && pass "a daemon that ignored the state owns no state file" || bad "a daemon that ignored the state owns no state file"
 OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" stop >/dev/null 2>&1
+
+# the original port still owns the state; a live stop deletes it
+p_reg state/three.txt >/dev/null 2>&1
+[ "$(code "$m_url")" = "200" ] && pass "the original port resumes what the other port left alone" \
+  || bad "the original port resumes what the other port left alone" "got $(code "$m_url")"
+p_cli stop >/dev/null 2>&1
+[ -f "$tmp/state/state.json" ] && bad "a live stop deletes the state" || pass "a live stop deletes the state"
 
 # without OPENX_STATE_DIR, a custom runtime directory owns no persistent state;
 # restart still works through a transient file that the daemon removes

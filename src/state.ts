@@ -16,6 +16,29 @@ export interface PersistedEntry {
   kind: EntryKind;
   reused: string[];
   registeredAt: string;
+  /** The last change id a page may have seen; keeps reconnects monotonic. */
+  counter: number;
+}
+
+/** The entry fields a state file keeps, from a live entry or a status line. */
+export function toPersistedEntry(entry: {
+  id: string;
+  path: string;
+  root: string;
+  kind: EntryKind;
+  reused?: string[];
+  registeredAt?: string;
+  counter?: number;
+}): PersistedEntry {
+  return {
+    id: entry.id,
+    path: entry.path,
+    root: entry.root,
+    kind: entry.kind,
+    reused: Array.isArray(entry.reused) ? [...entry.reused] : [],
+    registeredAt: entry.registeredAt ?? new Date().toISOString(),
+    counter: typeof entry.counter === "number" ? entry.counter : 0,
+  };
 }
 
 export interface PersistedState {
@@ -90,9 +113,20 @@ export function readPersistedState(file: string): PersistedState | null {
       reused: Array.isArray(entry.reused) ? entry.reused.filter((p) => typeof p === "string") : [],
       registeredAt:
         typeof entry.registeredAt === "string" ? entry.registeredAt : new Date(0).toISOString(),
+      counter: typeof entry.counter === "number" ? entry.counter : 0,
     });
   }
   return { ...(state as PersistedState), entries };
+}
+
+/** True when a saved state describes this daemon's runtime directory and listener. */
+export function stateMatches(
+  state: PersistedState,
+  daemon: { runtimeDir: string; bind: string; port: number },
+): boolean {
+  return (
+    state.runtimeDir === daemon.runtimeDir && state.bind === daemon.bind && state.port === daemon.port
+  );
 }
 
 /** Atomic 0600 write: a torn state file would look like no state at all. */
