@@ -2,19 +2,34 @@
 
 简体中文 | [English](./README.en.md)
 
-把本地文件或目录变成一个浏览器能正确渲染的临时本地链接。
+不用为每个文件起一个静态服务器：`openx README.md` 打印一条链接，浏览器里打开的是排好版的 Markdown，不是源码。
 
-`openx README.md` 打印一个链接，浏览器里看到的是格式化后的 Markdown，而不是源码。目录变成 `ls -al` 风格的索引；图片、视频、PDF 或 HTML 文件按它本来的样子打开；配置文件按纯文本显示；其余文件下载。每个用户只有一个后台守护进程服务所有路径，所以第二个文件只需一次登记，不必再起一个服务。守护进程自己的根路径返回一张简短页面，说明如何安装和使用；失效或过期的链接会自己解释原因，而不是只显示一个裸错误。
+```console
+$ openx README.md
+http://127.0.0.1:8087/f/3x7kq9ab/README.md?token=…
+```
+
+目录渲染成 `ls -al` 风格的索引；图片、视频、PDF 和 HTML 按原样打开；配置文件按纯文本显示；其余文件下载。所有路径共用一个后台守护进程，第二个文件只是多一次登记，不会再起一个服务。守护进程的根路径是一张说明安装和用法的页面，失效或过期的链接会自己解释原因，而不是只给一个裸错误。
+
+## 和静态服务器有什么不同
+
+| | openx | `python -m http.server` | `npx serve` |
+| --- | --- | --- | --- |
+| Markdown | 渲染成页面，表格、代码高亮、mermaid | 源码或下载 | 源码 |
+| 目录 | 权限串、大小、修改时间，可逐层进入 | 文件列表 | 文件列表 |
+| 进程 | 一个守护进程服务所有路径，端口固定 | 一个目录一个进程 | 一个进程，端口可能变 |
+
+要托管一个真正的站点、要 HTTPS、缓存头或长期共享，用 `caddy`、`nginx` 或 `npx serve`。openx 只负责把本机随手要看的文件变成一条能打开的链接。
 
 ## 安装
 
-**直接从本仓库安装。** `PATH` 上有 Bun 1.4 或更新版本时，Bun 取源码并链接一个 shim；不下载二进制，也没有构建步骤。
+**从本仓库装。** `PATH` 上有 Bun 1.4 或更新版本时，Bun 取源码并链接一个 shim；不下载二进制，也没有构建步骤。
 
 ```sh
 bun install -g github:whinc/openx
 ```
 
-`github:whinc/openx#v0.5.0` 固定某个 release。要把已有安装推进到分支最新提交，运行 `bun update -g @whinc/openx`：再执行一次 `bun install -g` 会沿用 Bun 全局 lockfile 里已记录的提交。
+`github:whinc/openx#v0.5.0` 固定某个 release。已有安装要跟到分支最新提交，用 `bun update -g @whinc/openx`：再跑一次 `bun install -g` 会沿用 Bun 全局 lockfile 里记着的旧提交。
 
 **curl，不需要 Bun。**
 
@@ -22,24 +37,18 @@ bun install -g github:whinc/openx
 curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
 ```
 
-安装脚本挑选适配你机器的资产，用 `SHA256SUMS` 校验，并写入 `~/.local/bin/openx`。找不到 `openx` 时，把 `~/.local/bin` 加进 `PATH`。
+安装脚本挑选适配你机器的资产，用 `SHA256SUMS` 校验，并写入 `~/.local/bin/openx`；找不到 `openx` 时把这个目录加进 `PATH`。`OPENX_INSTALL_DIR` 指定别的目录，`OPENX_VERSION=0.5.0` 装固定版本的 release。
 
-`OPENX_INSTALL_DIR` 指定别的目录。`OPENX_VERSION=0.5.0` 安装固定版本的 release。
-
-**npm 或 bun。** 还没上 registry：在拿到 token 之前，发布流程会跳过 `npm publish`。在那之前，上面那条仓库命令装的是同一份源码。发布之后，两条命令都要求 `PATH` 上有 Bun 1.4 或更新版本。
-
-```sh
-npm install -g @whinc/openx   # 或 bun install -g @whinc/openx
-```
-
-**Release 二进制。** 从 Releases 下载 `openx-<os>-<arch>`（darwin 与 linux，arm64 与 x64），然后加上可执行权限：
+**Release 二进制。** 从 Releases 下载 `openx-<os>-<arch>`（darwin 与 linux，arm64 与 x64），加上可执行权限后运行：
 
 ```sh
 chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-所有渠道装的是同一份源码。macOS 上从浏览器下载的文件带隔离属性；首次运行被拦时，用 `xattr -d com.apple.quarantine openx-darwin-arm64` 清一次。二进制 90 MB 到 110 MB，所以首次启动要几秒钟。
+二进制 90 MB 到 110 MB，首次启动要几秒钟。macOS 上从浏览器下载的文件带隔离属性，首次运行被拦时用 `xattr -d com.apple.quarantine openx-darwin-arm64` 清一次。
+
+**npm。** 还没上 registry：拿到 token 之前，发布流程会跳过 `npm publish`。在那之前，上面的仓库命令装的是同一份源码。
 
 ## 使用
 
@@ -123,3 +132,7 @@ bun scripts/vendor-assets.ts --check   # vendored 资产与构建记录一致
 ```
 
 端到端和打包测试套件会在临时运行时目录里、操作系统分配的端口上起自己的守护进程，所以既不会打扰你正在用的守护进程，也不依赖默认端口。`tests/parity-map.md` 记录旧 `yazi-serve` 套件的每条断言去了哪里，`tests/parity.test.ts` 用这份账本核对；`docs/performance.md` 按 release 记录基准数字。运行 openx 本身需要 Bun 1.4 或更新版本。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

@@ -2,28 +2,43 @@
 
 [简体中文](./README.md) | English
 
-Turn a local file or directory into a temporary local URL the browser renders properly.
+No server per file: `openx README.md` prints a link, and the browser shows formatted Markdown
+instead of source.
 
-`openx README.md` prints a link, and the browser shows formatted Markdown instead of
-source. A directory becomes an `ls -al`-style index; an image, a video, a PDF or an HTML
-file opens the way it was built; a config file shows as plain text; anything else
-downloads. One background daemon per user serves every path, so the second file costs a
-registration rather than a server. The daemon's own root answers with a short page that
-shows how to install and use it, and a broken or expired link explains itself instead of
-showing a bare error.
+```console
+$ openx README.md
+http://127.0.0.1:8087/f/3x7kq9ab/README.md?token=…
+```
+
+A directory becomes an `ls -al`-style index; an image, a video, a PDF or an HTML file opens the
+way it was built; a config file shows as plain text; anything else downloads. One background
+daemon per user serves every path, so the second file costs a registration rather than a server.
+The daemon's own root answers with a short page that shows how to install and use it, and a broken
+or expired link explains itself instead of showing a bare error.
+
+## How this differs from a static server
+
+| | openx | `python -m http.server` | `npx serve` |
+| --- | --- | --- | --- |
+| Markdown | rendered page with tables, highlighted code and mermaid | source or download | source |
+| Directory | mode string, size and mtime, navigable at every level | file list | file list |
+| Process | one daemon for every path, on a fixed port | one process per directory | one process, port may shift |
+
+To host a real site, or to get HTTPS, cache headers or long-lived sharing, use `caddy`, `nginx` or
+`npx serve`. openx only turns a local file you want to glance at into a link you can open.
 
 ## Install
 
-**Straight from this repository.** With Bun 1.4 or newer on `PATH`, Bun fetches the
-source and links one shim; there is no binary to download and nothing to build.
+**Straight from this repository.** With Bun 1.4 or newer on `PATH`, Bun fetches the source and
+links one shim; there is no binary to download and nothing to build.
 
 ```sh
 bun install -g github:whinc/openx
 ```
 
-`github:whinc/openx#v0.5.0` pins a release. To move an existing install to the branch
-head, run `bun update -g @whinc/openx`: running `bun install -g` again keeps the commit
-already recorded in Bun's global lockfile.
+`github:whinc/openx#v0.5.0` pins a release. To move an existing install to the branch head, run
+`bun update -g @whinc/openx`: running `bun install -g` again keeps the commit already recorded in
+Bun's global lockfile.
 
 **curl, no Bun needed.**
 
@@ -31,32 +46,24 @@ already recorded in Bun's global lockfile.
 curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
 ```
 
-The installer picks the asset for your machine, checks it against `SHA256SUMS`, and
-writes `~/.local/bin/openx`. Add `~/.local/bin` to `PATH` if `openx` is not found.
+The installer picks the asset for your machine, checks it against `SHA256SUMS`, and writes
+`~/.local/bin/openx`. Add that directory to `PATH` if `openx` is not found. `OPENX_INSTALL_DIR`
+sets another directory, and `OPENX_VERSION=0.5.0` installs a pinned release.
 
-`OPENX_INSTALL_DIR` sets another directory. `OPENX_VERSION=0.5.0` installs a pinned
-release.
-
-**npm or bun.** Not on the registry yet: the release workflow skips `npm publish` until a
-token exists. Until then the repository command above installs the same source. Once it
-is published, both commands need Bun 1.4 or newer on `PATH`.
-
-```sh
-npm install -g @whinc/openx   # or: bun install -g @whinc/openx
-```
-
-**Release binary.** Download `openx-<os>-<arch>` from Releases (darwin and linux, arm64
-and x64) and make it executable:
+**Release binary.** Download `openx-<os>-<arch>` from Releases (darwin and linux, arm64 and x64)
+and make it executable:
 
 ```sh
 chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-Every channel installs the same source. A browser download is quarantined on
-macOS; if the first run is blocked, clear the attribute once with
-`xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is 90 MB to 110 MB, so
-the first launch takes a few seconds.
+The binary is 90 MB to 110 MB, so the first launch takes a few seconds. A browser download is
+quarantined on macOS; if the first run is blocked, clear the attribute once with `xattr -d
+com.apple.quarantine openx-darwin-arm64`.
+
+**npm.** Not on the registry yet: the release workflow skips `npm publish` until a token exists.
+Until then the repository command above installs the same source.
 
 ## Use
 
@@ -201,3 +208,7 @@ directory on an OS-assigned port, so they neither disturb a daemon you are using
 depend on the default port. `tests/parity-map.md` records where every assertion of the
 old `yazi-serve` suite went, and `tests/parity.test.ts` checks that ledger against the
 suite; `docs/performance.md` records the benchmark numbers per release. Running openx itself needs Bun 1.4 or newer.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
