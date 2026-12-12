@@ -1,0 +1,52 @@
+// Install channels and release tags: the decisions behind `openx upgrade`,
+// kept pure so they are testable without a network or a package manager.
+
+import { dirname, win32 } from "node:path";
+
+export type InstallChannel =
+  | { kind: "bun-global" }
+  | { kind: "binary"; dir: string }
+  | { kind: "unsupported"; detail: string };
+
+// bun puts a global git install under <BUN_INSTALL>/install/global; BUN_INSTALL
+// can point somewhere other than ~/.bun, so the prefix is not part of the test.
+const BUN_GLOBAL_SUFFIX = "/install/global/node_modules/@whinc/openx";
+
+/**
+ * import.meta.dir is the real source tree for a shim install and /$bunfs inside
+ * a compiled binary, which is the one difference that decides the channel.
+ */
+export function installChannel(sourceDir: string, execPath: string): InstallChannel {
+  if (sourceDir.startsWith("/$bunfs")) return { kind: "binary", dir: dirname(execPath) };
+  if (/^[A-Za-z]:[/\\]~BUN/.test(sourceDir)) return { kind: "binary", dir: win32.dirname(execPath) };
+  const root = dirname(sourceDir).replaceAll("\\", "/");
+  if (root.endsWith(BUN_GLOBAL_SUFFIX)) return { kind: "bun-global" };
+  return {
+    kind: "unsupported",
+    detail:
+      "this copy is neither a bun global install nor a release binary; upgrade it the way it was installed",
+  };
+}
+
+/** The tag in a github.com/<repo>/releases/tag/<tag> location. */
+export function tagFromLocation(location: string | null): string | null {
+  if (!location) return null;
+  const match = /\/releases\/tag\/(v\d+\.\d+\.\d+)$/.exec(location.replace(/\/+$/, ""));
+  return match ? match[1]! : null;
+}
+
+function parts(version: string): number[] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+/** True only when both are plain x.y.z and the first is the greater one. */
+export function isNewer(candidate: string, current: string): boolean {
+  const a = parts(candidate);
+  const b = parts(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i]! !== b[i]!) return a[i]! > b[i]!;
+  }
+  return false;
+}

@@ -1774,5 +1774,101 @@ printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || b
 OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
 
 
+# --- restart keeps the links; persistence keeps them across daemons ---------
+mkdir -p "$tmp/work/state" "$tmp/rt-state" "$tmp/state"
+chmod 700 "$tmp/rt-state" "$tmp/state"
+state_port=$(free_port)
+state_origin="http://127.0.0.1:$state_port"
+p_cli() {
+  OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" "$@"
+}
+p_reg() {
+  OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" --no-open --port "$state_port" "$@"
+}
+state_version=$("$cli_bin" --version | head -n 1)
+printf 'persist one\n' >"$tmp/work/state/one.txt"
+printf 'persist two\n' >"$tmp/work/state/two.txt"
+printf 'persist three\n' >"$tmp/work/state/three.txt"
+
+p_url=$(p_reg state/one.txt 2>"$tmp/p-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "state: a persistent start exits 0" || bad "state: a persistent start exits 0" "rc=$rc $(cat "$tmp/p-start.err")"
+p_id=$(id_of "$p_url")
+[ -f "$tmp/state/state.json" ] && pass "state: the state file is written" || bad "state: the state file is written"
+[ "$(ls -l "$tmp/state/state.json" | cut -c1-10)" = "-rw-------" ] && pass "state: the state file is 0600" || bad "state: the state file is 0600"
+p_status=$(p_cli status 2>/dev/null)
+printf '%s\n' "$p_status" | grep -Fxq "state $tmp/state/state.json" && pass "status names the state file" || bad "status names the state file" "$(printf '%s' "$p_status" | head -n 2)"
+
+# --version: the first line stays the bare version, the second names the daemon
+p_version=$(p_cli --version 2>/dev/null)
+[ "$(printf '%s\n' "$p_version" | head -n 1)" = "$state_version" ] && pass "version: line one is the CLI version" || bad "version: line one is the CLI version" "$p_version"
+[ "$(printf '%s\n' "$p_version" | sed -n '2p')" = "daemon $state_version" ] && pass "version: line two names the daemon" || bad "version: line two names the daemon" "$p_version"
+
+# restart keeps id, token and therefore the URL
+p_restart=$(p_cli restart 2>"$tmp/p-restart.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "restart exits 0" || bad "restart exits 0" "rc=$rc $(cat "$tmp/p-restart.err")"
+case $p_restart in
+  "openx $state_version · restarted 1 entry on $state_origin") pass "restart reports one restored entry" ;;
+  *) bad "restart reports one restored entry" "$p_restart" ;;
+esac
+[ "$(code "$p_url")" = "200" ] && pass "the old URL still answers after restart" || bad "the old URL still answers after restart" "got $(code "$p_url")"
+[ "$(p_cli url "$p_id" 2>/dev/null)" = "$p_url" ] && pass "restart keeps the entry id" || bad "restart keeps the entry id"
+grep -Fq "$p_id" "$tmp/state/state.json" && pass "restart keeps the state entry" || bad "restart keeps the state entry"
+
+# close revokes one entry and rewrites the state
+p_cli close "$p_id" >/dev/null 2>&1
+[ "$(code "$p_url")" = "404" ] && pass "close revokes the old URL" || bad "close revokes the old URL" "got $(code "$p_url")"
+grep -Fq "$p_id" "$tmp/state/state.json" && bad "close drops the entry from the state" || pass "close drops the entry from the state"
+
+# an idle exit keeps the state; the next start resumes it
+p_url2=$(p_reg state/one.txt 2>/dev/null)
+p_cli --idle 1 >/dev/null 2>&1
+sleep 2.5
+p_cli status >/dev/null 2>&1
+[ $? -eq 1 ] && pass "an idle daemon exits" || bad "an idle daemon exits"
+[ -f "$tmp/state/state.json" ] && pass "an idle exit keeps the state" || bad "an idle exit keeps the state"
+p_reg state/two.txt >/dev/null 2>&1
+p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+[ "$p_count" = "2" ] && pass "a new start resumes the saved entry and adds one" || bad "a new start resumes the saved entry and adds one" "$p_cli status 2>/dev/null | head -n 5"
+[ "$(code "$p_url2")" = "200" ] && pass "the resumed entry keeps its URL" || bad "the resumed entry keeps its URL" "got $(code "$p_url2")"
+
+# stop with no daemon still revokes the saved links
+p_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-state/server.json")
+kill -TERM "$p_pid" 2>/dev/null
+sleep 1
+p_cli stop >/dev/null 2>&1
+[ -f "$tmp/state/state.json" ] && bad "stop revokes the state even with no daemon" || pass "stop revokes the state even with no daemon"
+
+# a state saved for one port is not restored onto another
+p_reg state/one.txt >/dev/null 2>&1
+p_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-state/server.json")
+kill -TERM "$p_pid" 2>/dev/null
+sleep 1
+other_state_port=$(free_port)
+OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" --no-open --port "$other_state_port" state/two.txt >/dev/null 2>"$tmp/p-mismatch.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "a mismatched port still starts" || bad "a mismatched port still starts" "rc=$rc"
+grep -q "saved links belong to" "$tmp/p-mismatch.err" && pass "a mismatched port says the saved links stay behind" || bad "a mismatched port says the saved links stay behind" "$(cat "$tmp/p-mismatch.err")"
+p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+[ "$p_count" = "1" ] && pass "a mismatched port restores nothing" || bad "a mismatched port restores nothing" "count=$p_count"
+OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" stop >/dev/null 2>&1
+
+# without OPENX_STATE_DIR, a custom runtime directory owns no persistent state;
+# restart still works through a transient file that the daemon removes
+mkdir -p "$tmp/home" "$tmp/rt-transient"
+chmod 700 "$tmp/home" "$tmp/rt-transient"
+t_port=$(free_port)
+t_url=$(HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" --no-open --port "$t_port" state/one.txt 2>/dev/null)
+HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" restart >/dev/null 2>&1
+[ -n "$t_url" ] && [ "$(code "$t_url")" = "200" ] && pass "restart keeps the URL without persistence" || bad "restart keeps the URL without persistence" "url=$t_url code=$(code "$t_url" 2>/dev/null)"
+[ -f "$tmp/rt-transient/restore.json" ] && bad "the transient restart file is consumed" || pass "the transient restart file is consumed"
+[ -f "$tmp/home/.openx/state.json" ] && bad "no state file is written without ~/.openx" || pass "no state file is written without ~/.openx"
+HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" stop >/dev/null 2>&1
+
+# a version without a daemon says so on the second line
+p_version=$(OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --version 2>/dev/null)
+[ "$(printf '%s\n' "$p_version" | sed -n '2p')" = "daemon not running" ] && pass "version says when no daemon runs" || bad "version says when no daemon runs" "$p_version"
+
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]

@@ -11,7 +11,7 @@ import {
   renameSync,
   statSync,
 } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import {
   DEFAULT_IDLE,
   DEFAULT_PORT,
@@ -44,6 +44,15 @@ import {
   type ServerRecord,
   type StatusEntry,
 } from "./shared.ts";
+import {
+  STATE_FORMAT,
+  readPersistedState,
+  removePersistedState,
+  stateFileFor,
+  writePersistedState,
+  type PersistedState,
+} from "./state.ts";
+import { installChannel, isNewer, tagFromLocation } from "./upgrade.ts";
 
 export interface Parsed {
   paths: string[];
@@ -56,11 +65,11 @@ export interface Parsed {
   attach: boolean;
   version: boolean;
   help: boolean;
-  subcommand?: "stop" | "status" | "ls" | "url" | "close";
+  subcommand?: "stop" | "status" | "ls" | "url" | "close" | "restart" | "upgrade";
   ids: string[];
 }
 
-const SUBCOMMANDS = ["stop", "status", "ls", "url", "close"] as const;
+const SUBCOMMANDS = ["stop", "status", "ls", "url", "close", "restart", "upgrade"] as const;
 type Subcommand = (typeof SUBCOMMANDS)[number];
 
 function isSubcommand(arg: string): arg is Subcommand {
@@ -68,7 +77,7 @@ function isSubcommand(arg: string): arg is Subcommand {
 }
 
 const USAGE = `Usage: openx [options] <path...>
-       openx status | ls | url <id> | close <id...> | stop
+       openx status | ls | url <id> | close <id...> | stop | restart | upgrade
 
 Turn a local file or directory into a temporary local URL and print it.
 One daemon serves every path; it exits after --idle seconds without activity.
@@ -89,7 +98,9 @@ Subcommands:
   ls                just the entry lines
   url <id>          the entry's canonical URL, token included
   close <id...>     revoke entries; a path another entry covers stays served
-  stop              shut the daemon down
+  stop              shut the daemon down and revoke every saved link
+  restart           restart the daemon, keeping ids, tokens and links
+  upgrade           install the latest release, then restart the daemon
 
 Only a Markdown page or a directory index keeps the daemon alive while it is
 visible: a PDF, an image or a video does not, so pass --idle 0 to keep one up.
@@ -126,7 +137,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   if (parsed.version) {
-    console.log(VERSION);
+    printVersion();
     return 0;
   }
   if (parsed.help) {
@@ -140,6 +151,8 @@ export async function main(argv: string[]): Promise<number> {
   if (parsed.subcommand === "ls") return lsCommand();
   if (parsed.subcommand === "url") return urlCommand(parsed.ids[0]!);
   if (parsed.subcommand === "close") return closeCommand(parsed.ids);
+  if (parsed.subcommand === "restart") return restartCommand();
+  if (parsed.subcommand === "upgrade") return upgradeCommand();
   if (parsed.paths.length === 0) {
     // An empty daemon is a listener with no purpose, so neither of these starts
     // one: they either apply to a daemon that exists or they fail.
@@ -440,6 +453,8 @@ interface Wanted {
   host: string;
   idle: number;
   explicit: ExplicitStart;
+  /** A restart hands the daemon the state file to resume from. */
+  restore?: string;
 }
 
 /**
@@ -572,6 +587,19 @@ async function startDaemon(
     OPENX_IDLE: String(wanted.idle),
     OPENX_LOCK_NONCE: nonce,
   };
+  const stateFile = stateFileFor();
+  if (stateFile) {
+    env.OPENX_STATE_FILE = stateFile;
+    const saved = readPersistedState(stateFile);
+    if (saved && (saved.port !== wanted.port || saved.bind !== wanted.host || saved.runtimeDir !== paths.dir)) {
+      console.error(
+        warningLine(
+          `openx: saved links belong to ${saved.bind}:${saved.port}; this daemon starts without them`,
+        ),
+      );
+    }
+  }
+  if (wanted.restore) env.OPENX_RESTORE = wanted.restore;
   const child = Bun.spawn({
     cmd: daemonCommand(),
     env,
@@ -1011,6 +1039,8 @@ interface StatusData {
   uptime: number;
   idle: number;
   remaining: number | null;
+  /** Present on daemons that know about persistence; null means runtime only. */
+  state?: string | null;
   entries: StatusEntry[];
 }
 
@@ -1059,6 +1089,194 @@ async function fetchStatus(): Promise<StatusLookup> {
   return { kind: "ok", record, data };
 }
 
+/**
+ * Restarting keeps what the daemon was serving: the CLI snapshots the registry
+ * and token, stops the old process, and starts the new one with OPENX_RESTORE.
+ * The old URLs keep working because ids, token and origin all survive.
+ */
+async function restartCommand(): Promise<number> {
+  const paths = runtimePaths(process.env);
+  const record = readServerRecord(paths);
+  if (!record || !isProcessAlive(record.pid)) {
+    console.log("openx: not running");
+    return 0;
+  }
+  const status = await fetchStatus();
+  if (status.kind === "fail") return status.code;
+  const data = status.data;
+  const stateFile = stateFileFor();
+  const transient = stateFile === null;
+  const target = stateFile ?? join(paths.dir, "restore.json");
+  const snapshot: PersistedState = {
+    format: STATE_FORMAT,
+    version: VERSION,
+    protocol: PROTOCOL_VERSION,
+    runtimeDir: paths.dir,
+    token: status.record.token,
+    origin: data.origin,
+    bind: data.bind,
+    port: data.port,
+    idle: data.idle,
+    // An older daemon may predate a field; a missing one has a safe default.
+    entries: data.entries.map((entry) => ({
+      id: entry.id,
+      path: entry.path,
+      root: entry.root,
+      kind: entry.kind,
+      reused: Array.isArray(entry.reused) ? [...entry.reused] : [],
+      registeredAt: entry.registeredAt ?? new Date().toISOString(),
+    })),
+  };
+  try {
+    writePersistedState(target, snapshot);
+  } catch (error) {
+    console.error(
+      `openx: could not save the state to restart from: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 1;
+  }
+
+  const stopped = await stopDaemon(true);
+  if (stopped !== 0) {
+    if (transient) removePersistedState(target);
+    return stopped;
+  }
+
+  const deadline = new Deadline(START_BUDGET_MS);
+  const started = await ensureDaemon(
+    paths,
+    { port: data.port, host: data.bind, idle: data.idle, explicit: {}, restore: target },
+    deadline,
+  );
+  if (!started) {
+    if (transient) removePersistedState(target);
+    console.error(
+      transient
+        ? "openx: restart failed; the previous links were revoked"
+        : "openx: restart failed; the saved state is kept and the next start restores it",
+    );
+    return 1;
+  }
+  if (transient) removePersistedState(target);
+  if (!started.started) {
+    console.error(warningLine("openx: another daemon answered; the saved links may not be restored"));
+  }
+  const count = data.entries.length;
+  console.log(
+    `openx ${started.record.version} · restarted ${count} ${count === 1 ? "entry" : "entries"} on ${started.record.origin}`,
+  );
+  return 0;
+}
+
+async function upgradeCommand(): Promise<number> {
+  const channel = installChannel(import.meta.dir, process.execPath);
+  if (channel.kind === "unsupported") {
+    console.error(`openx: ${channel.detail}`);
+    console.error(
+      "openx: upgrade by hand with bun install -g github:whinc/openx, or install.sh from the latest release",
+    );
+    return 1;
+  }
+
+  let tag: string | null;
+  try {
+    const latest = await fetch("https://github.com/whinc/openx/releases/latest", {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    tag = tagFromLocation(latest.headers.get("location"));
+  } catch {
+    console.error("openx: could not reach GitHub; check the network and retry");
+    return 1;
+  }
+  if (tag === null) {
+    console.error("openx: could not read the latest release tag from GitHub");
+    return 1;
+  }
+
+  if (!isNewer(tag, VERSION)) {
+    console.log(`openx ${VERSION} is the latest (${tag})`);
+    return alignDaemon(VERSION);
+  }
+
+  const installed =
+    channel.kind === "bun-global"
+      ? await installFromBun(tag)
+      : await installBinary(tag, channel.dir);
+  if (installed === null) return 1;
+  console.log(`openx ${VERSION} → ${installed}`);
+  return alignDaemon(installed);
+}
+
+/** Restart a running daemon that is older than the copy just installed. */
+async function alignDaemon(target: string): Promise<number> {
+  const paths = runtimePaths(process.env);
+  const record = readServerRecord(paths);
+  if (!record || !isProcessAlive(record.pid)) return 0;
+  const status = await fetchStatus();
+  if (status.kind === "fail") return status.code;
+  const daemon = status.data.version;
+  if (daemon === target || !isNewer(target, daemon)) return 0;
+  return restartCommand();
+}
+
+async function installFromBun(tag: string): Promise<string | null> {
+  const spec = `github:whinc/openx#${tag}`;
+  const child = Bun.spawn({
+    cmd: [process.execPath, "install", "-g", spec],
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  if ((await child.exited) !== 0) {
+    console.error("openx: bun install failed; the installed copy is unchanged");
+    return null;
+  }
+  // The package directory is the same path, now holding the new tree.
+  try {
+    const pkg = JSON.parse(readFileSync(join(dirname(import.meta.dir), "package.json"), "utf8")) as {
+      version?: unknown;
+    };
+    return typeof pkg.version === "string" ? pkg.version : tag.replace(/^v/, "");
+  } catch {
+    return tag.replace(/^v/, "");
+  }
+}
+
+async function installBinary(tag: string, dir: string): Promise<string | null> {
+  const url = `https://github.com/whinc/openx/releases/download/${tag}/install.sh`;
+  const child = Bun.spawn({
+    cmd: ["sh", "-c", `curl -fsSL ${url} | sh`],
+    env: {
+      ...(process.env as Record<string, string>),
+      OPENX_VERSION: tag.replace(/^v/, ""),
+      OPENX_INSTALL_DIR: dir,
+    },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  if ((await child.exited) !== 0) {
+    console.error("openx: installer failed; the installed copy is unchanged");
+    return null;
+  }
+  const probe = Bun.spawnSync([join(dir, "openx"), "--version"]);
+  if (probe.exitCode !== 0) return null;
+  return probe.stdout.toString().trim().split("\n")[0] || null;
+}
+
+/**
+ * Two lines, because the pair is the point: a daemon left over from an older
+ * install answers with the code it was started from. The first line stays the
+ * bare version every script and installer already compares against.
+ */
+function printVersion(): void {
+  const paths = runtimePaths(process.env);
+  const record = readServerRecord(paths);
+  const running = record !== null && isProcessAlive(record.pid);
+  console.log(VERSION);
+  console.log(`daemon ${running ? record!.version : "not running"}`);
+  if (running && record!.version !== VERSION) {
+    console.error(`openx: daemon is ${record!.version}, run openx restart`);
+  }
+}
+
 async function statusCommand(): Promise<number> {
   const status = await fetchStatus();
   if (status.kind === "fail") return status.code;
@@ -1067,6 +1285,8 @@ async function statusCommand(): Promise<number> {
   // read by anything mechanical. A null remaining means no window is running.
   const remaining = data.remaining === null ? "-" : `${data.remaining}s`;
   console.log(`openx ${data.version} · protocol ${PROTOCOL_VERSION}`);
+  if (typeof data.state === "string") console.log(`state ${data.state}`);
+  else if (data.state === null) console.log("state runtime only");
   console.log(`pid ${data.pid} · bind ${data.bind}:${data.port}`);
   console.log(
     `origin ${data.origin} · uptime ${data.uptime}s · idle ${data.idle}s · remaining ${remaining}`,
@@ -1153,7 +1373,15 @@ function daemonCallFailed(error: unknown): number {
  * signalled when it is provably still that daemon — /__openx must report the
  * same pid, or ps must still report the recorded start stamp.
  */
-async function stopDaemon(): Promise<number> {
+async function stopDaemon(preserveState = false): Promise<number> {
+  const code = await stopDaemonProcess();
+  // A stop revokes every link this install can still see, even when the daemon
+  // was already gone. A restart keeps them, which is the whole difference.
+  if (code === 0 && !preserveState) removePersistedState(stateFileFor());
+  return code;
+}
+
+async function stopDaemonProcess(): Promise<number> {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
   if (!record) {

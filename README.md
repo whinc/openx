@@ -74,7 +74,10 @@ openx status          # daemon state and one line per entry
 openx ls              # just the entry lines
 openx url <id>        # the entry's token-bearing URL again (id from `openx ls`)
 openx close <id>      # revoke one entry; the rest keep serving
-openx stop            # shut the daemon down
+openx stop            # shut the daemon down and revoke its links
+openx restart         # restart the daemon, keeping every link
+openx upgrade         # install the latest release, then restart the daemon
+openx --version       # CLI version, then the daemon's
 ```
 
 `openx --help` lists every flag. `-f`/`--attach` follows the daemon log instead of opening
@@ -120,10 +123,19 @@ not loopback says `serving over LAN at <origin>` on stderr.
 
 The daemon exits when its idle window (600 s by default) elapses without activity: no
 authorised request, no open stream, no attached follower. A visible Markdown page or
-directory index holds a stream and keeps it alive; a hidden tab does not. Printed
-URLs live exactly as long as the daemon, so a link sent to a phone stops working after
-that window. Pass `--idle 0` to disable the exit, and `openx status` to see the remaining
-budget.
+directory index holds a stream and keeps it alive; a hidden tab does not. Without
+`~/.openx`, a printed URL lives exactly as long as the daemon, so a link sent to a phone
+stops working after that window. Pass `--idle 0` to disable the exit, and `openx status`
+to see the remaining budget.
+
+## Persistent links
+
+Create `~/.openx` once and the daemon keeps its registry and token there: the same URL
+answers again after an idle exit or a reboot, and `openx restart` survives an upgrade
+without changing any link. The state file is 0600 and holds the token, so keep it out of
+backups; `openx stop` deletes it, which is what revokes the links. `OPENX_STATE_DIR`
+moves the directory, and a custom `OPENX_RUNTIME_DIR` keeps links runtime-only unless
+that variable is set explicitly.
 
 The port is 8087 and does not drift. When it cannot be bound, openx retries briefly,
 diagnoses what holds it, and asks for `--port` instead of silently moving to a port that

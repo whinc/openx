@@ -110,7 +110,7 @@ chmod 755 "$tmp/$asset"
 mkdir -p "$dir" || die "cannot create $dir"
 mv -f "$tmp/$asset" "$dir/openx" || die "cannot write $dir/openx"
 
-printf 'installed %s (%s)\n' "$dir/openx" "$("$dir/openx" --version)"
+printf 'installed %s (%s)\n' "$dir/openx" "$("$dir/openx" --version | head -n 1)"
 case ":${PATH}:" in
     *":$dir:"*) ;;
     *) printf 'add it to PATH: export PATH="%s:${PATH}"\n' "$dir" ;;

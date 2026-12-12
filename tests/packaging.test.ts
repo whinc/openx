@@ -101,10 +101,10 @@ describe("bin/openx as npm installs it", () => {
     }
   });
 
-  test("--version through the real Bun prints the manifest version", () => {
+  test("--version through the real Bun prints the manifest version first", () => {
     const result = Bun.spawnSync([shim, "--version"], { env: { ...process.env } as Record<string, string> });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString().trim()).toBe(manifest.version);
+    expect(result.stdout.toString().trim().split("\n")[0]).toBe(manifest.version);
   });
 });
 

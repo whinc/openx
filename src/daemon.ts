@@ -27,6 +27,13 @@ import {
 } from "./page.ts";
 import { decide, isMarkdownPath, needsSample } from "./render-policy.ts";
 import {
+  STATE_FORMAT,
+  readPersistedState,
+  removePersistedState,
+  writePersistedState,
+  type PersistedState,
+} from "./state.ts";
+import {
   APP,
   FORBIDDEN_LINE,
   MAX_STREAMS,
@@ -90,6 +97,10 @@ interface StreamSlot {
 interface State {
   startedAt: number;
   token: string;
+  /** The state file this daemon keeps current, or null when nothing persists. */
+  stateFile: string | null;
+  /** The runtime directory, recorded in state so another one cannot adopt it. */
+  runtimeDir: string;
   /** The lock generation this process owns; server.json carries the same value. */
   nonce: string;
   bind: string;
@@ -125,9 +136,27 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   // The starter's nonce is the lock generation identity; the daemon echoes it
   // into server.json so a waiter can tell this daemon from a stranger.
   const nonce = readLockHolder(options.paths.lock)?.nonce ?? process.env.OPENX_LOCK_NONCE ?? mintNonce();
+  // The starter resolves the location: this process always sees an
+  // OPENX_RUNTIME_DIR, so it cannot tell a default runtime directory from one
+  // the user pointed somewhere else.
+  const stateFile = process.env.OPENX_STATE_FILE?.trim() || null;
+  const restorePath = process.env.OPENX_RESTORE?.trim() || stateFile;
+  const saved = restorePath ? readPersistedState(restorePath) : null;
+  // State describes the daemon that wrote it: another runtime directory or a
+  // different listener would hand out URLs that nothing here answers.
+  const resume =
+    saved &&
+    saved.protocol === PROTOCOL_VERSION &&
+    saved.runtimeDir === options.paths.dir &&
+    saved.bind === options.host &&
+    saved.port === options.port
+      ? saved
+      : null;
   const state: State = {
     startedAt: Date.now(),
-    token: mintToken(),
+    token: resume?.token ?? mintToken(),
+    stateFile,
+    runtimeDir: options.paths.dir,
     nonce,
     bind: options.host,
     origin: "",
@@ -147,7 +176,12 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   state.server = await bindWithRetry(state);
   state.port = state.server.port ?? state.port;
   const advertised = advertisedHost(state);
-  state.origin = `http://${advertised}:${state.port}`;
+  // A resumed daemon keeps the origin it handed out; recomputing it would move
+  // a LAN URL to an address the old page was never opened on.
+  state.origin =
+    resume?.origin.startsWith("http://") === true
+      ? resume.origin
+      : `http://${advertised}:${state.port}`;
   log(state, `serving ${state.origin}`);
   const warning = bindWarning(state.bind, advertised);
   if (warning !== null) log(state, warning);
@@ -177,6 +211,12 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     nonce: state.nonce,
   });
 
+  if (resume) {
+    resumeEntries(state, resume);
+    log(state, `resumed ${state.entries.size} entr${state.entries.size === 1 ? "y" : "ies"}`);
+  }
+  if (saved && !resume) log(state, "state file ignored: it belongs to another daemon");
+
   try {
     state.listener = listenIpc(state, options);
   } catch (error) {
@@ -184,6 +224,10 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     state.log.close();
     process.exit(1);
   }
+  // A restart's file is consumed by this process; a state file stays, because
+  // it is what a later start resumes from.
+  if (restorePath && restorePath !== stateFile) removePersistedState(restorePath);
+  saveState(state);
 
   const timer = setInterval(() => tickIdle(state, options), 500);
   timer.unref?.();
@@ -788,6 +832,7 @@ async function handleOp(
           uptime: Math.floor((now - state.startedAt) / 1000),
           idle: state.idleSeconds,
           remaining,
+          state: state.stateFile,
           entries,
         },
       });
@@ -817,6 +862,7 @@ async function handleOp(
       const stillServed = closed
         .map(({ id, path }) => ({ id, path, by: idsCovering(state, path) }))
         .filter(({ by }) => by.length > 0);
+      saveState(state);
       // A close is not activity. Closing the last stream does end activity, and
       // dropStream anchors the window at that moment.
       return reply(true, { data: { closed, unknown, stillServed } });
@@ -828,6 +874,7 @@ async function handleOp(
       }
       state.idleSeconds = seconds;
       state.lastActivity = Date.now();
+      saveState(state);
       return reply(true);
     }
     case "attach":
@@ -845,6 +892,76 @@ async function handleOp(
       return reply(true);
     default:
       return reply(false, { error: `unknown op: ${envelope.op}` });
+  }
+}
+
+/** A directory entry watches its subtree, a file entry its parent. */
+function watchEntry(state: State, entry: RegistryEntry): void {
+  entry.watcher = createEntryWatcher({
+    root: entry.root,
+    kind: entry.kind,
+    path: entry.path,
+    onChange: (paths) => noteChange(state, entry, paths),
+  });
+}
+
+/** Restores the saved registry with the ids and reuse its URLs depend on. */
+function resumeEntries(state: State, saved: PersistedState): void {
+  for (const persisted of saved.entries) {
+    const entry: RegistryEntry = {
+      id: persisted.id,
+      path: persisted.path,
+      root: persisted.root,
+      kind: persisted.kind,
+      registeredAt: persisted.registeredAt,
+      reused: [...persisted.reused],
+      counter: 0,
+    };
+    // A path that vanished while the daemon was down keeps its entry (status
+    // says missing); there is simply nothing to watch.
+    if (!pathMissing(entry.path)) {
+      try {
+        watchEntry(state, entry);
+      } catch (error) {
+        log(
+          state,
+          `could not watch ${entry.path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    state.entries.set(entry.id, entry);
+  }
+}
+
+/** The state file is a convenience: a failed write must not fail a request. */
+function saveState(state: State): void {
+  if (state.stateFile === null) return;
+  const entries = [...state.entries.values()].map((entry) => ({
+    id: entry.id,
+    path: entry.path,
+    root: entry.root,
+    kind: entry.kind,
+    reused: [...entry.reused],
+    registeredAt: entry.registeredAt,
+  }));
+  try {
+    writePersistedState(state.stateFile, {
+      format: STATE_FORMAT,
+      version: VERSION,
+      protocol: PROTOCOL_VERSION,
+      runtimeDir: state.runtimeDir,
+      token: state.token,
+      origin: state.origin,
+      bind: state.bind,
+      port: state.port,
+      idle: state.idleSeconds,
+      entries,
+    });
+  } catch (error) {
+    log(
+      state,
+      `could not save state: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 
@@ -897,19 +1014,13 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
       reused: [],
       counter: 0,
     };
-    // A directory entry watches its subtree, a file entry its parent; both
-    // report paths relative to the served root.
-    entry.watcher = createEntryWatcher({
-      root: entry.root,
-      kind: entry.kind,
-      path: entry.path,
-      onChange: (paths) => noteChange(state, entry, paths),
-    });
+    watchEntry(state, entry);
     state.entries.set(entry.id, entry);
     return describe(state, entry, path, false, dir);
   });
 
   state.lastActivity = Date.now();
+  saveState(state);
   return reply(true, { data: { entries: replied } });
 }
 

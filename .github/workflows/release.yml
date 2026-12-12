@@ -80,7 +80,7 @@ jobs:
       - name: The repository channel installs this tag
         run: |
           bun install -g "github:$GITHUB_REPOSITORY#$GITHUB_REF_NAME"
-          test "$("$HOME/.bun/bin/openx" --version)" = "${{ needs.version.outputs.value }}"
+          test "$("$HOME/.bun/bin/openx" --version | head -n 1)" = "${{ needs.version.outputs.value }}"
       - name: Vendored assets match their build record
         run: bun scripts/vendor-assets.ts --check
       - name: The curl installer parses
@@ -117,7 +117,7 @@ jobs:
           version="${{ needs.version.outputs.value }}"
           # Cross-compiled binaries cannot run here; the native one proves the
           # build, and tests/package.sh proves the compiled channel's behaviour.
-          test "$(dist/openx-linux-x64 --version)" = "$version"
+          test "$(dist/openx-linux-x64 --version | head -n 1)" = "$version"
       - name: Compress the assets and checksum every file
         run: |
           cd dist

@@ -74,7 +74,7 @@ else
   exit 1
 fi
 
-npm_out=$(OPENX_RUNTIME_DIR="$tmp/rt-npm" "$tmp/prefix/bin/openx" --version 2>"$tmp/v.err")
+npm_out=$(OPENX_RUNTIME_DIR="$tmp/rt-npm" "$tmp/prefix/bin/openx" --version 2>"$tmp/v.err" | head -n 1)
 [ "$npm_out" = "$version" ] && pass "the installed shim prints $version" || bad "the installed shim prints $version" "$npm_out $(cat "$tmp/v.err")"
 
 port=$(free_port)
@@ -133,7 +133,7 @@ else
   exit 1
 fi
 
-bin_version=$("$tmp/openx-bin" --version 2>"$tmp/bv.err")
+bin_version=$("$tmp/openx-bin" --version 2>"$tmp/bv.err" | head -n 1)
 [ "$bin_version" = "$npm_out" ] && pass "the binary reports the same version" || bad "the binary reports the same version" "$bin_version vs $npm_out"
 
 port2=$(free_port)
@@ -258,7 +258,7 @@ inst_out=$(OPENX_OS=Linux OPENX_ARCH=x86_64 OPENX_BASE_URL="file://$rel" OPENX_I
 rc=$?
 [ "$rc" -eq 0 ] && [ -x "$tmp/rel-bin/openx" ] && pass "the installer installs a verified asset" \
   || bad "the installer installs a verified asset" "rc=$rc $inst_out"
-[ "$("$tmp/rel-bin/openx" --version 2>/dev/null)" = "$version" ] && pass "the installed binary runs" \
+[ "$("$tmp/rel-bin/openx" --version 2>/dev/null | head -n 1)" = "$version" ] && pass "the installed binary runs" \
   || bad "the installed binary runs"
 
 # A shadowing openx earlier on PATH is named rather than silently ignored.
@@ -287,7 +287,7 @@ case $inst_out in
   *"downloading $asset.gz"*) pass "the installer prefers the compressed asset" ;;
   *) bad "the installer prefers the compressed asset" "$inst_out" ;;
 esac
-[ "$rc" -eq 0 ] && [ "$("$tmp/gz-bin/openx" --version 2>/dev/null)" = "$version" ] \
+[ "$rc" -eq 0 ] && [ "$("$tmp/gz-bin/openx" --version 2>/dev/null | head -n 1)" = "$version" ] \
   && pass "the compressed asset installs the same binary" \
   || bad "the compressed asset installs the same binary" "rc=$rc $inst_out"
 
