@@ -1,5 +1,6 @@
 #!/bin/sh
-# npm bin shim: the implementation needs Bun 1.4 (Bun.markdown, Bun.serve).
+# Source shim (npm or a git install): the implementation needs Bun 1.4 (Bun.markdown,
+# Bun.serve).
 # The compiled binaries in GitHub Releases do not go through this file.
 set -u
 
@@ -31,8 +32,8 @@ if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then
         'openx: run bun upgrade, then re-run this command.'
 fi
 
-# npm installs the bin as a symlink into <prefix>/bin, so $0 is the link and
-# its own directory knows nothing about the package. Follow it first.
+# npm and bun install the bin as a symlink into <prefix>/bin, so $0 is the link
+# and its own directory knows nothing about the package. Follow it first.
 self=$0
 case $self in
     */*) ;;

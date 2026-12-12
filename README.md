@@ -10,6 +10,18 @@ registration rather than a server.
 
 ## Install
 
+**Straight from this repository.** With Bun 1.4 or newer on `PATH`, Bun fetches the
+source and links one shim; there is no binary to download and nothing to build.
+
+```sh
+bun install -g github:whinc/openx
+```
+
+`github:whinc/openx#v0.3.0` pins a release, and `bun update -g` moves an existing
+install to the branch head.
+
+**curl, no Bun needed.**
+
 ```sh
 curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | sh
 ```
@@ -21,8 +33,8 @@ writes `~/.local/bin/openx`. Add `~/.local/bin` to `PATH` if `openx` is not foun
 release.
 
 **npm or bun.** Not on the registry yet: the release workflow skips `npm publish` until a
-token exists. When it is published, both commands install the same source and need Bun
-1.4 or newer on `PATH`.
+token exists. Until then the repository command above installs the same source. Once it
+is published, both commands need Bun 1.4 or newer on `PATH`.
 
 ```sh
 npm install -g @whinc/openx   # or: bun install -g @whinc/openx
@@ -36,7 +48,7 @@ chmod +x openx-darwin-arm64
 ./openx-darwin-arm64 --version
 ```
 
-All three channels build from the same source. A browser download is quarantined on
+Every channel installs the same source. A browser download is quarantined on
 macOS; if the first run is blocked, clear the attribute once with
 `xattr -d com.apple.quarantine openx-darwin-arm64`. The binary is 90 MB to 110 MB, so
 the first launch takes a few seconds.

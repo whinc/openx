@@ -77,6 +77,10 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME names $tag, but package.json is ${{ needs.version.outputs.value }}"
             exit 1
           fi
+      - name: The repository channel installs this tag
+        run: |
+          bun install -g "github:$GITHUB_REPOSITORY#$GITHUB_REF_NAME"
+          test "$("$HOME/.bun/bin/openx" --version)" = "${{ needs.version.outputs.value }}"
       - name: Vendored assets match their build record
         run: bun scripts/vendor-assets.ts --check
       - name: The curl installer parses
@@ -188,6 +192,13 @@ jobs:
           openx $version
 
           Turn a local file or directory into a temporary local URL the browser renders properly.
+
+          ## From the repository
+
+              bun install -g github:whinc/openx#$GITHUB_REF_NAME
+
+          Needs Bun 1.4 or newer. Bun fetches the source and links the shim; no binary is
+          downloaded and nothing is built.
 
           ## Binaries
 
