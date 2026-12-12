@@ -208,6 +208,45 @@ describe("markdownPage", () => {
     expect(html).toContain("<style>");
   });
 
+  test("a SKILL.md frontmatter becomes a card, not a setext heading", () => {
+    const html = page(
+      '---\nname: demo-skill\ndescription: "Line one\\nline two"\nallowed-tools: Bash(ls:*)\ntriggers:\n  - one\n---\n\n# Demo\n',
+      "SKILL.md",
+    );
+    expect(html).toContain('<header class="frontmatter">');
+    expect(html).toContain('<p class="frontmatter-name">demo-skill</p>');
+    expect(html).toContain('<p class="frontmatter-description">Line one\nline two</p>');
+    expect(html).toContain("<dt>allowed-tools</dt><dd>Bash(ls:*)</dd>");
+    // A list under a key is not flattened into the card.
+    expect(html).not.toContain("triggers");
+    expect(html).not.toContain("---");
+    expect(html).toContain("<title>demo-skill</title>");
+    expect(html.match(/<h1>/g)).toHaveLength(1);
+  });
+
+  test("the card is the page header when the body heading repeats the name", () => {
+    const html = page(
+      "---\nname: demo-skill\ndescription: A skill.\n---\n\n# demo-skill\n\nBody.\n",
+      "SKILL.md",
+    );
+    expect(html).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
+    expect(html).toContain('<p class="frontmatter-description">A skill.</p>');
+    expect(html.match(/<h1>/g)).toHaveLength(1);
+    expect(html).toContain("<p>Body.</p>");
+    expect(html).toContain("<title>demo-skill</title>");
+    // A body with no heading of its own takes the name as the card's heading.
+    const headlessBody = page("---\nname: demo-skill\n---\n\nJust prose.\n", "SKILL.md");
+    expect(headlessBody).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
+    expect(headlessBody.match(/<h1>/g)).toHaveLength(1);
+  });
+
+  test("a SKILL.md without frontmatter, and other names with it, render as before", () => {
+    expect(page("# Plain\n", "SKILL.md")).not.toContain('<header class="frontmatter">');
+    expect(page("---\nname: x\n---\n\nbody\n", "notes.md")).not.toContain(
+      '<header class="frontmatter">',
+    );
+  });
+
   test("a mermaid fence stays a language-mermaid block for the renderer", () => {
     expect(page("```mermaid\ngraph TD; A-->B;\n```\n")).toContain(
       '<code class="language-mermaid">',

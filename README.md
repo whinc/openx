@@ -74,8 +74,9 @@ the runtime directory (and with it the daemon).
 
 - **Markdown** (`.md`, `.markdown`, any case) becomes a GitHub-light page with tables,
   lists, fenced code highlighted by Prism, and mermaid fences drawn in the browser. A
-  title comes from the first heading, or from the file name when there is none. Raw HTML
-  in the source is escaped, links are restricted to safe schemes, and each page is
+  title comes from the first heading, or from the file name when there is none. A
+  `SKILL.md` with YAML frontmatter renders it as the page header instead of prose. Raw
+  HTML in the source is escaped, links are restricted to safe schemes, and each page is
   self-contained: no external script or stylesheet, so it renders without network access.
 - **A directory** becomes a pre-formatted listing with mode string, link count, owner,
   size and mtime, directories first, hidden entries dimmed. Every level below the
