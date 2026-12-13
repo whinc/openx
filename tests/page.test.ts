@@ -264,6 +264,15 @@ describe("markdownPage", () => {
     expect(html).toContain("<title>Demo</title>");
   });
 
+  test("a +++ block is TOML frontmatter, highlighted as toml", () => {
+    const html = page('+++\ntitle = "Demo"\ntags = ["a", "b"]\n+++\n\n# Demo\n', "post.md");
+    expect(html).toContain('<pre><code class="language-toml">');
+    expect(html).toContain('<span class="token key property">title</span>');
+    expect(html).toContain("+++");
+    expect(html).not.toMatch(/<h2[^>]*>/);
+    expect(html).toContain("<h1>Demo</h1>");
+  });
+
   test("the file name no longer decides, and a body without a heading falls back to it", () => {
     const source = "---\nname: demo-skill\n---\n\nProse.\n";
     const skill = page(source, "SKILL.md");

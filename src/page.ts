@@ -211,7 +211,7 @@ hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
 .token.punctuation { color: #24292e; }
-.token.keyword, .token.atrule, .token.important, .token.deleted { color: #d73a49; }
+.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: #d73a49; }
 .token.function, .token.class-name { color: #6f42c1; }
 .token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
 .token.string, .token.char, .token.regex, .token.url { color: #032f62; }
@@ -740,13 +740,20 @@ export interface MarkdownPageInput {
 }
 
 /**
- * Splits a leading YAML frontmatter block off the body. The block is kept
- * verbatim: it is shown as the YAML it is, so nothing here parses keys.
+ * Splits a leading frontmatter block off the body, YAML (---) or TOML (+++).
+ * The block is kept verbatim: it is shown as the source it is, so nothing here
+ * parses keys.
  */
-function splitFrontmatter(source: string): { block: string; body: string } | null {
-  const block = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
+function splitFrontmatter(
+  source: string,
+): { block: string; language: "yaml" | "toml"; body: string } | null {
+  const block = /^(---|\+\+\+)[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)/.exec(source);
   if (!block) return null;
-  return { block: block[0].replace(/\r?\n$/, ""), body: source.slice(block[0].length) };
+  return {
+    block: block[0].replace(/\r?\n$/, ""),
+    language: block[1] === "+++" ? "toml" : "yaml",
+    body: source.slice(block[0].length),
+  };
 }
 
 /**
@@ -765,7 +772,9 @@ export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInpu
   // escapes what it emits and adds nothing but its own token spans, while the
   // URL filter would rewrite a fence that merely prints `href="…"`.
   const body =
-    (meta ? `<pre><code class="language-yaml">${highlight(meta.block, "yaml")}</code></pre>` : "") +
+    (meta
+      ? `<pre><code class="language-${meta.language}">${highlight(meta.block, meta.language)}</code></pre>`
+      : "") +
     highlightFences(
       sanitizeHtml(Bun.markdown.html(raw, { noHtmlBlocks: true, noHtmlSpans: true })),
     );
