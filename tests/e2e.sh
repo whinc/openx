@@ -1891,6 +1891,8 @@ printf '<!doctype html><html><body><h1>static</h1></body></html>' >"$tmp/parity/
 printf '%%PDF-1.4\n%%fake\n' >"$tmp/parity/doc.pdf"
 printf '\211PNG\r\n\032\n' >"$tmp/parity/pic.png"
 printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>\n' >"$tmp/parity/icon.svg"
+# An svg may carry script; the wrapper must keep it out of the page.
+printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="2" height="2"/><script>alert("svg-run")</script></svg>\n' >"$tmp/parity/scripted.svg"
 printf 'RIFF0000' >"$tmp/parity/clip.mp4"
 printf 'PK\003\004' >"$tmp/parity/pack.zip"
 printf 'text under an extension no MIME table names\n' >"$tmp/parity/sample.zzz"
@@ -1952,8 +1954,33 @@ printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png 
 printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
 req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
   && pass "svg content-type" || bad "svg content-type"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-disposition: attachment' \
-  && pass "svg downloads" || bad "svg downloads"
+# an svg navigation gets a wrapper page; the file is referenced as an image, so
+# its scripts do not run and its bytes never reach the document
+p_svg_headers=$(req -D - -o "$tmp/p-svg.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
+printf '%s' "$p_svg_headers" | grep -qi '^content-type: text/html' \
+  && printf '%s' "$p_svg_headers" | grep -qi '^content-disposition: inline' \
+  && pass "svg is a page" || bad "svg is a page" "$(printf '%s' "$p_svg_headers" | grep -iE '^(content-type|content-disposition):')"
+grep -q '<img src="icon.svg"' "$tmp/p-svg.html" \
+  && pass "svg page references the file as an image" || bad "svg page references the file as an image" "$(grep -o '<img[^>]*>' "$tmp/p-svg.html")"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
+  && pass "the svg image request keeps its type" || bad "the svg image request keeps its type"
+# the wrapper's own banner is the page's only script; the file's is left in the file
+req -o "$tmp/p-svg-scripted.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}scripted.svg"
+p_svg_scripts=$(grep -o '<script' "$tmp/p-svg-scripted.html" | wc -l | tr -d ' ')
+if [ "$p_svg_scripts" = "1" ] && grep -q '<script nonce="' "$tmp/p-svg-scripted.html" \
+  && ! grep -q 'svg-run' "$tmp/p-svg-scripted.html"; then
+  pass "a scripted svg runs nothing"
+else
+  bad "a scripted svg runs nothing" "scripts=$p_svg_scripts"
+fi
+p_svg_head=$(req -I -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
+p_svg_get_len=$(wc -c <"$tmp/p-svg.html" | tr -d ' ')
+p_svg_head_len=$(printf '%s' "$p_svg_head" | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tr -d ' ')
+if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && [ "$p_svg_get_len" = "$p_svg_head_len" ]; then
+  pass "svg HEAD matches GET"
+else
+  bad "svg HEAD matches GET" "get=$p_svg_get_len head=$p_svg_head_len"
+fi
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
   && pass "mp4 content-type" || bad "mp4 content-type"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" | grep -qi '^content-disposition: attachment' \

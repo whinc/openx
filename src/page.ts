@@ -177,6 +177,13 @@ p.note { color: #59636e; font-size: 14px; }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
   border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
 #openx-banner button:hover { background: #fffdf0; }
+/* svg wrapper: the file is referenced as an image, so it is centred and fits
+   the viewport instead of scrolling the page */
+figure.svg { display: flex; align-items: center; justify-content: center; margin: 0;
+  padding: 24px; min-height: 60vh; background: #f6f8fa; border: 1px solid #d1d9e0;
+  border-radius: 6px; }
+figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
+p.svg-note { margin: 12px 0 0; color: #59636e; font-size: 13px; }
 `;
 
 export interface PageCspOptions {

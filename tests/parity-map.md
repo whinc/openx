@@ -68,7 +68,7 @@ it.
 | `png content-type` | `png content-type` |  |
 | `png inline` | `png inline` |  |
 | `svg content-type` | `svg content-type` | as a subresource the type is kept |
-| `svg downloads` | `svg downloads` | on a navigation it is an attachment |
+| `svg downloads` | `svg is a page` | a navigation now renders a wrapper page whose only reference to the file is an `<img>`; the download wording is gone |
 | `mp4 content-type` | `mp4 content-type` |  |
 | `mp4 range 206` | `a video range is 206 with the slice length` |  |
 | `md inline` | `md inline` | the generated page also downloads never |

@@ -6,6 +6,7 @@
 import { highlight } from "./highlight.ts";
 import { escapeHtml, generatedPage, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
+import { encodePath } from "./shared.ts";
 
 export interface CodePageInput {
   /** The file's text, read by the caller. */
@@ -164,3 +165,37 @@ function tableBody(rows: string[][]): string {
   return `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>${note}`;
 }
 
+
+export interface SvgPageInput {
+  /** The file name: the title, the heading and the image's alt text. */
+  name: string;
+  nonce: string;
+  /** The entry the document is served under; without it there is no stream. */
+  id?: string;
+  /** The document's path relative to the served root, percent-encoded. */
+  path?: string;
+}
+
+/**
+ * An SVG as a page. The drawing is referenced from an `<img>`, a context where
+ * script does not run, so the file is neither rewritten nor sanitised and a
+ * navigation cannot execute what it carries.
+ */
+export function svgPage({ name, nonce, id, path }: SvgPageInput): string {
+  const reference = escapeHtml(lastSegment(path === undefined || path === "" ? encodePath(name) : path));
+  const body =
+    `<h1 class="path">${escapeHtml(name)}</h1>` +
+    `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
+    '<p class="svg-note">SVG image · shown as an image, so any script inside the file does not run.</p>';
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
+  return generatedPage({ title: name, body, nonce, script });
+}
+
+/**
+ * The file's own relative reference: its last segment, already percent-encoded,
+ * which resolves against the page's own URL without repeating the directories
+ * that URL already carries.
+ */
+function lastSegment(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}

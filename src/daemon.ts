@@ -27,7 +27,7 @@ import {
   pageCsp,
   type LandingKind,
 } from "./page.ts";
-import { codePage, csvPage } from "./viewers.ts";
+import { codePage, csvPage, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
   STATE_FORMAT,
@@ -473,6 +473,9 @@ function serveResource(
       return serveCode(req, headers, entry, file, name, stat.size);
     case "csv":
       return serveCsv(req, headers, entry, file, name, stat.size);
+    case "svg":
+      // The wrapper reads nothing: the browser fetches the image itself.
+      return serveSvg(req, headers, entry, file, name);
   }
 
   headers.set("Content-Type", decision.type);
@@ -631,6 +634,28 @@ function serveCsv(
   return new Response(isHead(req) ? null : html, { status: 200, headers });
 }
 
+/**
+ * An SVG as the wrapper page. The file is not read at all: the page only names
+ * it, and the browser fetches it as an image, so a huge SVG costs this daemon
+ * nothing and renders no script. It is the one renderer without a size cap for
+ * that reason.
+ */
+function serveSvg(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+): Response {
+  const nonce = crypto.randomUUID();
+  const rel = relative(entry.root, file).split(sep).join("/");
+  const html = svgPage({ name, nonce, id: entry.id, path: encodePath(rel) });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  headers.set("Content-Disposition", contentDisposition(true, name));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
 // --- change streams -------------------------------------------------------
 
 function sseHeaders(): Headers {

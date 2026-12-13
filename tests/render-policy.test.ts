@@ -33,14 +33,22 @@ describe("decide", () => {
     });
   });
 
-  test("svg downloads on a navigation but keeps its type as a subresource", () => {
+  test("svg becomes a page on a navigation but keeps its type as a subresource", () => {
     expect(decide({ type: "image/svg+xml", navigation: true, path: "icon.svg" })).toEqual({
-      inline: false,
+      inline: true,
       type: "image/svg+xml",
+      renderer: "svg",
     });
     expect(decide({ type: "image/svg+xml", navigation: false, path: "icon.svg" })).toEqual({
       inline: true,
       type: "image/svg+xml",
+    });
+  });
+
+  test("a subresource keeps the svg type exactly as reported, parameters included", () => {
+    expect(decide({ type: "image/svg+xml; charset=utf-8", navigation: false, path: "i.svg" })).toEqual({
+      inline: true,
+      type: "image/svg+xml; charset=utf-8",
     });
   });
 
