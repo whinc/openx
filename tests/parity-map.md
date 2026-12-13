@@ -72,16 +72,16 @@ it.
 | `mp4 content-type` | `mp4 content-type` |  |
 | `mp4 range 206` | `a video range is 206 with the slice length` |  |
 | `md inline` | `md inline` | the generated page also downloads never |
-| `txt as plain text` | `plain text is text/plain` |  |
+| `txt as plain text` | `plain text is rendered as a page` | the text viewer, not raw text, is now what a navigation returns |
 | `txt inline` | `plain text is inline` |  |
-| `txt body raw` | `text serves its raw bytes` |  |
-| `unknown ext text sniffed` | `unknown ext text sniffed` | `.zzz` has no MIME entry, so the 8 KiB sample decides |
+| `txt body raw` | `the same text URL serves the raw bytes without a navigation` | the bytes are the non-navigation answer now; a navigation gets the page |
+| `unknown ext text sniffed` | `unknown ext text rendered` | `.zzz` has no MIME entry, so the 8 KiB sample decides; the page escapes it |
 | `binary sniff falls back` | `unknown binary is octet-stream` |  |
 | `binary downloads` | `unknown binary downloads` |  |
 | `zip downloads` | `zip downloads` |  |
 | `non-ascii href encoded` | `non-ascii href encoded` | the listing's href, not only the response header |
 | `non-ascii filename header` | `a non-ascii name is percent-encoded in filename*` |  |
-| `css top-level is text` | `css top-level is text` | a navigation on a stylesheet is plain text |
+| `css top-level is text` | `css top-level is a text page` | a navigation on a stylesheet gets the text viewer |
 | `foreign prefix still 404` | `foreign prefix still 404` | a bare path is outside every entry; the origin-wide root is gone |
 | `headerless css keeps type` | `headerless css keeps type` | no `Sec-Fetch-Dest`, `Accept: text/css` |
 | `headerless js keeps type` | `headerless js keeps type` | no `Sec-Fetch-Dest`, `Accept: */*` |
@@ -104,7 +104,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `cookie attributes` | the cookie is `openx_<port>` with `Path=/`, `HttpOnly` and `SameSite=Lax` | `cookie attributes` | `Lax` is required: a cross-site navigation would otherwise land on a 403; the port in the name keeps two daemons apart |
 | `old link invalid after restart` | after `stop` and a restart the old URL is 403 | `an old URL is 403 after a restart` | the token is minted at each start |
 | `root listing 200` | `/d/<id>/?token=` returns the entry's root index | `the root index is html` | the root is now an entry, not the origin |
-| `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `text serves its raw bytes` | there is no watched pid any more; the start budget replaced it |
+| `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
 
 ## Retired (16)

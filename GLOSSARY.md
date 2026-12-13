@@ -52,8 +52,9 @@ served. For a directory entry the two are the same directory; for a file entry t
 path is the file and the served root is its parent. `status` prints it percent-encoded so
 a tab, space or newline in a filename cannot break the line.
 
-**Generated page** — A page openx builds itself: a rendered Markdown page or a directory
-index. Generated pages carry the event stream, the change banner and the keepalive, which
+**Generated page** — A page openx builds itself: a rendered Markdown page, a directory
+index or a code/text viewer page. Generated pages carry the event stream, the change
+banner and the keepalive, which
 is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
 is not a generated page — it is bytes passed through unchanged, so it is a snapshot whose
 URL lives only as long as the idle window.

@@ -6,7 +6,10 @@ import { readdirSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
+import { escapeHtml } from "./html.ts";
 import { canonicalPath, encodePath } from "./shared.ts";
+
+export { escapeHtml } from "./html.ts";
 
 export const FILE_CSP =
   "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
@@ -136,6 +139,18 @@ pre.listing a.dir { color: #0969da; font-weight: 600; }
 pre.listing a:hover { text-decoration: underline; }
 pre.listing .hid { opacity: .55; }
 p.empty { color: #59636e; }
+/* code and text viewer: two pre columns, both never wrapping, so a number
+   stays beside its line however far the code scrolls */
+div.code { display: grid; grid-template-columns: max-content max-content;
+  align-items: start; overflow: auto; border: 1px solid #d1d9e0;
+  border-radius: 6px; background: #f6f8fa; }
+div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
+  padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
+div.code pre.gutter { position: sticky; left: 0; z-index: 1; padding: 12px 10px 12px 14px;
+  text-align: right; color: #8c959f; background: #f6f8fa; border-right: 1px solid #d1d9e0;
+  user-select: none; }
+div.code pre.source { padding: 12px 16px 12px 14px; }
+div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
@@ -171,14 +186,6 @@ export function pageCsp({ nonce, images = false }: PageCspOptions): string {
     "form-action 'none'",
   ].join("; ");
 }
-
-export function escapeHtml(value: string): string {
-  return String(value).replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
-  );
-}
-
 
 export interface StreamScriptInput {
   /** The entry the page belongs to. */

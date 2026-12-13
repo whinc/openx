@@ -137,8 +137,8 @@ case $final in
   200\ http://127.0.0.1:"$port"/*) pass "following one redirect yields the body" ;;
   *) bad "following one redirect yields the body" "$final" ;;
 esac
-[ "$(cat "$tmp/page.out")" = "hello
-world" ] && pass "text serves its raw bytes" || bad "text serves its raw bytes" "$(cat "$tmp/page.out")"
+grep -q 'hello' "$tmp/page.out" && grep -q 'world' "$tmp/page.out" \
+  && pass "a navigation renders the text file as a page" || bad "a navigation renders the text file as a page"
 
 if grep -q "$token" "$tmp/rt/openx.log" 2>/dev/null; then
   bad "log has no token after tokenised requests"
@@ -151,11 +151,17 @@ got=$(code -b "$jar" "$tokenless")
 [ "$got" = "200" ] && pass "the cookie authorises the token-free URL" || bad "the cookie authorises the token-free URL" "got $got"
 
 # --- types ----------------------------------------------------------------
+# A text file is the text viewer's page on a navigation; the same URL without
+# one still serves the file's own bytes, which is the `curl` contract.
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless")
 case $got in
-  "200 text/plain"*) pass "plain text is text/plain" ;;
-  *) bad "plain text is text/plain" "$got" ;;
+  "200 text/html"*) pass "plain text is rendered as a page" ;;
+  *) bad "plain text is rendered as a page" "$got" ;;
 esac
+req -o "$tmp/raw.out" -b "$jar" "$tokenless"
+[ "$(cat "$tmp/raw.out")" = "hello
+world" ] && pass "the same text URL serves the raw bytes without a navigation" \
+  || bad "the same text URL serves the raw bytes without a navigation" "$(cat "$tmp/raw.out")"
 disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
 case $disp in
   inline*) pass "plain text is inline" ;;
@@ -183,6 +189,89 @@ case $got in
   *) bad "html keeps its own type" "$got" ;;
 esac
 grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
+
+# --- code and text pages ---------------------------------------------------
+# A navigation of a source file is the text viewer's page: line numbers, token
+# spans for the extension's grammar and the entry's change stream. The same URL
+# without a navigation keeps the file's bytes and its reported type.
+printf 'const answer: number = 42;\n// note\n' >"$tmp/work/app.ts"
+ts_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" app.ts 2>/dev/null | head -n 1)
+ts_path=${ts_url%%\?*}
+got=$(req -o "$tmp/ts.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$ts_path")
+case $got in
+  "200 text/html"*) pass "a source file is rendered as a page" ;;
+  *) bad "a source file is rendered as a page" "$got" ;;
+esac
+grep -q '<span class="token keyword">const</span>' "$tmp/ts.html" \
+  && pass "the grammar is highlighted on the server" || bad "the grammar is highlighted on the server"
+tr '\n' '|' <"$tmp/ts.html" >"$tmp/ts.flat"
+grep -q 'aria-hidden="true">1|2</pre>' "$tmp/ts.flat" \
+  && pass "every line of the file carries its number" || bad "every line of the file carries its number"
+grep -q 'class="language-typescript"' "$tmp/ts.html" \
+  && pass "the extension names the grammar" || bad "the extension names the grammar"
+grep -q '/__assets/' "$tmp/ts.html" && bad "the code page ships no client bundle" \
+  || pass "the code page ships no client bundle"
+grep -q '__events' "$tmp/ts.html" && pass "the code page carries the change stream" \
+  || bad "the code page carries the change stream"
+raw_type=$(req -o "$tmp/ts.raw" -w '%{content_type}' -b "$jar" "$ts_path")
+case $raw_type in
+  text/javascript*) pass "a non-navigation keeps the reported type" ;;
+  *) bad "a non-navigation keeps the reported type" "$raw_type" ;;
+esac
+cmp -s "$tmp/work/app.ts" "$tmp/ts.raw" && pass "a non-navigation gets the original bytes" \
+  || bad "a non-navigation gets the original bytes"
+code_head=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code} %{content_type}' "$ts_path")
+case $code_head in
+  "200 text/html"*) pass "HEAD on a code page answers the page headers" ;;
+  *) bad "HEAD on a code page answers the page headers" "$code_head" ;;
+esac
+code_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$ts_path")
+code_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$ts_path" \
+  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
+[ "$code_head_len" = "$code_get_len" ] && pass "HEAD reports the code page length" \
+  || bad "HEAD reports the code page length" "head=$code_head_len get=$code_get_len"
+
+# an extension nothing claims is escaped text with numbers and no grammar
+printf 'plain <b>text</b>\n' >"$tmp/work/sample.zzz"
+zzz_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" sample.zzz 2>/dev/null | head -n 1)
+zzz_path=${zzz_url%%\?*}
+req -o "$tmp/zzz.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$zzz_path"
+grep -q '&lt;b&gt;text&lt;/b&gt;' "$tmp/zzz.html" && pass "an unknown extension is escaped text" \
+  || bad "an unknown extension is escaped text"
+grep -q 'class="language-' "$tmp/zzz.html" && bad "an unknown extension has no grammar" \
+  || pass "an unknown extension has no grammar"
+grep -q 'aria-hidden="true">1</pre>' "$tmp/zzz.html" && pass "an unknown extension still has a line number" \
+  || bad "an unknown extension still has a line number"
+
+# a diff extension keeps the added and removed lines visible
+printf -- '--- a\n+++ b\n-old\n+new\n' >"$tmp/work/change.diff"
+diff_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" change.diff 2>/dev/null | head -n 1)
+diff_path=${diff_url%%\?*}
+req -o "$tmp/diff.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$diff_path"
+grep -q 'token inserted-sign' "$tmp/diff.html" && pass "a diff marks the added line" \
+  || bad "a diff marks the added line"
+
+# an empty file says so rather than showing a blank page
+: >"$tmp/work/empty.log"
+empty_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" empty.log 2>/dev/null | head -n 1)
+empty_path=${empty_url%%\?*}
+got=$(req -o "$tmp/empty.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$empty_path")
+case $got in
+  "200 text/html"*) pass "an empty file is still a page" ;;
+  *) bad "an empty file is still a page" "$got" ;;
+esac
+grep -q 'This file is empty.' "$tmp/empty.html" && pass "an empty file says it is empty" \
+  || bad "an empty file says it is empty"
+
+# a file past the cap keeps its bytes instead of rendering, and is not an error
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.txt"
+big_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.txt 2>/dev/null | head -n 1)
+big_path=${big_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_path")
+case $got in
+  "200 text/plain"*) pass "a file past the render limit is served as text" ;;
+  *) bad "a file past the render limit is served as text" "$got" ;;
+esac
 
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
@@ -479,9 +568,11 @@ esac
 grep -q '<h1>Deep</h1>' "$tmp/regdeep.out" && pass "the reused markdown body is the document" || bad "the reused markdown body is the document"
 got=$(req -o "$tmp/regother.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")
 case $got in
-  "200 text/plain"*) pass "a reused text path keeps its type" ;;
-  *) bad "a reused text path keeps its type" "$got" ;;
+  "200 text/html"*) pass "a reused text path is rendered, not downloaded" ;;
+  *) bad "a reused text path is rendered, not downloaded" "$got" ;;
 esac
+grep -q 'aria-hidden="true">1</pre>' "$tmp/regother.out" && pass "a reused text path keeps line numbers" \
+  || bad "a reused text path keeps line numbers"
 
 # a filename with a space, a # and a % survives the status line
 odd_url=$(cli_reg "odd #1%.txt")
@@ -1651,8 +1742,12 @@ else
   [ "$lan_bind" = "0.0.0.0" ] && pass "--lan records the wildcard bind" || bad "--lan records the wildcard bind" "$lan_bind"
   lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$lan_url")
   [ "$lan_code" = "200" ] && pass "the LAN URL serves through the interface" || bad "the LAN URL serves through the interface" "got $lan_code"
-  [ "$(cat "$tmp/lan.body")" = "hello
-world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves the file bytes" "$(cat "$tmp/lan.body")"
+  grep -q 'hello' "$tmp/lan.body" && grep -q 'world' "$tmp/lan.body" \
+    && pass "the LAN URL serves the rendered page" || bad "the LAN URL serves the rendered page"
+  req -b "$tmp/lan.jar" -o "$tmp/lan.raw" "${lan_url%%\?*}"
+  [ "$(cat "$tmp/lan.raw")" = "hello
+world" ] && pass "the LAN URL serves the file bytes without a navigation" \
+    || bad "the LAN URL serves the file bytes without a navigation" "$(cat "$tmp/lan.raw")"
 
   # A later registration inherits the listener and is told so.
   lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open page.html 2>"$tmp/lan2.err")
@@ -1757,17 +1852,17 @@ p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar"
 p_want_csp="script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'"
 printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp" && pass "inline html csp" || bad "inline html csp" "$(printf '%s' "$p_html_headers" | grep -i content-security-policy)"
 
-# a stylesheet: a subresource keeps its type, a navigation is plain text
+# a stylesheet: a subresource keeps its type, a navigation is a text page
 [ "$(code -b "$p_jar" "${p_dir_path}style.css")" = "200" ] && pass "subresource via cookie" || bad "subresource via cookie"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: style' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
   && pass "css subresource untouched" || bad "css subresource untouched"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
-  && pass "css top-level is text" || bad "css top-level is text"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
+  && pass "css top-level is a text page" || bad "css top-level is a text page"
 req -D - -o /dev/null -H 'Accept: text/css,*/*;q=0.1' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
   && pass "headerless css keeps type" || bad "headerless css keeps type"
 req -D - -o /dev/null -H 'Accept: */*' -b "$p_jar" "${p_dir_path}app.js" | grep -qi '^content-type: text/javascript' \
   && pass "headerless js keeps type" || bad "headerless js keeps type"
-req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
+req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
   && pass "html accept is a navigation" || bad "html accept is a navigation"
 
 # the type table, navigation by navigation
@@ -1787,9 +1882,13 @@ req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}cl
   && pass "mp4 content-type" || bad "mp4 content-type"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" | grep -qi '^content-disposition: attachment' \
   && pass "zip downloads" || bad "zip downloads"
+# text sniffing: a navigation lands on the text viewer, and the same URL
+# without one keeps the octet-stream the file reports
 p_sniff=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sample.zzz" | tr -d '\r')
-printf '%s' "$p_sniff" | grep -qi '^content-type: text/plain' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
-  && pass "unknown ext text sniffed" || bad "unknown ext text sniffed" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
+printf '%s' "$p_sniff" | grep -qi '^content-type: text/html' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
+  && pass "unknown ext text rendered" || bad "unknown ext text rendered" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
+req -D - -o /dev/null -b "$p_jar" "${p_dir_path}sample.zzz" | grep -qi '^content-type: application/octet-stream' \
+  && pass "unknown ext text keeps its type without a navigation" || bad "unknown ext text keeps its type without a navigation"
 
 # a listing: modes, children by type, an empty directory, one non-ASCII href
 p_list=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "$p_dir_path")

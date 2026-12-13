@@ -27,7 +27,8 @@ import {
   pageCsp,
   type LandingKind,
 } from "./page.ts";
-import { decide, isMarkdownPath, needsSample } from "./render-policy.ts";
+import { codePage } from "./viewers.ts";
+import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
   STATE_FORMAT,
   readPersistedState,
@@ -130,6 +131,11 @@ const SAMPLE_BYTES = 8192;
  * this size the document is served as plain text instead, which streams.
  */
 const MARKDOWN_RENDER_LIMIT = 4 * 1024 * 1024;
+/**
+ * A code page is highlighted in one pass as well, with the same reason and the
+ * same fallback: past this size the file is served as text, which streams.
+ */
+const CODE_RENDER_LIMIT = 4 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
@@ -445,13 +451,22 @@ function serveResource(
   if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, stat.size);
 
   const reported = Bun.file(file).type || "";
-  const decision = navigation
+  const decision: Decision = navigation
     ? decide({
         type: reported,
         navigation: true,
+        path: file,
         sample: needsSample(reported) ? readSample(file) : undefined,
       })
     : { inline: true, type: reported || "application/octet-stream" };
+
+  // A navigation may be handed to a page renderer. Anything else keeps the
+  // file's own bytes and type, which is what `curl` and every subresource
+  // expect; one case per renderer is the whole routing seam.
+  switch (decision.renderer) {
+    case "code":
+      return serveCode(req, headers, entry, file, name, stat.size);
+  }
 
   headers.set("Content-Type", decision.type);
   headers.set("Content-Disposition", contentDisposition(decision.inline, name));
@@ -511,13 +526,7 @@ function serveMarkdown(
 ): Response {
   // A document past the render limit keeps its bytes but loses the rendered
   // page: reading and parsing it here would stall every other request.
-  if (size > MARKDOWN_RENDER_LIMIT) {
-    headers.set("Content-Type", "text/plain; charset=utf-8");
-    headers.set("Content-Disposition", contentDisposition(true, name));
-    headers.set("Content-Length", String(size));
-    headers.set("Accept-Ranges", "bytes");
-    return new Response(isHead(req) ? null : Bun.file(file), { status: 200, headers });
-  }
+  if (size > MARKDOWN_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
   // The stream compares event paths against this one, so it is encoded the
   // same way the daemon encodes the paths it sends.
@@ -531,6 +540,54 @@ function serveMarkdown(
   });
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce, images: true }));
+  headers.set("Content-Disposition", contentDisposition(true, name));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
+
+/**
+ * The fallback every renderer uses past its cap: the file's own bytes, typed as
+ * text and streamed, which is exactly what the URL returned before the page
+ * existed. Never an error status.
+ */
+function servePlain(
+  req: Request,
+  headers: Headers,
+  file: string,
+  name: string,
+  size: number,
+): Response {
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set("Content-Disposition", contentDisposition(true, name));
+  headers.set("Content-Length", String(size));
+  headers.set("Accept-Ranges", "bytes");
+  return new Response(isHead(req) ? null : Bun.file(file), { status: 200, headers });
+}
+
+/**
+ * A source or text file as the text viewer's page. The page is generated whole,
+ * so it answers HEAD like GET; the page itself says when the file is empty.
+ */
+function serveCode(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  size: number,
+): Response {
+  if (size > CODE_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  const nonce = crypto.randomUUID();
+  const rel = relative(entry.root, file).split(sep).join("/");
+  const html = codePage({
+    source: readFileSync(file, "utf8"),
+    name,
+    nonce,
+    id: entry.id,
+    path: encodePath(rel),
+  });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
   headers.set("Content-Disposition", contentDisposition(true, name));
   headers.set("Content-Length", String(Buffer.byteLength(html)));
   return new Response(isHead(req) ? null : html, { status: 200, headers });

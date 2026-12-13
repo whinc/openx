@@ -2,9 +2,17 @@
 // decides whether the request is a navigation, this module only classifies.
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
+/** A renderer a navigation may be handed to; the daemon routes on this name. */
+export type Renderer = "code";
+
 export interface Decision {
   inline: boolean;
   type: string;
+  /**
+   * The page the daemon builds instead of serving the bytes. Only a navigation
+   * ever carries one; a subresource and `curl` keep the file's own response.
+   */
+  renderer?: Renderer;
 }
 
 export interface DecisionInput {
@@ -12,6 +20,8 @@ export interface DecisionInput {
   type: string;
   /** Only a top-level navigation gets the human-facing policy. */
   navigation: boolean;
+  /** The path as served, whose extension chooses the renderer and its grammar. */
+  path: string;
   /** The first 8 KiB, supplied only when the type is empty or octet-stream. */
   sample?: Uint8Array;
 }
@@ -29,6 +39,82 @@ export function isMarkdownPath(path: string): boolean {
 
 const PLAIN = "text/plain; charset=utf-8";
 const OCTET = "application/octet-stream";
+
+/**
+ * Extension → Prism grammar. This is the only place a file type is turned into
+ * a language: the text viewer asks this, so the list and the highlighting can
+ * never disagree. A format that needs its own page claims its extensions in
+ * `rendererFor` below, ahead of the text fallback.
+ */
+const CODE_LANGUAGES: Record<string, string> = {
+  ts: "typescript",
+  tsx: "tsx",
+  mts: "typescript",
+  cts: "typescript",
+  js: "javascript",
+  jsx: "jsx",
+  mjs: "javascript",
+  cjs: "javascript",
+  py: "python",
+  rb: "ruby",
+  go: "go",
+  rs: "rust",
+  java: "java",
+  kt: "kotlin",
+  c: "c",
+  h: "c",
+  cc: "cpp",
+  cpp: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  php: "php",
+  json: "json",
+  jsonc: "json",
+  json5: "json5",
+  yaml: "yaml",
+  yml: "yaml",
+  toml: "toml",
+  ini: "ini",
+  conf: "ini",
+  env: "bash",
+  sql: "sql",
+  sh: "bash",
+  bash: "bash",
+  zsh: "bash",
+  fish: "bash",
+  log: "log",
+  diff: "diff",
+  patch: "diff",
+  css: "css",
+  scss: "scss",
+  less: "less",
+  xml: "markup",
+  proto: "protobuf",
+  graphql: "graphql",
+  mk: "makefile",
+};
+
+/** The extension lowercased, or "" for a name with none (a dotfile has none). */
+function extensionOf(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+/** The Prism grammar for a path, or null when there is nothing to highlight. */
+export function codeLanguage(path: string): string | null {
+  return CODE_LANGUAGES[extensionOf(path)] ?? null;
+}
+
+/**
+ * The renderer a path's extension claims, or null when none does. One line per
+ * renderer is the whole seam: a later page adds its extensions here and the
+ * daemon's routing table grows by one case. The text viewer is not listed,
+ * because it is also what an unclaimed text file falls back to.
+ */
+export function rendererFor(path: string): Renderer | null {
+  return codeLanguage(path) === null ? null : "code";
+}
 
 /**
  * The type without its parameters, lowercased: what the table compares. The
@@ -62,7 +148,17 @@ export function isTextSample(sample: Uint8Array): boolean {
   return false;
 }
 
-export function decide({ type, navigation, sample }: DecisionInput): Decision {
+/**
+ * Everything that is text on a navigation opens in the text viewer: a claimed
+ * extension keeps its grammar, an unclaimed one gets line numbers and escaped
+ * text. Off a navigation the decision is bytes only, so no renderer is chosen.
+ */
+function textDecision(navigation: boolean, path: string): Decision {
+  if (!navigation) return { inline: true, type: PLAIN };
+  return { inline: true, type: PLAIN, renderer: rendererFor(path) ?? "code" };
+}
+
+export function decide({ type, navigation, path, sample }: DecisionInput): Decision {
   // Bun appends ";charset=utf-8" to text types, so compare the bare type and
   // hand the original string back for the header.
   const bare = normalizeType(type);
@@ -74,10 +170,10 @@ export function decide({ type, navigation, sample }: DecisionInput): Decision {
     return { inline: true, type };
   }
   if (bare === "application/pdf") return { inline: true, type };
-  if (bare.startsWith("text/") || TEXT_APPLICATION.test(bare)) return { inline: true, type: PLAIN };
+  if (bare.startsWith("text/") || TEXT_APPLICATION.test(bare)) return textDecision(navigation, path);
   if (!bare || bare === OCTET) {
     return isTextSample(sample ?? new Uint8Array())
-      ? { inline: true, type: PLAIN }
+      ? textDecision(navigation, path)
       : { inline: false, type: OCTET };
   }
   return { inline: false, type };
