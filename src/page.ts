@@ -62,8 +62,35 @@ export function safeUrl(attr: string, raw: string): string {
 const URL_ATTRIBUTE =
   /\b(href|src|action|formaction|poster|background|xlink:href)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
+/**
+ * Elements that execute code or embed another document. A page built here
+ * never needs one, and an output that carries one is not trusted markup: the
+ * whole element goes, body included.
+ */
+const ACTIVE_ELEMENTS = ["script", "iframe", "object", "embed", "applet", "frame", "frameset"];
+
+/**
+ * An event handler attribute runs code on a DOM event. The value may be quoted
+ * or bare, and a parser also reads `/onerror=` as an attribute, so the slash
+ * counts as a separator beside whitespace.
+ */
+const EVENT_ATTRIBUTE = /[\s\/]on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+
+function stripActive(html: string): string {
+  let out = html;
+  for (const tag of ACTIVE_ELEMENTS) {
+    // The pair first: a script's body is not markup and goes with its tags.
+    out = out.replace(new RegExp("<" + tag + "\\b[^>]*>[\\s\\S]*?<\\/" + tag + "\\s*>", "gi"), "");
+    // An unclosed one runs to the end: everything after it was its body.
+    out = out.replace(new RegExp("<" + tag + "\\b[\\s\\S]*$", "i"), "");
+    // Whatever is left is a stray close tag.
+    out = out.replace(new RegExp("<\\/?" + tag + "\\b[^>]*>", "gi"), "");
+  }
+  return out.replace(EVENT_ATTRIBUTE, "");
+}
+
 export function sanitizeHtml(html: string): string {
-  return html.replace(
+  return stripActive(html).replace(
     URL_ATTRIBUTE,
     (
       _match: string,
@@ -184,6 +211,20 @@ figure.svg { display: flex; align-items: center; justify-content: center; margin
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 p.svg-note { margin: 12px 0 0; color: #59636e; font-size: 13px; }
+/* notebook: one block per cell, its outputs framed so a long one stays bounded.
+   The cell classes are prefixed so they cannot collide with the code viewer. */
+div.cell { margin: 0 0 18px; }
+div.cell.cell-code pre.source { margin: 0; }
+div.cell pre.output { margin: 8px 0 0; }
+div.cell pre.output.stream.stderr, div.cell pre.output.error { color: #a40e26; }
+div.cell pre.output.error { background: #fff5f5; border-color: #f0c0c4; }
+div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid #d1d9e0;
+  border-radius: 6px; overflow: auto; }
+div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid #d1d9e0;
+  border-radius: 6px; }
+div.cell details.fold { margin: 8px 0 0; }
+div.cell details.fold > summary { color: #59636e; font-size: 13px; cursor: pointer; }
+div.cell details.fold > summary:hover { color: #24292e; }
 `;
 
 export interface PageCspOptions {
@@ -967,4 +1008,3 @@ export function landingPage({ kind, nonce, path }: LandingPageInput): string {
   ].join("");
   return generatedPage({ title: "openx", body, nonce });
 }
-

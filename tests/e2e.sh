@@ -347,6 +347,79 @@ case $got in
   *) bad "a csv past the render limit is served as text" "$got" ;;
 esac
 
+# --- notebook pages -------------------------------------------------------
+# A navigation of a .ipynb is the notebook page: the stored cells in the order
+# they were written, the code highlighted and the outputs inline. The same URL
+# without a navigation still returns the JSON bytes, which the scripts read.
+cat >"$tmp/work/analysis.ipynb" <<'NB'
+{"cells":[
+ {"cell_type":"markdown","metadata":{},"source":["# Notebook heading\n","\n","Markdown *body*.\n"]},
+ {"cell_type":"code","execution_count":1,"metadata":{},"outputs":[
+  {"output_type":"stream","name":"stdout","text":["hello from the cell\n"]},
+  {"output_type":"execute_result","execution_count":1,"metadata":{},"data":{"text/plain":["42"]}},
+  {"output_type":"display_data","metadata":{},"data":{"image/png":"iVBORw0KGgo=","text/plain":["<Figure>"]}},
+  {"output_type":"error","ename":"ValueError","evalue":"boom","traceback":["ValueError: boom"]}
+ ],"source":["print('hi')\n"]},
+ {"cell_type":"raw","metadata":{},"source":["raw text <b>here</b>\n"]}
+],"metadata":{"language_info":{"name":"python"}},"nbformat":4,"nbformat_minor":5}
+NB
+nb_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" analysis.ipynb 2>/dev/null | head -n 1)
+nb_path=${nb_url%%\?*}
+got=$(req -o "$tmp/nb.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$nb_path")
+case $got in
+  "200 text/html"*) pass "a notebook is rendered as a page" ;;
+  *) bad "a notebook is rendered as a page" "$got" ;;
+esac
+tr '\n' '|' <"$tmp/nb.html" >"$tmp/nb.flat"
+grep -q '<h1>Notebook heading</h1>' "$tmp/nb.html" && pass "a markdown cell is rendered" \
+  || bad "a markdown cell is rendered"
+grep -q 'class="language-python"' "$tmp/nb.html" && pass "a code cell is highlighted in python" \
+  || bad "a code cell is highlighted in python"
+grep -q 'hello from the cell' "$tmp/nb.html" && pass "a stream output is shown" \
+  || bad "a stream output is shown"
+grep -q '<pre class="output">42</pre>' "$tmp/nb.html" && pass "a text result is shown" \
+  || bad "a text result is shown"
+grep -q 'src="data:image/png;base64,iVBORw0KGgo="' "$tmp/nb.html" && pass "a png is inlined" \
+  || bad "a png is inlined"
+grep -q 'ValueError: boom' "$tmp/nb.html" && pass "an error output is shown" \
+  || bad "an error output is shown"
+grep -q 'raw text &lt;b&gt;here&lt;/b&gt;' "$tmp/nb.html" && pass "a raw cell is escaped text" \
+  || bad "a raw cell is escaped text"
+grep -q 'Notebook heading.*Markdown .*<pre class="source">' "$tmp/nb.flat" \
+  && pass "the cells keep the order they were written in" \
+  || bad "the cells keep the order they were written in"
+grep -q '/__assets/' "$tmp/nb.html" && bad "the notebook page ships no client bundle" \
+  || pass "the notebook page ships no client bundle"
+grep -q '__events' "$tmp/nb.html" && pass "the notebook page carries the change stream" \
+  || bad "the notebook page carries the change stream"
+raw_nb_type=$(req -o "$tmp/nb.raw" -w '%{content_type}' -b "$jar" "$nb_path")
+case $raw_nb_type in
+  application/octet-stream*|application/json*) pass "a non-navigation keeps the notebook's own type" ;;
+  *) bad "a non-navigation keeps the notebook's own type" "$raw_nb_type" ;;
+esac
+cmp -s "$tmp/work/analysis.ipynb" "$tmp/nb.raw" && pass "a non-navigation gets the notebook's raw json" \
+  || bad "a non-navigation gets the notebook's raw json"
+nb_head=$(req -I -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$nb_path")
+case $nb_head in
+  "200 text/html"*) pass "HEAD on a notebook answers the page headers" ;;
+  *) bad "HEAD on a notebook answers the page headers" "$nb_head" ;;
+esac
+nb_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$nb_path")
+nb_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$nb_path" \
+  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
+[ "$nb_head_len" = "$nb_get_len" ] && pass "HEAD reports the notebook page length" \
+  || bad "HEAD reports the notebook page length" "head=$nb_head_len get=$nb_get_len"
+
+# a notebook past the cap keeps its bytes instead of rendering, and is no error
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/huge.ipynb"
+huge_nb_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" huge.ipynb 2>/dev/null | head -n 1)
+huge_nb_path=${huge_nb_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_nb_path")
+case $got in
+  "200 text/plain"*) pass "a notebook past the render limit is served as text" ;;
+  *) bad "a notebook past the render limit is served as text" "$got" ;;
+esac
+
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
 md_path=$(printf '%s' "$md_url" | cut -d'?' -f1)

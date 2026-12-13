@@ -78,6 +78,15 @@ describe("sanitizeHtml", () => {
     );
   });
 
+test("script elements and event handler attributes never survive", () => {
+    const html =
+      '<p onclick="steal()">a</p><script>alert(1)</script><img src="https://x/i.png" onerror=alert(2)><iframe src="https://x">frame</iframe>';
+    expect(sanitizeHtml(html)).toBe('<p>a</p><img src="https://x/i.png">');
+  });
+
+  test("an unclosed script takes its body with it rather than leaving it as text", () => {
+    expect(sanitizeHtml("<div>a</div><script>alert(1)")).toBe("<div>a</div>");
+  });
   test("a quote style or an attribute the parser could emit is filtered too", () => {
     const html =
       "<img src='javascript:alert(1)'><a href=javascript:x>y</a><image xlink:href=\"javascript:z\" poster='javascript:p' background=\"javascript:q\">";

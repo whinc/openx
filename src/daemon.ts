@@ -27,7 +27,7 @@ import {
   pageCsp,
   type LandingKind,
 } from "./page.ts";
-import { codePage, csvPage, svgPage } from "./viewers.ts";
+import { codePage, csvPage, notebookPage, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
   STATE_FORMAT,
@@ -141,6 +141,11 @@ const CODE_RENDER_LIMIT = 4 * 1024 * 1024;
  * is served as text, which streams, rather than as a table of unknown width.
  */
 const CSV_RENDER_LIMIT = 4 * 1024 * 1024;
+/**
+ * A notebook is parsed and rendered in one pass as well; past this size the
+ * stored JSON is served as text instead of a page.
+ */
+const NOTEBOOK_RENDER_LIMIT = 4 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
@@ -476,6 +481,8 @@ function serveResource(
     case "svg":
       // The wrapper reads nothing: the browser fetches the image itself.
       return serveSvg(req, headers, entry, file, name);
+    case "notebook":
+      return serveNotebook(req, headers, entry, file, name, stat.size);
   }
 
   headers.set("Content-Type", decision.type);
@@ -650,6 +657,36 @@ function serveSvg(
   const nonce = crypto.randomUUID();
   const rel = relative(entry.root, file).split(sep).join("/");
   const html = svgPage({ name, nonce, id: entry.id, path: encodePath(rel) });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  headers.set("Content-Disposition", contentDisposition(true, name));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
+
+/**
+ * A notebook as the notebook page: the stored cells and outputs in the order
+ * they were written. Nothing is executed, so this is a read and a render like
+ * any other page, with the same cap and the same fallback.
+ */
+function serveNotebook(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  size: number,
+): Response {
+  if (size > NOTEBOOK_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  const nonce = crypto.randomUUID();
+  const rel = relative(entry.root, file).split(sep).join("/");
+  const html = notebookPage({
+    source: readFileSync(file, "utf8"),
+    name,
+    nonce,
+    id: entry.id,
+    path: encodePath(rel),
+  });
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce }));
   headers.set("Content-Disposition", contentDisposition(true, name));

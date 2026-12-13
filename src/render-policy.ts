@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code" | "csv" | "svg";
+export type Renderer = "code" | "csv" | "svg" | "notebook";
 
 export interface Decision {
   inline: boolean;
@@ -118,6 +118,9 @@ export function rendererFor(path: string): Renderer | null {
   // and a csv read as text would lose the structure the table page exists for.
   const extension = extensionOf(path);
   if (extension === "csv" || extension === "tsv") return "csv";
+  // A notebook is JSON by container but a document by content: it claims its
+  // extension ahead of the text viewer, which would otherwise show the raw JSON.
+  if (extension === "ipynb") return "notebook";
   return codeLanguage(path) === null ? null : "code";
 }
 
