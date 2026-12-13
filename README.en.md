@@ -19,19 +19,21 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 
 ## What it opens
 
-| Kind | Formats | What you get |
-| --- | --- | --- |
-| Markdown | `.md` `.markdown` | A rendered page: headings, tables, highlighted code, mermaid diagrams |
-| Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level |
-| Web page | `.html` | Served as HTML, its own scripts run, so single-file reports and charts work |
-| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place |
-| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run |
-| PDF | `.pdf` | The browser's built-in viewer |
-| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place |
-| Table | `.csv` `.tsv` | A table with the first row as the header, quotes and in-cell newlines kept intact; says how many rows it left out |
-| Notebook | `.ipynb` | Cells in the order they were written: code, Markdown and the outputs already stored, long ones folded |
-| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; an unknown extension is plain text, never a download |
-| Everything else | zip, binaries, Office documents | Downloaded |
+| Kind | Formats | What you get | Looks like |
+| --- | --- | --- | --- |
+| Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | ![A rendered Markdown page](examples/screenshots/markdown.png) |
+| Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level | ![A directory index](examples/screenshots/directory.png) |
+| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | ![A single-file HTML report](examples/screenshots/html.png) |
+| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | ![An image](examples/screenshots/image.png) |
+| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | ![An SVG wrapper page](examples/screenshots/svg.png) |
+| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | ![A PDF page](examples/screenshots/pdf.png) |
+| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | ![A video player](examples/screenshots/media.png) |
+| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; says how many rows it left out | ![A CSV table](examples/screenshots/table.png) |
+| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | ![A notebook page](examples/screenshots/notebook.png) |
+| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | ![A code page](examples/screenshots/code.png) |
+| Everything else | zip, binaries, Office documents | Downloaded | — |
+
+The screenshots are the samples in this repository: `openx examples/` opens the directory, and each file in it is a fixture you can also use as a reference after a change.
 
 ## Install
 
@@ -63,6 +65,7 @@ openx docs/ chart.png      # one URL per path, in argument order; only the first
 openx --lan report.md      # print the LAN address a phone can open
 openx --no-open report.md  # print the URL only
 openx --idle 0 report.md   # keep the daemon up for a long read
+openx examples/            # the repository's samples, one file per supported type
 ```
 
 stdout carries nothing but URLs, one per line, so it feeds a script directly; warnings go to stderr.

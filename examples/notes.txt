@@ -1,0 +1,6 @@
+Plain text has no grammar, so it only gets line numbers.
+Second line.
+Third line.
+
+A long line follows, to show that the viewer scrolls sideways instead of wrapping:
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -15,19 +15,21 @@ http://127.0.0.1:8087/f/7p4wq8ze/dashboard.html?token=…
 
 ## 支持的文件
 
-| 类型 | 格式 | 打开后 |
-| --- | --- | --- |
-| Markdown | `.md` `.markdown` | 渲染成页面：标题、表格、代码高亮、mermaid 图 |
-| 目录 | 任意目录 | `ls -al` 风格列表，含权限、大小、修改时间，可逐层进入 |
-| 网页 | `.html` | 按网页打开，自带的脚本照常执行，所以单文件报告和图表能用 |
-| 图片 | `.png` `.jpg` `.gif` `.webp` `.avif` | 就地显示 |
-| 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 |
-| PDF | `.pdf` | 浏览器内置阅读器 |
-| 音视频 | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | 播放器直接播放 |
-| 表格 | `.csv` `.tsv` | 首行作表头的表格，引号与单元格内换行都按原样；行太多时注明省略了多少行 |
-| Notebook | `.ipynb` | 按单元格顺序显示代码、Markdown 与已保存的输出，长输出折叠 |
-| 代码与文本 | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 带行号与语法高亮；不认识的扩展名按纯文本显示，不会被下载 |
-| 其他 | zip、二进制、Office 文档 | 下载 |
+| 类型 | 格式 | 打开后 | 效果 |
+| --- | --- | --- | --- |
+| Markdown | `.md` `.markdown` | 渲染成页面：标题、表格、代码高亮（服务端完成）、mermaid 图 | ![Markdown 渲染页](examples/screenshots/markdown.png) |
+| 目录 | 任意目录 | `ls -al` 风格列表，含权限、大小、修改时间，可逐层进入 | ![目录索引页](examples/screenshots/directory.png) |
+| 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用 | ![单文件 HTML 报告](examples/screenshots/html.png) |
+| 图片 | `.png` `.jpg` `.gif` `.webp` `.avif` | 就地显示，浏览器自己的图片视图 | ![图片](examples/screenshots/image.png) |
+| 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 | ![SVG 包装页](examples/screenshots/svg.png) |
+| PDF | `.pdf` | 浏览器内置阅读器，可翻页与缩放 | ![PDF 阅读](examples/screenshots/pdf.png) |
+| 音视频 | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | 播放器直接播放，可拖动进度 | ![视频播放](examples/screenshots/media.png) |
+| 表格 | `.csv` `.tsv` | 首行作表头，表头吸顶；引号、引号内换行按原样；行太多时注明省略了多少行 | ![CSV 表格](examples/screenshots/table.png) |
+| Notebook | `.ipynb` | 按单元格顺序显示 Markdown、代码与已保存的输出：图片内联、错误标红、长输出折叠 | ![Notebook 页](examples/screenshots/notebook.png) |
+| 代码与文本 | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 带行号与语法高亮；diff 有增删配色；不认识的扩展名按纯文本显示，不会被下载 | ![代码页](examples/screenshots/code.png) |
+| 其他 | zip、二进制、Office 文档 | 下载 | — |
+
+表格里的截图就是仓库自带的样例：`openx examples/` 打开整个目录，逐条点进去看即可，也可以把它们当作改完之后的回归参照。
 
 ## 安装
 
@@ -55,6 +57,7 @@ openx docs/ chart.png      # 每个路径一条 URL，按参数顺序，浏览�
 openx --lan report.md      # 打印局域网地址，手机扫过去的链接就能看
 openx --no-open report.md  # 只打印 URL，不打开浏览器
 openx --idle 0 report.md   # 守护进程不自动退出，适合长时间阅读
+openx examples/            # 仓库自带的样例，每种支持的类型各一个文件
 ```
 
 stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到 stderr。
