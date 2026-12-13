@@ -39,8 +39,12 @@ export function treeOptions(paths: string[], unloaded: string[], expanded: strin
   };
 }
 
-function Pane({ pane }: { pane: PaneView | null }): ReactElement {
-  if (pane === null) return <p className="empty">Select a file in the tree to open it here.</p>;
+function Pane({ pane, empty }: { pane: PaneView | null; empty: boolean }): ReactElement {
+  if (pane === null) {
+    return (
+      <p className="empty">{empty ? "This directory is empty." : "Select a file in the tree to open it here."}</p>
+    );
+  }
   const body =
     pane.kind === "html" ? (
       <div dangerouslySetInnerHTML={{ __html: pane.content }} />
@@ -91,14 +95,10 @@ function Page({ treeHtml, empty, crumbs, pane }: PageProps): ReactElement {
             </span>
           ))}
         </nav>
-        {empty ? (
-          <p className="empty">This directory is empty.</p>
-        ) : (
-          <div className="tree-host" dangerouslySetInnerHTML={{ __html: treeHtml }} />
-        )}
+        {empty ? null : <div className="tree-host" dangerouslySetInnerHTML={{ __html: treeHtml }} />}
       </aside>
       <section className={`pane${pane?.kind === "frame" ? " frame" : ""}`}>
-        <Pane pane={pane} />
+        <Pane pane={pane} empty={empty} />
       </section>
     </div>
   );

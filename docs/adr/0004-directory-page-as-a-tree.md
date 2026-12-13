@@ -39,7 +39,8 @@ bundle that hydrates only the tree.
   referenced by URL, and a pdf or a served html is framed from the same origin.
 - `src/client/directory.ts` is the only client code: it hydrates the model into the
   preloaded markup, loads a folder's children on expand, and turns a file selection into the
-  page's URL. It builds to `assets/directory.js` (283,485 bytes minified), produced by
+  page's URL. It builds to `assets/directory.js` (about 280 KB minified; the exact
+  bytes are in `src/assets.generated.ts`), produced by
   `scripts/vendor-assets.ts` from the working tree and checked by rebuilding it.
 - `treePath()` validates the `?file=` value the way a request path is validated: decoded
   once by the URL parser, refused if any segment is `.` or `..`, then realpath'd and required
@@ -49,7 +50,7 @@ bundle that hydrates only the tree.
 
 - The first paint is still server HTML: the split layout, the tree rows and the file's
   rendered content are in the response, and a reader with JavaScript off still sees them.
-- The directory page now ships a 283 KB script (82 KB gzipped) and its markup carries the
+- The directory page now ships a 280 KB script (82 KB gzipped) and its markup carries the
   tree's icon sprite, about 90 KB of inline SVG, on every directory page. The
   `pierre-trees-minimal` resolution condition would omit the artwork; it is left for a pass
   that needs the bytes back.
