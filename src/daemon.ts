@@ -752,8 +752,43 @@ function redirect(url: URL, headers: Headers): Response {
 
 // --- IPC ------------------------------------------------------------------
 
+interface IpcPeer {
+  buffer: string;
+  attached?: boolean;
+  /** Reply bytes that did not fit the socket buffer; drained on the next write. */
+  outbox: Uint8Array;
+}
+
+/**
+ * Bun's socket write is non-blocking and takes only what fits, returning how
+ * many bytes it took. A reply bigger than the send buffer — a status over a
+ * large registry — has to be finished when the socket drains; writing it once
+ * loses the tail and leaves the caller waiting out its timeout.
+ */
+function sendReply(socket: Bun.Socket<IpcPeer>, text: string): void {
+  const bytes = Buffer.from(text);
+  socket.data.outbox =
+    socket.data.outbox.length > 0 ? Buffer.concat([socket.data.outbox, bytes]) : bytes;
+  flushReplies(socket);
+}
+
+function flushReplies(socket: Bun.Socket<IpcPeer>): void {
+  const pending = socket.data.outbox;
+  let sent = 0;
+  while (sent < pending.length) {
+    const written = socket.write(pending.subarray(sent));
+    // -1 means the peer is gone; 0 means a full buffer and a write on drain.
+    if (written <= 0) {
+      sent = written < 0 ? pending.length : sent;
+      break;
+    }
+    sent += written;
+  }
+  socket.data.outbox = pending.subarray(sent);
+}
+
 function listenIpc(state: State, options: DaemonOptions) {
-  return Bun.listen<{ buffer: string; attached?: boolean }>({
+  return Bun.listen<IpcPeer>({
     unix: options.paths.socket,
     socket: {
       data(socket, chunk) {
@@ -772,7 +807,7 @@ function listenIpc(state: State, options: DaemonOptions) {
             void handleOp(envelope, state, options, socket)
               .then((reply) => {
                 try {
-                  socket.write(JSON.stringify(reply) + "\n");
+                  sendReply(socket, JSON.stringify(reply) + "\n");
                 } catch {
                   // the client went away
                 }
@@ -784,7 +819,10 @@ function listenIpc(state: State, options: DaemonOptions) {
         }
       },
       open(socket) {
-        socket.data = { buffer: "" };
+        socket.data = { buffer: "", outbox: new Uint8Array(0) };
+      },
+      drain(socket) {
+        flushReplies(socket);
       },
       error() {},
       close(socket) {
@@ -803,7 +841,7 @@ async function handleOp(
   envelope: Envelope,
   state: State,
   options: DaemonOptions,
-  socket?: { data: { buffer: string; attached?: boolean } },
+  socket?: Bun.Socket<IpcPeer>,
 ): Promise<Envelope> {
   const reply = (ok: boolean, extra: Partial<Envelope> = {}): Envelope => ({
     v: PROTOCOL_VERSION,
