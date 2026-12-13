@@ -161,6 +161,13 @@ div.code pre.gutter { position: sticky; left: 0; z-index: 1; padding: 12px 10px 
   user-select: none; }
 div.code pre.source { padding: 12px 16px 12px 14px; }
 div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+/* a csv table: the head sticks while the rows scroll, and a wide or long cell
+   scrolls inside the table instead of pushing the page sideways */
+div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
+div.table table { margin: 0; }
+div.table th { position: sticky; top: 0; z-index: 1; background: #f6f8fa; text-align: left; }
+div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+p.note { color: #59636e; font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;

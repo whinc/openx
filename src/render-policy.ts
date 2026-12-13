@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code";
+export type Renderer = "code" | "csv";
 
 export interface Decision {
   inline: boolean;
@@ -113,6 +113,11 @@ export function codeLanguage(path: string): string | null {
  * because it is also what an unclaimed text file falls back to.
  */
 export function rendererFor(path: string): Renderer | null {
+  // A table claims its two extensions before the highlight table is consulted:
+  // the text viewer is what every other claimed text extension falls back to,
+  // and a csv read as text would lose the structure the table page exists for.
+  const extension = extensionOf(path);
+  if (extension === "csv" || extension === "tsv") return "csv";
   return codeLanguage(path) === null ? null : "code";
 }
 
