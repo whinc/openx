@@ -203,6 +203,8 @@ th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
 tr:nth-child(2n) { background: #f6f8fa; }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
 img { max-width: 100%; }
+/* a wide table scrolls inside its own box instead of pressing on the pane's edge */
+section.pane > div:not(.table) > table { display: block; max-width: 100%; overflow-x: auto; }
 hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
@@ -224,25 +226,51 @@ p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: #ffffffb3; word-break: break-all; }
 /* directory page: the tree on the left, the selected file on the right */
-body.split { height: 100vh; overflow: hidden; }
-body.split main { max-width: none; margin: 0; padding: 0; height: 100vh; }
-div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100vh; }
+body.split { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+body.split main { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0; }
+div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100%; }
 aside.tree { display: flex; flex-direction: column; min-height: 0; background: #f6f8fa;
   border-right: 1px solid #d1d9e0; }
 nav.crumbs { padding: 10px 12px; border-bottom: 1px solid #d1d9e0;
   font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
 nav.crumbs a { color: #24292e; }
 nav.crumbs .here { color: #59636e; }
+nav.crumbs .prompt { color: #0969da; font-weight: 600; }
+aside.tree p.tree-note { margin: 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
+  color: #59636e; font: 11px/1.4 ${PAGE_MONO}; }
+aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #59636e;
+  border-bottom: 1px solid #d1d9e0; background: #fff8c5;
+  font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-nomatch[hidden] { display: none; }
+/* nothing to list: the filter keeps its place and the list stops filling the column */
+.tree-host[data-nomatches] { flex: none; }
+aside.tree .tree-fallback { padding: 8px 12px; font: 12px/1.6 ${PAGE_MONO}; }
+aside.tree .tree-fallback p { margin: 0 0 6px; color: #59636e; }
+aside.tree .tree-fallback ul { margin: 0; padding-left: 16px; word-break: break-all; }
+aside.tree .tree-fallback a { color: #24292e; }
 /* the tree's stylesheet offers light and dark and follows the OS; this page is
-   light-only, so its host pins the scheme instead of inheriting the choice */
+   light-only, so its host pins the scheme instead of inheriting the choice, and
+   leans the selected row far enough from hover that the reading row is obvious */
 .tree-host { display: flex; flex: 1; min-height: 0; }
-.tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light; }
+.tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light;
+  --trees-selected-bg: #d5e3fa; --trees-selected-fg: #0b1f33;
+  --trees-bg-muted: #edf0f3; --trees-focus-ring-color-override: #0969da;
+  --trees-selected-focused-border-color-override: #0969da;
+  --trees-focus-ring-width-override: 2px; --trees-scrollbar-thumb: #c3cbd4; }
 section.pane { min-width: 0; min-height: 0; overflow: auto;
   padding: 24px clamp(16px, 3vw, 28px) 64px; }
 /* prose and tables read better in a column, and anything wider scrolls inside
    its own box; a frame is the file's own layout and keeps the full width */
 section.pane > * { max-width: 960px; margin-inline: auto; }
-section.pane > p.empty { margin: 14vh auto 0; text-align: center; }
+section.pane div.pane-empty { max-width: 440px; margin: 16vh auto 0; text-align: center; }
+section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 17px; border: 0; padding: 0; }
+section.pane div.pane-empty p { margin: 0; font-size: 15px; }
+section.pane div.pane-empty p.hint { margin-top: 8px; color: #59636e; font-size: 13px; line-height: 1.6; }
+/* a ?file= value this directory cannot show: say so instead of an empty pane */
+section.pane div.pane-notice { max-width: 560px; margin: 16vh auto 0; padding: 14px 18px;
+  border: 1px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
+section.pane div.pane-notice p { margin: 0; font-size: 15px; }
+section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: #4d3c05; }
 section.pane.frame { display: flex; flex-direction: column; padding: 0; }
 section.pane.frame > * { max-width: none; }
 section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
@@ -254,13 +282,22 @@ section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: a
 section.pane video { width: 100%; }
 section.pane audio { width: 100%; max-width: 520px; }
 section.pane header.pane-head { display: flex; gap: 12px; align-items: baseline;
-  margin: 0 auto 18px; font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
-section.pane header.pane-head a { font-weight: 400; white-space: nowrap; }
+  justify-content: space-between; margin: 0 auto 18px;
+  font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
+section.pane .pane-title { margin: 0; font: inherit; color: #24292e;
+  word-break: normal; overflow-wrap: anywhere; }
+section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
+section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
+  font-weight: 400; white-space: nowrap; }
+section.pane header.pane-head button.copy { font: inherit; padding: 2px 8px;
+  border: 1px solid #d1d9e0; border-radius: 6px; background: #f6f8fa; color: #24292e;
+  cursor: pointer; }
+section.pane header.pane-head button.copy:hover { background: #eef1f4; }
 @media (max-width: 720px) {
-  body.split main { height: auto; }
-  div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 34vh minmax(0, 1fr);
-    height: 100vh; }
+  /* a phone gives the tree the room to show a screenful; the pane scrolls */
+  div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 44vh minmax(0, 1fr); }
   aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; }
+  aside.tree p.tree-note { display: none; }
   section.pane { padding: 18px 16px 48px; }
 }
 p.empty { color: #59636e; }
@@ -289,6 +326,11 @@ p.note { color: #59636e; font-size: 14px; }
   padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
   color: #24292e; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 #openx-banner.show { display: flex; }
+/* inside the pane the banner sticks to the top of the scroll, so a change is
+   visible while reading without moving the tree or covering the breadcrumb */
+body.split #openx-banner { position: sticky; top: 0; z-index: 3; max-width: none;
+  margin: 0 0 18px; border: 1px solid #d4a72c; border-radius: 6px; box-shadow: none; }
+body.split section.pane.frame #openx-banner { display: none; }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
   border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
 #openx-banner button:hover { background: #fffdf0; }
@@ -410,7 +452,10 @@ const CLIENT_CODE = String.raw`(function () {
     bar.appendChild(message);
     bar.appendChild(reload);
     bar.appendChild(dismiss);
-    document.body.insertBefore(bar, document.body.firstChild);
+    // The directory page puts the banner inside the pane: there it can stick to
+    // the top of the scrolling content without moving or covering the chrome.
+    var landing = document.querySelector("section.pane") || document.body;
+    landing.insertBefore(bar, landing.firstChild);
     // A reload keeps the reader where they were: the position was saved on the
     // way into the reload, and is restored here on the way out.
     try {
@@ -466,12 +511,14 @@ const CLIENT_CODE = String.raw`(function () {
       payload = JSON.parse(event.data || "{}");
     } catch (error) {}
     if (typeof payload.path !== "string") return;
-    if (concerns(payload.path)) show("File changed ·", true);
+    // The event carries the path: naming it tells the reader whether the file
+    // they are reading is the one that moved.
+    if (concerns(payload.path)) show(payload.path.split("/").pop() + " changed on disk ·", true);
   }
 
   function replay(event) {
     counted(event);
-    show("File changed ·", true);
+    show("File changed on disk ·", true);
   }
 
   function closed(event) {
@@ -636,6 +683,16 @@ const CLIENT_CODE = String.raw`(function () {
   else boot();
 })();`;
 
+/** A terminal prompt on a blue tile, encoded so it fits in an href. */
+const FAVICON = encodeURIComponent(
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
+    "<rect width='16' height='16' rx='4' fill='#0969da'/>" +
+    "<path d='M4.2 5.2 7 8l-2.8 2.8' fill='none' stroke='#fff' stroke-width='1.6' " +
+    "stroke-linecap='round' stroke-linejoin='round'/>" +
+    "<path d='M8.6 10.8h3.2' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/>" +
+    "</svg>",
+);
+
 export interface GeneratedPageInput {
   title: string;
   /** Page content, placed inside <main>. Built by the caller, already escaped. */
@@ -652,6 +709,8 @@ export interface GeneratedPageInput {
   assets?: string[];
   /** A class on <body>; the directory page uses it for the two-column layout. */
   bodyClass?: string;
+  /** The document's language, so a Chinese page is not spoken as English. */
+  lang?: string;
 }
 
 /**
@@ -666,10 +725,14 @@ export function generatedPage({
   script = "",
   assets = [],
   bodyClass = "",
+  lang = "en",
 }: GeneratedPageInput): string {
   return [
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    `<!doctype html><html lang="${escapeHtml(lang)}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    // A tab bar holding several openx pages is otherwise a row of identical
+    // default icons; this one is drawn inline, so the page still asks for nothing.
+    `<link rel="icon" href="data:image/svg+xml,${FAVICON}">`,
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
     // The inline script comes before the deferred bundles: the nonce and the
     // durable 'self' in script-src authorise this order. The change-stream and

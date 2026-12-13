@@ -28,8 +28,8 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { paneFor } from "./pane.ts";
-import { childListing, treePath } from "./tree.ts";
-import { directoryPage, type Crumb } from "./ui/directory.tsx";
+import { childListing, findListing, treePath } from "./tree.ts";
+import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePage, csvPage, notebookPage, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
@@ -517,6 +517,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
   // costing the reader the tree.
   const chosen = url.searchParams.get("file");
   let file: string | null = null;
+  let notice: PageNotice | null = null;
   if (chosen !== null && chosen !== "") {
     const candidate = treePath(dir, chosen);
     try {
@@ -524,6 +525,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
     } catch {
       // a path that vanished between the two calls is simply not shown
     }
+    if (file === null) notice = staleFile(dir, chosen);
   }
   const selected = file === null ? null : relative(dir, file).split(sep).join("/");
   const pane = file === null ? null : paneForFile(dir, file);
@@ -535,6 +537,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
     rel: encodePath(relative(entry.root, dir).split(sep).join("/")),
     selected,
     pane,
+    notice,
     crumbs: crumbsFor(entry, dir),
     nonce,
   });
@@ -547,12 +550,35 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
   });
 }
 
+/**
+ * A `?file=` value this directory cannot show. The page keeps the tree, so the
+ * message only has to explain which of the three cases it is: a folder, a path
+ * that no longer exists, or a value that tries to leave the directory.
+ */
+function staleFile(dir: string, chosen: string): PageNotice {
+  const shown = chosen.length > 120 ? chosen.slice(0, 119) + "…" : chosen;
+  const candidate = treePath(dir, chosen);
+  if (candidate === null) {
+    return { text: `“${shown}” is not in this directory. The file may have been moved or deleted.` };
+  }
+  try {
+    if (statSync(candidate).isDirectory()) {
+      return { text: `“${shown}” is a folder. Expand it in the tree to pick a file inside it.` };
+    }
+  } catch {
+    // it was a file a moment ago; the plain sentence below still holds
+  }
+  return { text: `“${shown}” cannot be shown here. Open it from the tree instead.` };
+}
+
 /** The chosen file as the pane sees it: the same decisions a page makes. */
 function paneForFile(dir: string, file: string): PaneView {
   const reported = Bun.file(file).type || "";
+  const path = relative(dir, file).split(sep).join("/");
   return paneFor({
     file,
-    url: encodePath(relative(dir, file).split(sep).join("/")),
+    path,
+    url: encodePath(path),
     type: reported,
     size: statSync(file).size,
     sample: needsSample(reported) ? readSample(file) : undefined,
@@ -591,6 +617,10 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   } catch {
     return plain("Not Found", 404);
   }
+  // A filter is asked of the daemon because the tree has only loaded the levels
+  // the reader opened: a name three folders down is not in its model yet.
+  const query = new URL(req.url).searchParams.get("q");
+  if (query !== null) return json(findListing(dir, query));
   const listing = childListing(dir, "");
   return json({ paths: listing.paths, unloadedDirectories: listing.unloaded });
 }

@@ -240,7 +240,8 @@ describe("markdownPage", () => {
     // same-origin, and there is no stylesheet tag at all.
     expect(html).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
     expect(html).not.toMatch(/<script[^>]*src="http/i);
-    expect(html).not.toMatch(/<link\b/i);
+    // The only <link> is the icon, which is a data: URI; no stylesheet loads.
+    expect(html).not.toMatch(/<link\b(?![^>]*rel="icon")/i);
     expect(html).not.toContain("@import");
     expect(html).toContain("<style>");
   });

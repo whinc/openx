@@ -175,7 +175,8 @@ describe("svgPage", () => {
     expect(html).toContain('<img src="icon.svg"');
     // The wrapper carries no second URL to the file: no link, no script, no object.
     expect(html.match(/<img\b/g)).toHaveLength(1);
-    expect(html.match(/\b(?:src|href)=/g)).toHaveLength(1);
+    // The page's own icon is a data: URI, so it is not a second reference to the file.
+    expect(html.match(/\b(?:src|href)="(?!data:)/g)).toHaveLength(1);
   });
 
   test("a percent-encoded path only contributes its last segment", () => {

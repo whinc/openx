@@ -18,6 +18,10 @@ export interface TreeListing {
 /** Directories first, then names, both in the tree's own natural order. */
 function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolean }): number {
   if (a.dir !== b.dir) return a.dir ? -1 : 1;
+  // Hidden entries last, matching the tree's own order.
+  const aHidden = a.name.startsWith(".");
+  const bHidden = b.name.startsWith(".");
+  if (aHidden !== bHidden) return aHidden ? 1 : -1;
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
@@ -101,6 +105,75 @@ export function treeListing(dir: string, selected: string | null): TreeListing {
     add(absolute, rel);
   }
   return { paths, unloaded: unloaded.filter((path) => !loaded.has(path)), expanded };
+}
+
+/** How far and how much a filter sweep may look. */
+const FIND_LIMIT = 100;
+const FIND_DEPTH = 8;
+const FIND_VISIT = 4000;
+
+/**
+ * Every path under `dir` whose name contains `query`, with the folders leading
+ * to it. The tree only knows what it has loaded, so a name three levels down is
+ * invisible to its own filter; this is the answer it needs. The walk skips
+ * `.git`, stops at a depth and a visit budget, and never leaves `dir`.
+ */
+export function findListing(dir: string, query: string): { paths: string[] } {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return { paths: [] };
+  let base = dir;
+  try {
+    base = realpathSync(dir);
+  } catch {
+    return { paths: [] };
+  }
+  // Breadth first, so a match beside the reader outranks one buried in
+  // node_modules: the shallowest name is the one they can actually open.
+  const hits: string[] = [];
+  let visited = 0;
+  const queue: { absolute: string; prefix: string; depth: number }[] = [
+    { absolute: dir, prefix: "", depth: 0 },
+  ];
+  for (let index = 0; index < queue.length; index++) {
+    if (hits.length >= FIND_LIMIT || visited > FIND_VISIT) break;
+    const { absolute, prefix, depth } = queue[index]!;
+    if (depth > FIND_DEPTH) continue;
+    let real = absolute;
+    try {
+      real = realpathSync(absolute);
+    } catch {
+      continue;
+    }
+    if (real !== base && !real.startsWith(base + sep)) continue;
+    for (const entry of readLevel(absolute)) {
+      if (hits.length >= FIND_LIMIT || visited > FIND_VISIT) break;
+      visited++;
+      // Two directories nobody wants in a name filter: one is history, the
+      // other is thousands of packages that bury the reader's own file.
+      if (entry.dir && (entry.name === ".git" || entry.name === "node_modules")) continue;
+      const rel = prefix + entry.name + (entry.dir ? "/" : "");
+      if (entry.name.toLowerCase().includes(needle)) hits.push(rel);
+      else if (entry.dir) queue.push({ absolute: join(absolute, entry.name), prefix: rel, depth: depth + 1 });
+    }
+  }
+
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (const hit of hits) {
+    const parts = hit.split("/").filter(Boolean);
+    for (let index = 1; index < parts.length; index++) {
+      const parent = parts.slice(0, index).join("/") + "/";
+      if (!seen.has(parent)) {
+        seen.add(parent);
+        paths.push(parent);
+      }
+    }
+    if (!seen.has(hit)) {
+      seen.add(hit);
+      paths.push(hit);
+    }
+  }
+  return { paths };
 }
 
 /**

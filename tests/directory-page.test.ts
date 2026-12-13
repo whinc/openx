@@ -90,17 +90,19 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "note.md", url: "note.md", kind: "html", content: "<h1>hi</h1>" },
+      pane: { name: "note.md", path: "note.md", url: "note.md", kind: "html", heading: true, content: "<h1>hi</h1>" },
     })!;
-    expect(markup).toContain('<header class="pane-head"><span>note.md</span>');
+    // A rendered document brings its own h1, so the pane title is not one.
+    expect(markup).toContain('<div class="pane-title" id="pane-title" title="note.md">note.md</div>');
     expect(markup).toContain('<a href="note.md">Open on its own</a>');
+    expect(markup).toContain('<button type="button" class="copy">Copy link</button>');
     expect(markup).toContain("<h1>hi</h1>");
 
     const image = directoryPage({
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.png", url: "a.png", kind: "image", content: "a.png" },
+      pane: { name: "a.png", path: "a.png", url: "a.png", kind: "image", content: "a.png" },
     })!;
     expect(image).toContain('<figure class="pane-image"><img src="a.png" alt="a.png"/></figure>');
 
@@ -108,16 +110,16 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.pdf", url: "a.pdf", kind: "frame", content: "a.pdf" },
+      pane: { name: "a.pdf", path: "a.pdf", url: "a.pdf", kind: "frame", content: "a.pdf" },
     })!;
     expect(frame).toContain('<iframe class="pane-frame" src="a.pdf"');
-    expect(frame).toContain('<section class="pane frame">');
+    expect(frame).toContain('<section class="pane frame"');
 
     const note = directoryPage({
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.bin", url: "a.bin", kind: "note", content: "No preview." },
+      pane: { name: "a.bin", path: "a.bin", url: "a.bin", kind: "note", content: "No preview." },
     })!;
     expect(note).toContain('<p class="note">No preview.</p>');
   });
@@ -125,13 +127,14 @@ describe("directoryPage", () => {
   test("with no file chosen the pane says how to choose one", () => {
     put("a.txt");
     const html = directoryPage({ id: ID, dir: root, rel: "" })!;
-    expect(html).toContain("Select a file in the tree");
+    expect(html).toContain("Choose a file in the tree and it opens here.");
+    expect(html).toContain('<div class="pane-empty">');
     expect(html).not.toContain('<header class="pane-head"');
   });
 
   test("an empty directory says so instead of drawing a tree", () => {
     const html = directoryPage({ id: ID, dir: root, rel: "" })!;
-    expect(html).toContain("This directory is empty.");
+    expect(html).toContain("This directory is empty");
     expect(html).not.toContain("<file-tree-container");
   });
 

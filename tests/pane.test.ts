@@ -29,6 +29,7 @@ afterAll(() => {
 function pane(file: string, type: string, size?: number, url = file) {
   return paneFor({
     file: join(root, file),
+    path: file,
     url,
     type,
     size: size ?? Bun.file(join(root, file)).size,

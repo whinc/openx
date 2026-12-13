@@ -464,7 +464,7 @@ grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || 
 grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"
 grep -q 'src="https\?://' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
 grep -q 'src="//' "$tmp/md.out" && bad "no protocol-relative script is referenced" || pass "no protocol-relative script is referenced"
-grep -qi '<link' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
+grep -qi '<link[^>]*rel="stylesheet"' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
 csp=$(tr -d '\r' <"$tmp/md.headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 script_nonce=$(sed -n 's/.*<script nonce="\([^"]*\)".*/\1/p' "$tmp/md.out" | head -n 1)
 case $csp in
@@ -2102,12 +2102,12 @@ p_id=$(printf '%s' "$p_dir_path" | sed -n 's|.*/d/\([0-9a-z]*\)/|\1|p')
 p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
 printf '%s' "$p_pane" | grep -q 'href="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
-printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || bad "empty dir notice"
+printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice" || bad "empty dir notice"
 
 # the chosen file: rendered beside the tree, its ancestors opened, its type
 # deciding the element; and the lazy listing the tree expands with
 p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
-printf '%s' "$p_chosen" | grep -q '<header class="pane-head"><span>notes.md</span>' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
+printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
 printf '%s' "$p_chosen" | grep -q '<h1>Parity</h1>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
 p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
 printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"

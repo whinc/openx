@@ -12,12 +12,17 @@ import { codeView, csvView, notebookView, svgView } from "./viewers.ts";
 export const PANE_INPUT_LIMIT = 4 * 1024 * 1024;
 
 export interface PaneView {
+  /** The basename, for alt text and the frame's title. */
   name: string;
+  /** The path the reader sees: relative to the page, never encoded. */
+  path: string;
   /** The file's URL relative to the page: the header links it, media load it. */
   url: string;
   kind: "html" | "image" | "video" | "audio" | "frame" | "note";
   /** Markup for "html", a URL for the media kinds, a sentence for "note". */
   content: string;
+  /** True when the markup brings its own heading, so the pane adds none. */
+  heading?: boolean;
   /** The inline boot the markup needs; the page adds the change stream to it. */
   script?: string;
   assets?: string[];
@@ -26,6 +31,8 @@ export interface PaneView {
 export interface PaneInput {
   /** The absolute file to show. */
   file: string;
+  /** The file's path relative to the page, decoded. */
+  path: string;
   /** The file's URL relative to the page, already percent-encoded. */
   url: string;
   /** The type the file system reports. */
@@ -37,6 +44,27 @@ export interface PaneInput {
 
 function text(file: string): string {
   return readFileSync(file, "utf8");
+}
+
+/**
+ * What a terminal dump or an executable looks like once decoded as utf8: NUL
+ * bytes, C0 controls, and ANSI colour sequences. Highlighting it produces a
+ * screen of noise, so the pane says what it is instead.
+ */
+function unreadable(source: string): boolean {
+  const head = source.slice(0, 8192);
+  if (head.includes("\u0000")) return true;
+  let controls = 0;
+  for (let index = 0; index < head.length; index++) {
+    const code = head.charCodeAt(index);
+    if (code < 9 || (code > 13 && code < 32)) controls++;
+  }
+  return controls > head.length / 20;
+}
+
+/** SGR colour codes out of a text file, so a captured log still reads. */
+function plainText(source: string): string {
+  return source.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 }
 
 /**
@@ -62,42 +90,49 @@ function relativeTo(html: string, url: string): string {
  * so a file shows the same way whether it is opened alone or beside the tree;
  * a type with no renderer gets a sentence and the link to itself.
  */
-export function paneFor({ file, url, type, size, sample }: PaneInput): PaneView {
+export function paneFor({ file, path, url, type, size, sample }: PaneInput): PaneView {
   const name = basename(file);
+  const head = { name, path, url };
   if (size > PANE_INPUT_LIMIT) {
-    return { name, url, kind: "note", content: `${name} is larger than 4 MiB and is not previewed here.` };
+    return { ...head, kind: "note", content: `${name} is larger than 4 MiB and is not previewed here.` };
   }
   if (isMarkdownPath(file)) {
     const view = markdownView({ source: text(file), name });
     return {
-      name,
-      url,
+      ...head,
       kind: "html",
       content: relativeTo(view.html, url),
+      heading: true,
       script: view.script,
       assets: view.assets,
     };
   }
   const decision = decide({ type, navigation: true, path: file, sample });
   switch (decision.renderer) {
-    case "code":
-      return { name, url, kind: "html", content: codeView(text(file), name).html };
+    case "code": {
+      const source = text(file);
+      if (unreadable(source)) {
+        return { ...head, kind: "note", content: `${name} is not text, so there is nothing to show here.` };
+      }
+      // A captured log carries colour codes; they would render as garbage.
+      return { ...head, kind: "html", content: codeView(plainText(source), name).html };
+    }
     case "csv":
-      return { name, url, kind: "html", content: csvView(text(file), /\.tsv$/i.test(file) ? "\t" : ",").html };
+      return { ...head, kind: "html", content: csvView(text(file), /\.tsv$/i.test(file) ? "\t" : ",").html };
     case "notebook":
-      return { name, url, kind: "html", content: notebookView(text(file)).html };
+      return { ...head, kind: "html", content: notebookView(text(file)).html };
     case "svg":
       // The svg is referenced as an image, exactly as its own page does it.
-      return { name, url, kind: "html", content: svgView(url, name).html };
+      return { ...head, kind: "html", content: svgView(url, name).html };
   }
   const bare = normalizeType(decision.type || type);
-  if (bare.startsWith("image/")) return { name, url, kind: "image", content: url };
-  if (bare.startsWith("video/")) return { name, url, kind: "video", content: url };
-  if (bare.startsWith("audio/")) return { name, url, kind: "audio", content: url };
+  if (bare.startsWith("image/")) return { ...head, kind: "image", content: url };
+  if (bare.startsWith("video/")) return { ...head, kind: "video", content: url };
+  if (bare.startsWith("audio/")) return { ...head, kind: "audio", content: url };
   // A pdf viewer and a served html both need their own document, so they get a
   // frame of this origin rather than markup folded into the page.
   if (bare === "application/pdf" || bare === "text/html") {
-    return { name, url, kind: "frame", content: url };
+    return { ...head, kind: "frame", content: url };
   }
-  return { name, url, kind: "note", content: "This file has no preview here; open it to get the file." };
+  return { ...head, kind: "note", content: "This file has no preview here; open it to get the file." };
 }

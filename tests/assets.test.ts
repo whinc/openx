@@ -111,8 +111,10 @@ describe("vendor-assets --check", () => {
       cpSync(join(repo, "assets"), join(dir, "assets"), { recursive: true });
       mkdirSync(join(dir, "src"), { recursive: true });
       cpSync(join(repo, "src", "assets.generated.ts"), join(dir, "src", "assets.generated.ts"));
-      // The client bundle is rebuilt from src/client, so the check needs it.
+      // The client bundle is rebuilt from src/client, so the check needs it and
+      // the tree options it shares with the server.
       cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
+      cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
       expect(await verifyAssets(dir)).toEqual([]);
       appendFileSync(join(dir, "assets", "pele.js"), "\n");
       const problems = await verifyAssets(dir);
