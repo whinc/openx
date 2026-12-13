@@ -137,6 +137,76 @@ describe("status entry lines", () => {
   });
 });
 
+describe("pretty entry lines", () => {
+  const entry = {
+    id: "3x7kq9ab",
+    path: `${process.env.HOME}/my docs/report #1.md`,
+    root: `${process.env.HOME}/my docs`,
+    kind: "file" as const,
+    watcher: "watching" as const,
+    missing: false,
+    registeredAt: new Date(Date.now() - 180_000).toISOString(),
+    reused: [`${process.env.HOME}/my docs/sub/line\nbreak.md`],
+  };
+
+  test("an empty list prints nothing, not a lone header", () => {
+    expect(formatEntryLines([], { pretty: true, width: 100 })).toEqual([]);
+    expect(formatEntryLines([], { pretty: true, width: 100, color: true })).toEqual([]);
+  });
+
+  test("the terminal view decodes a path, shortens home and escapes control bytes", () => {
+    const [header, row, reused] = formatEntryLines([entry], { pretty: true, width: 0 });
+    expect(header!.startsWith("ID")).toBe(true);
+    expect(row).toContain("~/my docs/report #1.md");
+    expect(reused).toContain("~/my docs/sub/line\\nbreak.md");
+    expect(reused).not.toContain("\n");
+  });
+
+  test("every column lines up and nothing passes the terminal width", () => {
+    const lines = formatEntryLines(
+      [
+        entry,
+        { ...entry, id: "qwrzoohy", path: "/tmp/a 中文.md", reused: [] },
+        { ...entry, id: "asl9o97x", path: "/tmp/old.md", registeredAt: "2025-01-02T03:04:05.000Z", reused: [] },
+      ],
+      { pretty: true, width: 100 },
+    );
+    // The watcher column starts at the same offset in the header and in each row,
+    // and a reused line is indented to the path column.
+    const starts = lines
+      .filter((line) => line.includes("watching"))
+      .map((line) => Bun.stringWidth(line.slice(0, line.indexOf("watching"))));
+    expect(new Set(starts).size).toBe(1);
+    // The age is right-aligned, so every full row ends at the same column.
+    const widths = lines.filter((line) => !line.startsWith(" ")).map((line) => Bun.stringWidth(line));
+    expect(new Set(widths).size).toBe(1);
+    expect(lines[2]!.startsWith(" ".repeat(17) + "+ ")).toBe(true);
+    expect(Math.max(...lines.map((line) => Bun.stringWidth(line)))).toBeLessThanOrEqual(100);
+  });
+
+  test("a long path is cut in the middle and keeps its name", () => {
+    const long = { ...entry, path: `${process.env.HOME}/${"deep/".repeat(30)}note.md`, reused: [] };
+    const row = formatEntryLines([long], { pretty: true, width: 60 })[1]!;
+    expect(row).toContain("note.md");
+    expect(row).toContain("…");
+    expect(Bun.stringWidth(row)).toBeLessThanOrEqual(60);
+  });
+
+  test("color is opt-in and only adds escape codes", () => {
+    const plain = formatEntryLines([entry], { pretty: true, width: 100 });
+    const colored = formatEntryLines([entry], { pretty: true, width: 100, color: true });
+    expect(colored[1]).toContain("\x1b[38;5;44m");
+    expect(colored.map((line) => line.replace(/\x1b\[[0-9;]+m/g, ""))).toEqual(plain);
+  });
+
+  test("a missing entry marks its state and an old one shows its age", () => {
+    const old = { ...entry, missing: true, registeredAt: "2025-01-02T03:04:05.000Z", reused: [] };
+    const row = formatEntryLines([old], { pretty: true, width: 100 })[1]!;
+    expect(row).toContain("!");
+    expect(row).toContain("2025-01-02");
+  });
+});
+
 describe("event frames", () => {
   test("a change names its entry-relative, already encoded path", () => {
     expect(eventFrame("change", 7, "notes/a%20b.md")).toBe(

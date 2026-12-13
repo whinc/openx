@@ -502,8 +502,192 @@ export function formatEntryLine(entry: StatusEntry): string {
   ].join("\t");
 }
 
-/** One entry line followed by its `+\t<path>` reused lines. */
-export function formatEntryLines(entries: StatusEntry[]): string[] {
+/**
+ * How `status` and `ls` lay their lines out. The tab shape stays the default and
+ * the parsing contract; `pretty` is the terminal view and is never piped.
+ */
+export interface EntryLinesStyle {
+  pretty?: boolean;
+  /** Terminal width the pretty layout must fit; 0 or undefined means no truncation. */
+  width?: number;
+  /** ANSI color; the caller decides whether this is a terminal that wants it. */
+  color?: boolean;
+}
+
+const MUTED = "38;5;244";
+const ANSI = {
+  id: "38;5;44",
+  healthy: "38;5;40",
+  watching: "38;5;40",
+  polling: "38;5;214",
+  off: MUTED,
+  missing: "38;5;203",
+  muted: MUTED,
+} as const;
+
+/** Columns of the pretty view: id, marker, path, watcher, age. */
+const ID_WIDTH = 8;
+const STATE_WIDTH = 5;
+const GAP = "  ";
+const MIN_PATH_WIDTH = 16;
+
+function paint(text: string, code: string, color: boolean): string {
+  return color ? `\x1b[${code}m${text}\x1b[0m` : text;
+}
+
+/** Pads on the right by display width, so a CJK path still lines up. */
+function pad(text: string, width: number): string {
+  return text + " ".repeat(Math.max(0, width - Bun.stringWidth(text)));
+}
+
+/** The longest prefix of `text` that fits `width` columns. */
+function fitStart(text: string, width: number): string {
+  let out = "";
+  let used = 0;
+  for (const char of text) {
+    const size = Bun.stringWidth(char);
+    if (used + size > width) break;
+    out += char;
+    used += size;
+  }
+  return out;
+}
+
+/** The longest suffix of `text` that fits `width` columns; the filename survives. */
+function fitEnd(text: string, width: number): string {
+  const chars = [...text];
+  let out = "";
+  let used = 0;
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const size = Bun.stringWidth(chars[i]!);
+    if (used + size > width) break;
+    out = chars[i]! + out;
+    used += size;
+  }
+  return out;
+}
+
+function truncateMiddle(text: string, width: number): string {
+  if (width <= 0 || Bun.stringWidth(text) <= width) return text;
+  if (width <= 1) return "…";
+  // A quarter of the room for the head keeps the prefix recognizable and leaves
+  // the tail, which is the part that names the file.
+  const head = Math.max(1, Math.floor((width - 1) / 4));
+  return fitStart(text, head) + "…" + fitEnd(text, width - 1 - head);
+}
+
+/** A percent-encoded path as a person reads it: decoded, `$HOME` shortened. */
+function displayPath(encoded: string): string {
+  const decoded = encoded
+    .split("/")
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
+  const home = process.env.HOME;
+  const short = home && (decoded === home || decoded.startsWith(home + "/"))
+    ? "~" + decoded.slice(home.length)
+    : decoded;
+  // A newline or tab in a filename would break the table it sits in.
+  return short.replace(/[\x00-\x1f\x7f]/g, (char) =>
+    char === "\n" ? "\\n" : char === "\t" ? "\\t" : char === "\r" ? "\\r" : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+  );
+}
+
+/** Age of an entry, coarse enough to fit a column and precise enough to matter. */
+function formatAge(registeredAt: string, now: number = Date.now()): string {
+  const at = Date.parse(registeredAt);
+  if (Number.isNaN(at)) return "?";
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  const date = new Date(at);
+  const stamp = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return date.getFullYear() === new Date(now).getFullYear() ? stamp : `${date.getFullYear()}-${stamp}`;
+}
+
+/**
+ * The human view: aligned columns, one line per entry, its reused paths beneath
+ * in the path column. The root column is gone because it is always either the
+ * path itself or its parent, which the path already shows.
+ */
+function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): string[] {
+  // A header with no rows under it would be the only output of an empty daemon.
+  if (entries.length === 0) return [];
+  const color = style.color === true;
+  const now = Date.now();
+  const rows = entries.map((entry) => ({
+    id: entry.id,
+    marker: entry.missing ? "!" : "●",
+    markerCode: entry.missing ? ANSI.missing : ANSI.healthy,
+    path: displayPath(entry.path),
+    watcher: entry.watcher,
+    age: formatAge(entry.registeredAt, now),
+    reused: entry.reused.map(displayPath),
+  }));
+  const watcherWidth = Math.max("WATCHER".length, ...rows.map((row) => Bun.stringWidth(row.watcher)));
+  const ageWidth = Math.max("AGE".length, ...rows.map((row) => Bun.stringWidth(row.age)));
+  // The path column is as wide as its content, and only grows or shrinks to fit
+  // a known terminal width: a narrow one truncates, a wide one stays compact.
+  const natural =
+    Math.max(
+      "PATH".length,
+      ...rows.flatMap((row) => [
+        Bun.stringWidth(row.path),
+        ...row.reused.map((path) => Bun.stringWidth(path) + 2),
+      ]),
+    );
+  const available =
+    style.width && style.width > 0
+      ? style.width - (ID_WIDTH + STATE_WIDTH + watcherWidth + ageWidth + GAP.length * 4)
+      : natural;
+  const pathWidth = Math.min(natural, Math.max(MIN_PATH_WIDTH, available));
+
+  const lines = [
+    [
+      pad("ID", ID_WIDTH),
+      pad("STATE", STATE_WIDTH),
+      pad("PATH", pathWidth),
+      pad("WATCHER", watcherWidth),
+      "AGE".padStart(ageWidth),
+    ].join(GAP),
+  ].map((line) => paint(line, ANSI.muted, color));
+
+  for (const row of rows) {
+    lines.push(
+      [
+        paint(pad(row.id, ID_WIDTH), ANSI.id, color),
+        paint(pad(row.marker, STATE_WIDTH), row.markerCode, color),
+        pad(truncateMiddle(row.path, pathWidth), pathWidth),
+        paint(pad(row.watcher, watcherWidth), ANSI[row.watcher], color),
+        row.age.padStart(ageWidth),
+      ].join(GAP),
+    );
+    for (const path of row.reused) {
+      lines.push(
+        paint(
+          `${" ".repeat(ID_WIDTH + STATE_WIDTH + GAP.length * 2)}+ ${truncateMiddle(path, pathWidth - 2)}`,
+          ANSI.muted,
+          color,
+        ),
+      );
+    }
+  }
+  return lines;
+}
+
+/** One entry line followed by its `+\t<path>` reused lines, or the terminal view. */
+export function formatEntryLines(entries: StatusEntry[], style: EntryLinesStyle = {}): string[] {
+  if (style.pretty) return prettyEntryLines(entries, style);
   const lines: string[] = [];
   for (const entry of entries) {
     lines.push(formatEntryLine(entry));

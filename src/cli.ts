@@ -27,6 +27,7 @@ import {
   encodePath,
   entryUrlFor,
   formatEntryLines,
+  type EntryLinesStyle,
   isIpv4Literal,
   isLoopbackAddress,
   isProcessAlive,
@@ -126,6 +127,15 @@ export function warningLine(text: string, colored: boolean = colorWarnings()): s
 
 function colorWarnings(): boolean {
   return process.stderr.isTTY === true && process.env.TERM !== "dumb" && !process.env.NO_COLOR;
+}
+
+/**
+ * The entry lines a terminal gets: aligned columns, colored unless NO_COLOR is
+ * set. A pipe or a file keeps the tab shape that scripts and the tests parse.
+ */
+function entryLinesStyle(): EntryLinesStyle {
+  if (process.stdout.isTTY !== true || process.env.TERM === "dumb") return {};
+  return { pretty: true, width: process.stdout.columns ?? 0, color: !process.env.NO_COLOR };
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -1327,7 +1337,7 @@ async function statusCommand(): Promise<number> {
   console.log(
     `origin ${data.origin} · uptime ${data.uptime}s · idle ${data.idle}s · remaining ${remaining}`,
   );
-  for (const line of formatEntryLines(data.entries)) console.log(line);
+  for (const line of formatEntryLines(data.entries, entryLinesStyle())) console.log(line);
   return 0;
 }
 
@@ -1335,7 +1345,7 @@ async function statusCommand(): Promise<number> {
 async function lsCommand(): Promise<number> {
   const status = await fetchStatus();
   if (status.kind === "fail") return status.code;
-  for (const line of formatEntryLines(status.data.entries)) console.log(line);
+  for (const line of formatEntryLines(status.data.entries, entryLinesStyle())) console.log(line);
   return 0;
 }
 
