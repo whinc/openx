@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code";
+export type Renderer = "code" | "svg";
 
 export interface Decision {
   inline: boolean;
@@ -163,9 +163,14 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
   // hand the original string back for the header.
   const bare = normalizeType(type);
   if (bare === "text/html") return { inline: true, type };
-  // SVG is a document that can carry script: on a navigation it downloads, as
-  // a subresource it keeps its type or an <img> would break.
-  if (bare === "image/svg+xml") return { inline: !navigation, type: navigation ? bare : type };
+  // An SVG can carry script, so a navigation shows it in a wrapper that only
+  // references it as an image; a subresource keeps its real type, or an
+  // <img src="x.svg"> would break.
+  if (bare === "image/svg+xml") {
+    return navigation
+      ? { inline: true, type: bare, renderer: "svg" }
+      : { inline: true, type: type };
+  }
   if (bare.startsWith("image/") || bare.startsWith("video/") || bare.startsWith("audio/")) {
     return { inline: true, type };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codePage } from "../src/viewers.ts";
+import { codePage, svgPage } from "../src/viewers.ts";
 
 function page(source: string, name = "app.ts", extra: { id?: string; path?: string } = {}): string {
   return codePage({ source, name, nonce: "n1", id: "abc12345", path: "src/app.ts", ...extra });
@@ -63,3 +63,49 @@ describe("codePage", () => {
     expect(page("x\n", "app.ts", { id: undefined })).not.toContain("__events");
   });
 });
+
+describe("svgPage", () => {
+  function svg(name = "icon.svg", extra: { id?: string; path?: string } = {}): string {
+    return svgPage({ name, nonce: "n1", id: "abc12345", path: "art/icon.svg", ...extra });
+  }
+
+  test("the file is referenced once, as an image", () => {
+    const html = svg("icon.svg", { path: "art/icon.svg" });
+    expect(html).toContain('<img src="icon.svg"');
+    // The wrapper carries no second URL to the file: no link, no script, no object.
+    expect(html.match(/<img\b/g)).toHaveLength(1);
+    expect(html.match(/\b(?:src|href)=/g)).toHaveLength(1);
+  });
+
+  test("a percent-encoded path only contributes its last segment", () => {
+    expect(svg("图标 一.svg", { path: "art/%E5%9B%BE%E6%A0%87%20%E4%B8%80.svg" })).toContain(
+      '<img src="%E5%9B%BE%E6%A0%87%20%E4%B8%80.svg"',
+    );
+  });
+
+  test("the name is escaped in the title, the heading, the alt text and the reference", () => {
+    const html = svgPage({ name: "a<b>.svg", nonce: "n1" });
+    expect(html).toContain("<title>a&lt;b&gt;.svg</title>");
+    expect(html).toContain('<h1 class="path">a&lt;b&gt;.svg</h1>');
+    expect(html).toContain('alt="a&lt;b&gt;.svg"');
+    expect(html).toContain('<img src="a%3Cb%3E.svg"');
+    expect(html).not.toContain("<b>");
+  });
+
+  test("the page says it is an svg shown as an image", () => {
+    expect(svg()).toContain("SVG");
+  });
+
+  test("an entry gets the change banner, and a page without one does not", () => {
+    expect(svg()).toContain('"/__events/"');
+    expect(svg()).toContain(", INDEX = false;");
+    expect(svg("icon.svg", { id: undefined })).not.toContain("__events");
+  });
+
+  test("no client bundle and no svg source are shipped", () => {
+    const html = svg();
+    expect(html).not.toContain("/__assets/");
+    expect(html).not.toContain("<svg");
+  });
+});
+
