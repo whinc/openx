@@ -61,6 +61,7 @@ stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到
 | `openx ls` | 列出当前登记的条目和 id |
 | `openx url <id>` | 重新打印某条的带 token URL |
 | `openx close <id>` | 撤销一条，其余继续服务 |
+| `openx close --all` | 一次撤销全部，守护进程继续跑 |
 | `openx stop` | 关掉守护进程，撤销所有链接 |
 | `openx restart` | 重启守护进程，链接不变 |
 | `openx upgrade` | 装最新 release 再重启 |

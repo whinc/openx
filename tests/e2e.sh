@@ -534,6 +534,9 @@ grep -q 'still served by' "$tmp/close.err" && pass "close says a covered path is
 cli_cmd close 00000000 >/dev/null 2>"$tmp/close2.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "close with an unknown id exits 1" || bad "close with an unknown id exits 1" "rc=$rc"
+cli_cmd close --all 00000000 >/dev/null 2>&1
+rc=$?
+[ "$rc" -eq 2 ] && pass "close --all with an id is a usage error" || bad "close --all with an id is a usage error" "rc=$rc"
 cli_cmd close "$cov_dir_id" 00000000 >/dev/null 2>"$tmp/close3.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "a mixed close exits 1" || bad "a mixed close exits 1" "rc=$rc"
@@ -1542,6 +1545,13 @@ i=0
 while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
 kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
 
+# close --all revokes every entry the daemon still holds, and only those
+close_all_out=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" close --all 2>"$tmp/close-all.err")
+rc=$?
+[ "$rc" -eq 0 ] && pass "close --all exits 0" || bad "close --all exits 0" "rc=$rc $(cat "$tmp/close-all.err")"
+printf '%s' "$close_all_out" | grep -Fq "closed $solo_id" && pass "close --all names the entry it closed" || bad "close --all names the entry it closed" "$close_all_out"
+[ "$(code "$solo_url")" = "404" ] && pass "close --all revokes the served entry" || bad "close --all revokes the served entry" "got $(code "$solo_url")"
+
 OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" stop >/dev/null 2>&1
 
 # --- network scope --------------------------------------------------------
@@ -1868,6 +1878,12 @@ p_cli close "$p_id3" >/dev/null 2>"$tmp/p-close.err"
 grep -Fq "$p_id3" "$tmp/state/state.json" && bad "close drops the entry from the saved state" || pass "close drops the entry from the saved state"
 p_cli close "$p_id3" >/dev/null 2>"$tmp/p-close2.err"
 [ $? -eq 1 ] && grep -q 'no such entry' "$tmp/p-close2.err"   && pass "the closed id is gone from the saved state" || bad "the closed id is gone from the saved state" "$(cat "$tmp/p-close2.err")"
+p_id2=$(id_of "$p_url2")
+p_cli close --all >"$tmp/p-close-all.out" 2>"$tmp/p-close-all.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "close --all works without a daemon" || bad "close --all works without a daemon" "rc=$rc $(cat "$tmp/p-close-all.err")"
+grep -Fq "closed $p_id2" "$tmp/p-close-all.out" && pass "close --all names the saved entry" || bad "close --all names the saved entry" "$(cat "$tmp/p-close-all.out")"
+grep -Fq "$p_id2" "$tmp/state/state.json" && bad "close --all empties the saved state" || pass "close --all empties the saved state"
 
 # stop with no daemon still revokes the saved links
 p_cli stop >/dev/null 2>&1

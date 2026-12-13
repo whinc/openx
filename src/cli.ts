@@ -66,6 +66,7 @@ export interface Parsed {
   noOpen: boolean;
   open: boolean;
   attach: boolean;
+  all: boolean;
   version: boolean;
   help: boolean;
   subcommand?: "stop" | "status" | "ls" | "url" | "close" | "restart" | "upgrade";
@@ -80,7 +81,7 @@ function isSubcommand(arg: string): arg is Subcommand {
 }
 
 const USAGE = `Usage: openx [options] <path...>
-       openx status | ls | url <id> | close <id...> | stop | restart | upgrade
+       openx status | ls | url <id> | close <id...|--all> | stop | restart | upgrade
 
 Turn a local file or directory into a temporary local URL and print it.
 One daemon serves every path; it exits after --idle seconds without activity.
@@ -101,6 +102,7 @@ Subcommands:
   ls                just the entry lines
   url <id>          the entry's canonical URL, token included
   close <id...>     revoke entries; a path another entry covers stays served
+  close --all       revoke every entry; the daemon and its token stay up
   stop              shut the daemon down and revoke every saved link
   restart           restart the daemon, keeping ids, tokens and links
   upgrade           install the latest release, then restart the daemon
@@ -123,6 +125,19 @@ starts one, and a later registration inherits the listener it finds.`;
  */
 export function warningLine(text: string, colored: boolean = colorWarnings()): string {
   return colored ? `\x1b[38;5;208m${text}\x1b[0m` : text;
+}
+
+/**
+ * A note is not a failure. The runtime paints every `console.error` red on a
+ * terminal, so a note goes straight to stderr and only dims itself, and a
+ * reachability remark never reads as an error.
+ */
+export function noteLine(text: string, colored: boolean = colorWarnings()): string {
+  return colored ? `\x1b[38;5;244m${text}\x1b[0m` : text;
+}
+
+function note(text: string): void {
+  process.stderr.write(noteLine(text) + "\n");
 }
 
 function colorWarnings(): boolean {
@@ -162,7 +177,7 @@ export async function main(argv: string[]): Promise<number> {
   if (parsed.subcommand === "status") return statusCommand();
   if (parsed.subcommand === "ls") return lsCommand();
   if (parsed.subcommand === "url") return urlCommand(parsed.ids[0]!);
-  if (parsed.subcommand === "close") return closeCommand(parsed.ids);
+  if (parsed.subcommand === "close") return closeCommand(parsed.ids, parsed.all);
   if (parsed.subcommand === "restart") return restartCommand();
   if (parsed.subcommand === "upgrade") return upgradeCommand();
   if (parsed.paths.length === 0) {
@@ -281,7 +296,7 @@ export async function main(argv: string[]): Promise<number> {
   for (const entry of entries) {
     console.log(entry.url);
     // A path folded into a directory entry is not a new entry of its own.
-    if (entry.reused) console.error(warningLine(`reused: ${entry.path}`));
+    if (entry.reused) note(`reused: ${entry.path}`);
   }
 
   // A file that lands on a listener others can reach must say so, and a URL
@@ -289,7 +304,7 @@ export async function main(argv: string[]): Promise<number> {
   const discovery: LanDiscovery = isWildcardAddress(record.bind)
     ? lanDiscovery()
     : { primary: null, extras: [] };
-  for (const line of registrationNotes(record, discovery)) console.error(warningLine(line));
+  for (const line of registrationNotes(record, discovery)) note(line);
 
   // A follower is watching the log, not the page, so --attach takes the place
   // of the browser handoff rather than adding to it.
@@ -305,6 +320,7 @@ function parseArguments(argv: string[]): Parsed {
     noOpen: false,
     open: false,
     attach: false,
+    all: false,
     version: false,
     help: false,
     ids: [],
@@ -340,6 +356,9 @@ function parseArguments(argv: string[]): Parsed {
         break;
       case "--lan":
         parsed.lan = true;
+        break;
+      case "--all":
+        parsed.all = true;
         break;
       case "-f":
       case "--attach":
@@ -387,8 +406,14 @@ function parseArguments(argv: string[]): Parsed {
   if (parsed.subcommand === "url" && parsed.ids.length !== 1) {
     usageError("url needs exactly one entry id");
   }
-  if (parsed.subcommand === "close" && parsed.ids.length === 0) {
-    usageError("close needs at least one entry id");
+  if (parsed.all && parsed.subcommand !== "close") {
+    usageError("--all only applies to close");
+  }
+  if (parsed.all && parsed.ids.length > 0) {
+    usageError("close --all takes no entry ids");
+  }
+  if (parsed.subcommand === "close" && !parsed.all && parsed.ids.length === 0) {
+    usageError("close needs at least one entry id, or --all");
   }
   if (parsed.paths.length === 0 && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
     usageError("--lan, --host and --port need at least one path to register");
@@ -422,7 +447,7 @@ function envPort(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.OPENX_PORT?.trim();
   if (!raw) return undefined;
   if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
-    console.error(`openx: ignoring OPENX_PORT=${raw}: not a port`);
+    note(`openx: ignoring OPENX_PORT=${raw}: not a port`);
     return undefined;
   }
   return Number(raw);
@@ -432,7 +457,7 @@ function envHost(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.OPENX_HOST?.trim();
   if (!raw) return undefined;
   if (!isIpv4Literal(raw)) {
-    console.error(`openx: ignoring OPENX_HOST=${raw}: not an IPv4 address`);
+    note(`openx: ignoring OPENX_HOST=${raw}: not an IPv4 address`);
     return undefined;
   }
   return raw;
@@ -443,7 +468,7 @@ function envIdle(env: NodeJS.ProcessEnv): number | undefined {
   if (!raw) return undefined;
   const seconds = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(seconds)) {
-    console.error(`openx: ignoring OPENX_IDLE=${raw}: not a whole number of seconds`);
+    note(`openx: ignoring OPENX_IDLE=${raw}: not a whole number of seconds`);
     return undefined;
   }
   return seconds;
@@ -1367,19 +1392,25 @@ async function urlCommand(entryId: string): Promise<number> {
   // A loopback daemon hands out a URL that only this machine can reach, which a
   // caller about to send it somewhere else has to know. stdout stays bare.
   if (isLoopbackAddress(status.record.bind)) {
-    console.error(
+    note(
       "openx: this daemon is bound to loopback; the URL works on this machine only (start it with --lan for a LAN address)",
     );
   }
   return 0;
 }
 
-async function closeCommand(ids: string[]): Promise<number> {
+async function closeCommand(ids: string[], all = false): Promise<number> {
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
   // With persistence on, a exited daemon's links still exist: close is the one
   // command that must work without it, or the only way out is stop (all of them).
-  if (!record || !recordAlive(record)) return closeFromState(ids);
+  if (!record || !recordAlive(record)) return closeFromState(ids, all);
+  // The protocol closes what it is told to; --all names the entries it listed.
+  if (all) {
+    const status = await fetchStatus();
+    if (status.kind === "fail") return status.code;
+    ids = status.data.entries.map((entry) => entry.id);
+  }
   let reply: Envelope;
   try {
     reply = await callDaemon(paths.socket, "close", { data: { ids }, timeoutMs: 2_000 });
@@ -1395,24 +1426,24 @@ async function closeCommand(ids: string[]): Promise<number> {
   for (const unknown of data.unknown) console.error(`openx: no such entry: ${unknown}`);
   // The token is not rotated, so a covered path survives under its other id.
   for (const entry of data.stillServed) {
-    console.error(`openx: ${encodePath(entry.path)} is still served by ${entry.by.join(",")}`);
+    note(`openx: ${encodePath(entry.path)} is still served by ${entry.by.join(",")}`);
   }
   return data.unknown.length > 0 ? 1 : 0;
 }
 
 /** close against a saved registry when no daemon is running. */
-function closeFromState(ids: string[]): number {
+function closeFromState(ids: string[], all = false): number {
   const stateFile = stateFileFor();
   const state = stateFile ? readPersistedState(stateFile) : null;
   if (stateFile === null || state === null) return noDaemon();
   const wanted = new Set(ids);
-  const closed = state.entries.filter((entry) => wanted.has(entry.id));
+  const closed = all ? state.entries : state.entries.filter((entry) => wanted.has(entry.id));
   for (const entry of closed) console.log(`closed ${entry.id}\t${encodePath(entry.path)}`);
   if (closed.length > 0) {
     try {
       writePersistedState(stateFile, {
         ...state,
-        entries: state.entries.filter((entry) => !wanted.has(entry.id)),
+        entries: all ? [] : state.entries.filter((entry) => !wanted.has(entry.id)),
       });
     } catch (error) {
       console.error(
@@ -1421,7 +1452,7 @@ function closeFromState(ids: string[]): number {
       return 1;
     }
   }
-  const unknown = ids.filter((id) => !state.entries.some((entry) => entry.id === id));
+  const unknown = all ? [] : ids.filter((id) => !state.entries.some((entry) => entry.id === id));
   for (const id of unknown) console.error(`openx: no such entry: ${id}`);
   return unknown.length > 0 ? 1 : 0;
 }

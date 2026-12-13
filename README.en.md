@@ -69,6 +69,7 @@ stdout carries nothing but URLs, one per line, so it feeds a script directly; wa
 | `openx ls` | List the registered entries and their ids |
 | `openx url <id>` | Print that entry's token URL again |
 | `openx close <id>` | Revoke one entry, the rest keep serving |
+| `openx close --all` | Revoke every entry, the daemon keeps running |
 | `openx stop` | Stop the daemon and revoke every link |
 | `openx restart` | Restart the daemon, links unchanged |
 | `openx upgrade` | Install the latest release, then restart |
