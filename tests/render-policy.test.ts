@@ -117,6 +117,12 @@ describe("rendererFor", () => {
     }
   });
 
+  test("a notebook extension selects the notebook viewer", () => {
+    for (const path of ["analysis.ipynb", "/x/y/REPORT.IPYNB", "C:\\work\\nb.ipynb"]) {
+      expect(rendererFor(path)).toBe("notebook");
+    }
+  });
+
   test("a path no renderer claims is null, so the text fallback decides", () => {
     for (const path of ["x.zzz", "LICENSE", "README", "notes", "/a/b/c"]) {
       expect(rendererFor(path)).toBeNull();

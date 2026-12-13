@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code";
+export type Renderer = "code" | "notebook";
 
 export interface Decision {
   inline: boolean;
@@ -113,6 +113,9 @@ export function codeLanguage(path: string): string | null {
  * because it is also what an unclaimed text file falls back to.
  */
 export function rendererFor(path: string): Renderer | null {
+  // A notebook is JSON by container but a document by content: it claims its
+  // extension ahead of the text viewer, which would otherwise show the raw JSON.
+  if (/\.ipynb$/i.test(path)) return "notebook";
   return codeLanguage(path) === null ? null : "code";
 }
 
