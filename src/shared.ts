@@ -659,6 +659,28 @@ export interface CallOptions {
   timeoutMs?: number;
 }
 
+/** Anything a frame can be handed to, as Bun's socket write reports it. */
+export interface WriteSink {
+  /** Bytes taken, fewer than offered when the buffer is full, -1 when gone. */
+  write(data: Uint8Array): number;
+}
+
+/**
+ * Bun's socket write is non-blocking: it takes what the send buffer holds and
+ * returns that count. Hand over what fits and give the rest back, so the caller
+ * can finish it on drain rather than lose the tail of a large frame.
+ */
+export function writeAvailable(sink: WriteSink, data: Uint8Array): Uint8Array {
+  let sent = 0;
+  while (sent < data.length) {
+    const written = sink.write(data.subarray(sent));
+    if (written < 0) return new Uint8Array(0);
+    if (written === 0) break;
+    sent += written;
+  }
+  return data.subarray(sent);
+}
+
 /**
  * One newline-delimited JSON request/response over the unix socket. A connect
  * failure is the only signal that means "no daemon".
@@ -669,7 +691,13 @@ export async function callDaemon(socketPath: string, op: string, options: CallOp
     const requestId = crypto.randomUUID();
     let buffer = "";
     let settled = false;
-    let socket: { end(): void; write(data: string): void } | null = null;
+    let socket: { end(): void } | null = null;
+    // A register batch can exceed the socket buffer; the rest goes on drain.
+    let pending: Uint8Array = new Uint8Array(0);
+
+    const flush = (peer: WriteSink) => {
+      pending = writeAvailable(peer, pending);
+    };
 
     const finish = (error: Error | null, envelope?: Envelope) => {
       if (settled) return;
@@ -690,9 +718,13 @@ export async function callDaemon(socketPath: string, op: string, options: CallOp
       socket: {
         open(peer) {
           socket = peer;
-          peer.write(
+          pending = Buffer.from(
             JSON.stringify({ v: PROTOCOL_VERSION, id: requestId, op, data: options.data }) + "\n",
           );
+          flush(peer);
+        },
+        drain(peer) {
+          flush(peer);
         },
         data(_peer, chunk) {
           buffer += chunk.toString();

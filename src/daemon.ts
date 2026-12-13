@@ -64,6 +64,7 @@ import {
   rewriteLockHolder,
   runtimePaths,
   unixSocketAnswers,
+  writeAvailable,
   writeServerRecord,
   type Envelope,
   type Entry,
@@ -773,18 +774,7 @@ function sendReply(socket: Bun.Socket<IpcPeer>, text: string): void {
 }
 
 function flushReplies(socket: Bun.Socket<IpcPeer>): void {
-  const pending = socket.data.outbox;
-  let sent = 0;
-  while (sent < pending.length) {
-    const written = socket.write(pending.subarray(sent));
-    // -1 means the peer is gone; 0 means a full buffer and a write on drain.
-    if (written <= 0) {
-      sent = written < 0 ? pending.length : sent;
-      break;
-    }
-    sent += written;
-  }
-  socket.data.outbox = pending.subarray(sent);
+  socket.data.outbox = writeAvailable(socket, socket.data.outbox);
 }
 
 function listenIpc(state: State, options: DaemonOptions) {
