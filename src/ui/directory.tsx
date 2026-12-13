@@ -143,7 +143,8 @@ export function directoryPage({
     <Page treeHtml={treeHtml} empty={listing.paths.length === 0} crumbs={crumbs} pane={pane} />,
   );
   return generatedPage({
-    title: dir,
+    // The tab names the file too: two open pages of one directory are common.
+    title: pane === null ? dir : `${pane.name} · ${dir}`,
     body,
     nonce,
     script,

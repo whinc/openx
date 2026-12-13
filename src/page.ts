@@ -237,17 +237,24 @@ nav.crumbs .here { color: #59636e; }
    light-only, so its host pins the scheme instead of inheriting the choice */
 .tree-host { display: flex; flex: 1; min-height: 0; }
 .tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light; }
-section.pane { min-width: 0; min-height: 0; overflow: auto; padding: 24px 28px 64px; }
+section.pane { min-width: 0; min-height: 0; overflow: auto;
+  padding: 24px clamp(16px, 3vw, 28px) 64px; }
+/* prose and tables read better in a column, and anything wider scrolls inside
+   its own box; a frame is the file's own layout and keeps the full width */
+section.pane > * { max-width: 960px; margin-inline: auto; }
+section.pane > p.empty { margin: 14vh auto 0; text-align: center; }
 section.pane.frame { display: flex; flex-direction: column; padding: 0; }
+section.pane.frame > * { max-width: none; }
 section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
 section.pane.frame header.pane-head { margin: 0; padding: 10px 14px; border-bottom: 1px solid #d1d9e0; }
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
   margin: 0; padding: 24px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-section.pane video, section.pane audio { width: 100%; }
+section.pane video { width: 100%; }
+section.pane audio { width: 100%; max-width: 520px; }
 section.pane header.pane-head { display: flex; gap: 12px; align-items: baseline;
-  margin: 0 0 18px; font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
+  margin: 0 auto 18px; font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
 section.pane header.pane-head a { font-weight: 400; white-space: nowrap; }
 @media (max-width: 720px) {
   body.split main { height: auto; }
@@ -388,6 +395,9 @@ const CLIENT_CODE = String.raw`(function () {
     reload.addEventListener("click", function () {
       try {
         sessionStorage.setItem("openx-scroll:" + location.pathname, String(window.scrollY));
+        // A directory page scrolls its pane, not the document.
+        var pane = document.querySelector("section.pane");
+        if (pane) sessionStorage.setItem("openx-pane:" + location.pathname + location.search, String(pane.scrollTop));
       } catch (error) {}
       location.reload();
     });
@@ -407,6 +417,20 @@ const CLIENT_CODE = String.raw`(function () {
       var saved = sessionStorage.getItem("openx-scroll:" + location.pathname);
       if (saved !== null) window.scrollTo(0, Number(saved));
       sessionStorage.removeItem("openx-scroll:" + location.pathname);
+      var paneKey = "openx-pane:" + location.pathname + location.search;
+      var paneSaved = sessionStorage.getItem(paneKey);
+      if (paneSaved !== null) {
+        var pane = document.querySelector("section.pane");
+        if (pane) pane.scrollTop = Number(paneSaved);
+        sessionStorage.removeItem(paneKey);
+        // Diagrams and images arrive after this point and make the pane
+        // taller, so the position is applied once more when loading is done.
+        var wanted = Number(paneSaved);
+        window.addEventListener("load", function () {
+          var late = document.querySelector("section.pane");
+          if (late) late.scrollTop = wanted;
+        });
+      }
     } catch (error) {}
   }
 

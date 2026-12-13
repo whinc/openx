@@ -21,6 +21,8 @@ interface ChildPage {
   unloadedDirectories: string[];
 }
 
+const FOCUS_KEY = "openx-tree-focus";
+
 function segment(path: string): string {
   return path
     .split("/")
@@ -44,6 +46,13 @@ function boot(data: TreeData): void {
       if (file === undefined || file === data.selected) return;
       const url = new URL(window.location.href);
       url.searchParams.set("file", file);
+      // The next page opens with the tree focused, so arrow keys keep walking
+      // the directory instead of falling back to the browser's scrolling.
+      try {
+        sessionStorage.setItem(FOCUS_KEY, "1");
+      } catch {
+        // a reader with storage disabled simply lands on the page unfocused
+      }
       window.location.assign(url.toString());
     },
   });
@@ -60,6 +69,28 @@ function boot(data: TreeData): void {
     };
   });
   model.hydrate({ fileTreeContainer: host });
+  // A long directory can put the chosen file below the fold; the row it
+  // highlights should be the one the reader is looking at. The view measures
+  // itself on the next frame, so the scroll waits for it.
+  if (data.selected !== null) {
+    let fromTree = false;
+    try {
+      fromTree = sessionStorage.getItem(FOCUS_KEY) === "1";
+      sessionStorage.removeItem(FOCUS_KEY);
+    } catch {
+      // no storage, no remembered focus
+    }
+    requestAnimationFrame(() => {
+      model.scrollToPath(data.selected!, { focus: fromTree, offset: fromTree ? "center" : "nearest" });
+      // Focus the row itself once the view has scrolled it in, so a reader who
+      // arrived with the arrow keys can keep using them.
+      if (fromTree) {
+        requestAnimationFrame(() => {
+          host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+        });
+      }
+    });
+  }
 }
 
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
