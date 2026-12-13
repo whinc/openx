@@ -27,7 +27,8 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 | Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place |
 | PDF | `.pdf` | The browser's built-in viewer |
 | Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place |
-| Text | `.txt` `.json` `.yaml` `.toml` `.csv` `.sql` `.sh`, extension-less files such as `LICENSE` | Plain text instead of a download; CSV is not turned into a table |
+| Table | `.csv` `.tsv` | A table with the first row as the header, quotes and in-cell newlines kept intact; says how many rows it left out |
+| Text | `.txt` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Plain text instead of a download |
 | Everything else | `.svg`, zip, binaries, Office documents | Downloaded (a `.svg` downloads on navigation but still renders inside a page) |
 
 ## Install

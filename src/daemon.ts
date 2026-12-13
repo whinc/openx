@@ -27,7 +27,7 @@ import {
   pageCsp,
   type LandingKind,
 } from "./page.ts";
-import { codePage } from "./viewers.ts";
+import { codePage, csvPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
   STATE_FORMAT,
@@ -136,6 +136,11 @@ const MARKDOWN_RENDER_LIMIT = 4 * 1024 * 1024;
  * same fallback: past this size the file is served as text, which streams.
  */
 const CODE_RENDER_LIMIT = 4 * 1024 * 1024;
+/**
+ * A csv table is parsed and built in one pass as well; past this size the file
+ * is served as text, which streams, rather than as a table of unknown width.
+ */
+const CSV_RENDER_LIMIT = 4 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
@@ -466,6 +471,8 @@ function serveResource(
   switch (decision.renderer) {
     case "code":
       return serveCode(req, headers, entry, file, name, stat.size);
+    case "csv":
+      return serveCsv(req, headers, entry, file, name, stat.size);
   }
 
   headers.set("Content-Type", decision.type);
@@ -583,6 +590,37 @@ function serveCode(
     source: readFileSync(file, "utf8"),
     name,
     nonce,
+    id: entry.id,
+    path: encodePath(rel),
+  });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  headers.set("Content-Disposition", contentDisposition(true, name));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
+}
+
+/**
+ * A csv or tsv file as a table. The extension picks the separator, so the two
+ * share one page; past the cap the file keeps its own bytes, the same fallback
+ * every viewer uses.
+ */
+function serveCsv(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  size: number,
+): Response {
+  if (size > CSV_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  const nonce = crypto.randomUUID();
+  const rel = relative(entry.root, file).split(sep).join("/");
+  const html = csvPage({
+    source: readFileSync(file, "utf8"),
+    name,
+    nonce,
+    delimiter: /\.tsv$/i.test(file) ? "\t" : ",",
     id: entry.id,
     path: encodePath(rel),
   });

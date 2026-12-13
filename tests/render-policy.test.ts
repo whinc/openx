@@ -181,3 +181,21 @@ describe("isTextSample", () => {
     expect(isTextSample(new Uint8Array([0xff, 0xfe, 0xfd]))).toBe(false);
   });
 });
+
+describe("the table renderer", () => {
+  test("csv and tsv claim the table page, whatever their case", () => {
+    for (const path of ["a.csv", "b.tsv", "/x/y/Report.CSV", "C:\\work\\Data.TSV"]) {
+      expect(rendererFor(path)).toBe("csv");
+    }
+  });
+
+  test("a navigation of a csv hands it to the table renderer", () => {
+    const decision = decide({ type: "text/csv", navigation: true, path: "a.csv" });
+    expect(decision).toEqual({ inline: true, type: "text/plain; charset=utf-8", renderer: "csv" });
+  });
+
+  test("a non-navigation of a csv keeps its bytes", () => {
+    const decision = decide({ type: "text/csv", navigation: false, path: "a.csv" });
+    expect(decision.renderer).toBeUndefined();
+  });
+});

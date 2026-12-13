@@ -23,7 +23,8 @@ http://127.0.0.1:8087/f/7p4wq8ze/dashboard.html?token=…
 | 图片 | `.png` `.jpg` `.gif` `.webp` `.avif` | 就地显示 |
 | PDF | `.pdf` | 浏览器内置阅读器 |
 | 音视频 | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | 播放器直接播放 |
-| 文本 | `.txt` `.json` `.yaml` `.toml` `.csv` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 纯文本显示，不会被下载；CSV 也不渲染成表格 |
+| 表格 | `.csv` `.tsv` | 首行作表头的表格，引号与单元格内换行都按原样；行太多时注明省略了多少行 |
+| 文本 | `.txt` `.json` `.yaml` `.toml` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 纯文本显示，不会被下载 |
 | 其他 | `.svg`、zip、二进制、Office 文档 | 下载（`.svg` 直接打开会下载，嵌在页面里则正常显示） |
 
 ## 安装

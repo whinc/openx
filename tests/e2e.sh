@@ -288,6 +288,65 @@ case $got in
   *) bad "a file past the render limit is served as text" "$got" ;;
 esac
 
+# --- csv and tsv tables ----------------------------------------------------
+# A navigation of a csv is a table: the first row is the header, a quoted comma
+# stays in its cell, a doubled quote is one quote, and a quoted newline does not
+# split the row. The same URL without a navigation still serves the bytes.
+printf 'name,note\r\n"Smith, John","He said ""hi"""\r\nAda,"two\r\nlines"\r\n' >"$tmp/work/people.csv"
+csv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" people.csv 2>/dev/null | head -n 1)
+csv_path=${csv_url%%\?*}
+got=$(req -o "$tmp/csv.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$csv_path")
+case $got in
+  "200 text/html"*) pass "a csv is rendered as a table" ;;
+  *) bad "a csv is rendered as a table" "$got" ;;
+esac
+grep -q '<th>name</th><th>note</th>' "$tmp/csv.html" && pass "the first row is the header" \
+  || bad "the first row is the header"
+grep -q '<td>Smith, John</td>' "$tmp/csv.html" && pass "a quoted comma stays in its cell" \
+  || bad "a quoted comma stays in its cell"
+grep -q '<td>He said &quot;hi&quot;</td>' "$tmp/csv.html" && pass "a doubled quote is one quote" \
+  || bad "a doubled quote is one quote"
+tr '\n' '|' <"$tmp/csv.html" >"$tmp/csv.flat"
+grep -q '<td>two|lines</td>' "$tmp/csv.flat" && pass "a quoted newline keeps the row whole" \
+  || bad "a quoted newline keeps the row whole"
+tr -d '\r' <"$tmp/csv.html" | cmp -s - "$tmp/csv.html" && pass "CRLF does not reach the page" \
+  || bad "CRLF does not reach the page"
+csv_type=$(req -o "$tmp/csv.raw" -w '%{content_type}' -b "$jar" "$csv_path")
+case $csv_type in
+  text/csv*) pass "a non-navigation keeps the csv type" ;;
+  *) bad "a non-navigation keeps the csv type" "$csv_type" ;;
+esac
+cmp -s "$tmp/work/people.csv" "$tmp/csv.raw" && pass "a non-navigation gets the original csv bytes" \
+  || bad "a non-navigation gets the original csv bytes"
+csv_head=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code} %{content_type}' "$csv_path")
+case $csv_head in
+  "200 text/html"*) pass "HEAD on a csv table answers the page headers" ;;
+  *) bad "HEAD on a csv table answers the page headers" "$csv_head" ;;
+esac
+csv_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$csv_path")
+csv_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$csv_path" \
+  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
+[ "$csv_head_len" = "$csv_get_len" ] && pass "HEAD reports the csv table length" \
+  || bad "HEAD reports the csv table length" "head=$csv_head_len get=$csv_get_len"
+
+# a tsv shares the page, split on its own separator
+printf 'a\tb\n1\t2\n' >"$tmp/work/sample.tsv"
+tsv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" sample.tsv 2>/dev/null | head -n 1)
+tsv_path=${tsv_url%%\?*}
+req -o "$tmp/tsv.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$tsv_path"
+grep -q '<td>1</td><td>2</td>' "$tmp/tsv.html" && pass "a tsv splits on its tab" \
+  || bad "a tsv splits on its tab"
+
+# a csv past the cap keeps its bytes instead of becoming a huge table
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.csv"
+big_csv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.csv 2>/dev/null | head -n 1)
+big_csv_path=${big_csv_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_csv_path")
+case $got in
+  "200 text/plain"*) pass "a csv past the render limit is served as text" ;;
+  *) bad "a csv past the render limit is served as text" "$got" ;;
+esac
+
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
 md_path=$(printf '%s' "$md_url" | cut -d'?' -f1)
