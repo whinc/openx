@@ -50,6 +50,9 @@ fi
 printf 'hello\nworld\n' >"$tmp/work/notes.txt"
 printf '\000\001\002BINARY' >"$tmp/work/data.bin"
 printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="served"</script></body></html>' >"$tmp/work/page.html"
+# An AI-generated report is one html file that pulls its charting library from a
+# CDN at load time; the served-file policy must let that script through.
+printf '<!doctype html><html><head><script src="https://cdn.example.com/chart.js"></script></head><body><h1>remote script</h1></body></html>' >"$tmp/work/report-cdn.html"
 printf '# Heading One\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com/x)\n' >"$tmp/work/readme.md"
 printf '# Upper Case\n' >"$tmp/work/UPPER.MD"
 
@@ -183,6 +186,18 @@ case $got in
   *) bad "html keeps its own type" "$got" ;;
 esac
 grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
+# A remote script is admitted by the served-file policy and nothing else moves:
+# a served html file is still a file, not a generated page.
+cdn_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report-cdn.html 2>/dev/null | head -n 1)
+cdn_path=${cdn_url%%\?*}
+cdn_headers=$(req -D - -o "$tmp/cdn.out" -H 'Sec-Fetch-Dest: document' -b "$jar" "$cdn_path" | tr -d '\r')
+case $(printf '%s' "$cdn_headers" | sed -n 's/^[Cc]ontent-[Tt]ype: //p') in
+  text/html*) pass "html with a remote script keeps its own type" ;;
+  *) bad "html with a remote script keeps its own type" "$(printf '%s' "$cdn_headers" | grep -i '^content-type:')" ;;
+esac
+grep -q 'src="https://cdn.example.com/chart.js"' "$tmp/cdn.out" && pass "the remote script tag is served as written" || bad "the remote script tag is served as written"
+printf '%s' "$cdn_headers" | grep -qiF "content-security-policy: script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'" \
+  && pass "the served html csp admits https scripts" || bad "the served html csp admits https scripts" "$(printf '%s' "$cdn_headers" | grep -i content-security-policy)"
 
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
@@ -1754,7 +1769,7 @@ printf '%s' "$p_md2" | grep -q '<h1>Markdown Long</h1>' && pass ".markdown rende
 
 # html: the served-file policy is one exact string
 p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}index.html" | tr -d '\r')
-p_want_csp="script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'"
+p_want_csp="script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'"
 printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp" && pass "inline html csp" || bad "inline html csp" "$(printf '%s' "$p_html_headers" | grep -i content-security-policy)"
 
 # a stylesheet: a subresource keeps its type, a navigation is plain text

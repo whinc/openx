@@ -8,8 +8,16 @@ import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
 import { canonicalPath, encodePath } from "./shared.ts";
 
+/**
+ * The policy of a served HTML file. A single-file report or dashboard often
+ * pulls its charting library from a CDN while it loads, so https: is an
+ * admitted script source; the price is that such a script runs with the entry's
+ * origin and can read every file it serves. object-src stays 'none' and both
+ * base-uri and form-action stay 'self'. Generated pages do not use this string
+ * — they carry pageCsp(), which allows no remote script.
+ */
 export const FILE_CSP =
-  "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
+  "script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 /**
  * The schemes a URL attribute may keep, one list per attribute. The page's own
