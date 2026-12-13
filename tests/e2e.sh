@@ -301,6 +301,8 @@ grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from
 grep -q '<ul>' "$tmp/md.out" && grep -q '<li>alpha</li>' "$tmp/md.out" && pass "lists keep their structure" || bad "lists keep their structure"
 grep -q '<table>' "$tmp/md.out" && grep -q '<th>a</th>' "$tmp/md.out" && pass "tables keep their structure" || bad "tables keep their structure"
 grep -q 'class="language-js"' "$tmp/md.out" && pass "fenced code carries a language class" || bad "fenced code carries a language class"
+grep -q 'class="token keyword">let</span>' "$tmp/md.out" && pass "a fence is highlighted in the daemon" || bad "a fence is highlighted in the daemon"
+grep -q 'prism\.js' "$tmp/md.out" && bad "the page ships no highlighter" || pass "the page ships no highlighter"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$tmp/md.out" && pass "raw html is escaped" || bad "raw html is escaped"
 grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
 grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
@@ -370,8 +372,8 @@ esac
 # --- embedded assets ------------------------------------------------------
 asset_build=$(sed -n 's|.*<script src="/__assets/\([0-9a-f]\{16\}\)/pele.js" defer></script>.*|\1|p' "$tmp/md.out" | head -n 1)
 [ -n "$asset_build" ] && pass "the page names a 16-hex build hash" || bad "the page names a 16-hex build hash"
-grep -q "<script src=\"/__assets/$asset_build/prism.js\" defer></script>" "$tmp/md.out" \
-  && pass "the page loads Prism from its own origin" || bad "the page loads Prism from its own origin"
+grep -q "<script src=\"/__assets/$asset_build/pele.js\" defer></script>" "$tmp/md.out" \
+  && pass "the page loads only the diagram renderer" || bad "the page loads only the diagram renderer"
 
 asset_url="$origin/__assets/$asset_build/prism.js"
 asset_headers=$(req -D - -o "$tmp/prism.js" -b "$jar" "$asset_url" | tr -d '\r')

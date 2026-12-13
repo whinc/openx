@@ -7,6 +7,7 @@ import { readdirSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
+import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { canonicalPath, encodePath } from "./shared.ts";
 
@@ -504,10 +505,9 @@ export function generatedPage({
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
-    // The inline script comes before the deferred bundles: it is what tells
-    // Prism not to highlight on load, and both the nonce and the durable
-    // 'self' in script-src authorise this order. The change-stream boot waits
-    // for DOMContentLoaded, so running here is safe for it too.
+    // The inline script comes before the deferred bundles: the nonce and the
+    // durable 'self' in script-src authorise this order. The change-stream and
+    // diagram boots wait for DOMContentLoaded, so running here is safe for them.
     nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
     `</head><body><main>${body}</main></body></html>`,
@@ -515,9 +515,9 @@ export function generatedPage({
 }
 
 /**
- * The one inline script a Markdown page carries. Both bundles load deferred and
- * same-origin, so this runs first — which is where Prism is told not to
- * highlight on load — and then at DOMContentLoaded, when pele is ready.
+ * The one inline script a Markdown page carries. The diagram bundle loads
+ * deferred and same-origin, so this runs first and its DOMContentLoaded handler
+ * finds pele ready; the code blocks are already coloured in the bytes.
  *
  * render() does not give an svg its own id prefix the way mount() does, so
  * every diagram on the page passes a different one. The two font stacks are the
@@ -525,9 +525,7 @@ export function generatedPage({
  * options and draws them with those variables.
  */
 function mermaidBoot(): string {
-  return `window.Prism = window.Prism || {};
-window.Prism.manual = true;
-addEventListener("DOMContentLoaded", () => {
+  return `addEventListener("DOMContentLoaded", () => {
   const blocks = Array.from(document.querySelectorAll("pre > code.language-mermaid"));
   if (window.pele) blocks.forEach((code, index) => {
     const pre = code.parentElement;
@@ -569,16 +567,48 @@ addEventListener("DOMContentLoaded", () => {
       pre.before(note);
     }
   });
-  if (!window.Prism || !window.Prism.highlightElement) return;
-  // Prism throws on a language it has no grammar for, and a throw here would
-  // stop every later block, so only known grammars are highlighted.
-  document.querySelectorAll("pre > code[class*='language-']").forEach((code) => {
-    const prefixed = code.className.split(" ").filter((name) => name.indexOf("language-") === 0)[0];
-    const language = prefixed ? prefixed.slice("language-".length) : "";
-    if (!language || language === "mermaid" || !window.Prism.languages[language]) return;
-    window.Prism.highlightElement(code);
-  });
 });`;
+}
+
+/**
+ * Bun's Markdown output escapes exactly these five entities, and a fence body
+ * has to be decoded before the highlighter sees it.
+ */
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITIES[entity]!);
+}
+
+/**
+ * A fenced block, with its language when the fence names one: Bun writes the
+ * info string straight into the class, so this match is also the whole of the
+ * grammar lookup.
+ */
+const FENCED_CODE = /<pre><code( class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g;
+
+/**
+ * Colours every fenced block in the parsed document, so the reader's browser
+ * never downloads the bundle: the body is decoded, run through the same
+ * highlighter the code page uses, and Prism escapes the result again as it
+ * emits its spans. A mermaid fence is left as source, because the page's own
+ * script reads its text to draw the diagram; a fence whose grammar the bundle
+ * does not carry comes back as escaped text.
+ */
+function highlightFences(html: string): string {
+  return html.replace(
+    FENCED_CODE,
+    (match: string, attr: string | undefined, language: string | undefined, body: string) => {
+      if (!attr || !language || language === "mermaid") return match;
+      return `<pre><code${attr}>${highlight(decodeEntities(body), language)}</code></pre>`;
+    },
+  );
 }
 
 export interface MarkdownPageInput {
@@ -697,15 +727,20 @@ export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInpu
   const title = metaName || heading || name;
   // The name is the card's heading when that leaves exactly one on the page.
   const cardTitle = metaName && (!heading || named) ? metaName : "";
+  // The allowlist runs over the parsed document, before the highlight: Prism
+  // escapes what it emits and adds nothing but its own token spans, while the
+  // URL filter would rewrite a fence that merely prints `href="…"`.
   const body =
     (skill ? frontmatterCard(skill.fields, cardTitle) : "") +
-    sanitizeHtml(Bun.markdown.html(doc, { noHtmlBlocks: true, noHtmlSpans: true }));
-  // One inline slot carries both boots: the diagram pass first (it is what
-  // tells Prism not to highlight on load), then the change stream.
+    highlightFences(
+      sanitizeHtml(Bun.markdown.html(doc, { noHtmlBlocks: true, noHtmlSpans: true })),
+    );
+  // One inline slot carries both boots: the diagram pass first, then the
+  // change stream.
   const boot = id
     ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false })
     : mermaidBoot();
-  return generatedPage({ title, body, nonce, script: boot, assets: ["pele.js", "prism.js"] });
+  return generatedPage({ title, body, nonce, script: boot, assets: ["pele.js"] });
 }
 
 export function baseHeaders(): Headers {

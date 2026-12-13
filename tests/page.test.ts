@@ -199,8 +199,8 @@ describe("markdownPage", () => {
 
   test("the page references no external script or stylesheet", () => {
     const html = page("# hi\n\n```js\nlet x = 1;\n```\n");
-    // The renderer and highlighter are the daemon's own bytes: every script tag
-    // must be same-origin, and there is no stylesheet tag at all.
+    // The diagram renderer is the daemon's own bytes: every script tag must be
+    // same-origin, and there is no stylesheet tag at all.
     expect(html).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
     expect(html).not.toMatch(/<script[^>]*src="http/i);
     expect(html).not.toMatch(/<link\b/i);
@@ -252,6 +252,16 @@ describe("markdownPage", () => {
       '<code class="language-mermaid">',
     );
   });
+
+  test("a fence is coloured in the daemon; an unknown grammar keeps its escaped text", () => {
+    const js = page("```js\nconst a = \"<b>\" && x;\n```\n");
+    expect(js).toContain('<span class="token keyword">const</span>');
+    // The source survives the decode-and-rehighlight round trip.
+    expect(js).toContain('<span class="token string">"&lt;b>"</span>');
+    const unknown = page("```notagrammar\nif (a < b) return;\n```\n");
+    expect(unknown).toContain("if (a &lt; b) return;");
+    expect(unknown).not.toContain('class="token');
+  });
 });
 
 describe("FILE_CSP", () => {
@@ -287,17 +297,18 @@ describe("the page's embedded assets", () => {
     nonce: "n1",
   });
 
-  test("loads both bundles from its own build hash, same-origin", () => {
-    for (const name of ["pele.js", "prism.js"]) {
-      expect(html).toContain(`<script src="/__assets/${ASSET_BUILD}/${name}" defer></script>`);
-    }
+  test("loads only the diagram renderer from its own build hash, same-origin", () => {
+    expect(html).toContain(`<script src="/__assets/${ASSET_BUILD}/pele.js" defer></script>`);
+    expect(html).not.toContain("prism.js");
     const sources = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]!);
-    expect(sources.length).toBe(2);
-    for (const source of sources) expect(source.startsWith("/__assets/")).toBe(true);
+    expect(sources).toEqual([`/__assets/${ASSET_BUILD}/pele.js`]);
   });
 
-  test("Prism is told not to highlight on its own, so mermaid fences reach pele first", () => {
-    expect(html).toContain("Prism.manual = true");
+  test("the fenced block arrives already highlighted, and the page ships no highlighter", () => {
+    // The daemon runs the bundle the browser used to load, so the token spans
+    // are in the response bytes and the page carries no Prism of its own.
+    expect(html).toContain('<span class="token keyword">let</span>');
+    expect(html).not.toContain("window.Prism");
   });
 
   test("every mermaid fence is drawn under its own id prefix", () => {
@@ -322,9 +333,11 @@ describe("the page's embedded assets", () => {
     expect(html).toContain("pre.remove()");
   });
 
-  test("only grammars Prism knows are highlighted, so an exotic fence keeps its text", () => {
-    expect(html).toContain("window.Prism.languages[language]");
-    expect(html).toContain('language === "mermaid"');
+  test("a mermaid fence keeps its raw source for the renderer to read", () => {
+    // pele reads textContent, so a token span would still work, but the fence
+    // has no grammar worth colouring and the boot is what turns it into a
+    // diagram: the source must arrive untouched.
+    expect(html).toContain('<code class="language-mermaid">graph TD; A--&gt;B;');
   });
 
   test("the inline script is syntactically valid JavaScript", () => {

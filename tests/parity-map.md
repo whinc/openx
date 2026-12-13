@@ -113,7 +113,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | --- | --- |
 | `health needs token` | `/__health` is gone; readiness is the socket `ping` |
 | `health with token` | same endpoint; the CLI cannot reach it by design |
-| `prism core cdn` | assets are embedded and served from `/__assets/<hash>/prism.js` — see `the page loads Prism from its own origin` |
+| `prism core cdn` | assets are embedded and served from `/__assets/<hash>/prism.js`, and the Markdown page no longer loads it — see `the page ships no highlighter` |
 | `prism autoloader cdn` | the autoloader cannot run offline; the full language set ships in the bundle — see `Prism is served byte for byte` |
 | `link copied with token` | the handoff moved to the yazi adapter; the CLI prints the token-bearing URL — see `prints the canonical file URL with a token` |
 | `clipboard via ya` | yazi-specific; the adapter calls `ya.clipboard` with stdout |
