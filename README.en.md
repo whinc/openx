@@ -21,19 +21,19 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 
 | Kind | Formats | What you get | Looks like |
 | --- | --- | --- | --- |
-| Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | ![A rendered Markdown page](examples/screenshots/markdown.png) |
-| Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level | ![A directory index](examples/screenshots/directory.png) |
-| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | ![A single-file HTML report](examples/screenshots/html.png) |
-| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | ![An image](examples/screenshots/image.png) |
-| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | ![An SVG wrapper page](examples/screenshots/svg.png) |
-| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | ![A PDF page](examples/screenshots/pdf.png) |
-| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | ![A video player](examples/screenshots/media.png) |
-| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; says how many rows it left out | ![A CSV table](examples/screenshots/table.png) |
-| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | ![A notebook page](examples/screenshots/notebook.png) |
-| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | ![A code page](examples/screenshots/code.png) |
+| Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [![A rendered Markdown page](examples/screenshots/thumbs/markdown.png)](examples/screenshots/markdown.png) |
+| Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level | [![A directory index](examples/screenshots/thumbs/directory.png)](examples/screenshots/directory.png) |
+| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | [![A single-file HTML report](examples/screenshots/thumbs/html.png)](examples/screenshots/html.png) |
+| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | [![An image](examples/screenshots/thumbs/image.png)](examples/screenshots/image.png) |
+| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [![An SVG wrapper page](examples/screenshots/thumbs/svg.png)](examples/screenshots/svg.png) |
+| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | [![A PDF page](examples/screenshots/thumbs/pdf.png)](examples/screenshots/pdf.png) |
+| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | [![A video player](examples/screenshots/thumbs/media.png)](examples/screenshots/media.png) |
+| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; says how many rows it left out | [![A CSV table](examples/screenshots/thumbs/table.png)](examples/screenshots/table.png) |
+| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | [![A notebook page](examples/screenshots/thumbs/notebook.png)](examples/screenshots/notebook.png) |
+| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | [![A code page](examples/screenshots/thumbs/code.png)](examples/screenshots/code.png) |
 | Everything else | zip, binaries, Office documents | Downloaded | — |
 
-The screenshots are the samples in this repository: `openx examples/` opens the directory, and each file in it is a fixture you can also use as a reference after a change.
+The screenshots are the samples in this repository: `openx examples/` opens the directory, and each file in it is a fixture you can also use as a reference after a change. Click a thumbnail for the 1200 px original.
 
 ## Install
 
