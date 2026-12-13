@@ -255,10 +255,27 @@ describe("markdownPage", () => {
 });
 
 describe("FILE_CSP", () => {
-  test("a served html file keeps its own inline and external scripts", () => {
+  // A generated page may not reach the network for a script; a served file may,
+  // because a single-file report pulls its library from a CDN while the page
+  // loads. Only script-src is widened — everything else stays locked down.
+  test("a served html file keeps its own inline and https scripts", () => {
     expect(FILE_CSP).toBe(
-      "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'",
     );
+  });
+
+  test("the widening stops at script-src: the other three directives are unchanged", () => {
+    for (const exact of ["object-src 'none'", "base-uri 'self'", "form-action 'self'"]) {
+      expect(FILE_CSP).toContain(`; ${exact}`);
+    }
+    expect(FILE_CSP.split("; ").map((directive) => directive.split(" ")[0])).toEqual([
+      "script-src",
+      "object-src",
+      "base-uri",
+      "form-action",
+    ]);
+    // https: is a source for scripts alone; it must not leak into any other slot.
+    expect(FILE_CSP.match(/https:/g)).toHaveLength(1);
   });
 });
 

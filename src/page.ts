@@ -1,6 +1,7 @@
 // Page-level concerns: the response headers every route shares, the policy of a
-// served HTML file, the single generated page shell and the two generated
-// pages built on it - a directory index and a rendered Markdown document.
+// served HTML file, the single generated page shell and the pages built on it -
+// a directory index, a rendered Markdown document and (in viewers.ts) the
+// code/text viewer.
 
 import { readdirSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
@@ -11,8 +12,16 @@ import { canonicalPath, encodePath } from "./shared.ts";
 
 export { escapeHtml } from "./html.ts";
 
+/**
+ * The policy of a served HTML file. A single-file report or dashboard often
+ * pulls its charting library from a CDN while it loads, so https: is an
+ * admitted script source; the price is that such a script runs with the entry's
+ * origin and can read every file it serves. object-src stays 'none' and both
+ * base-uri and form-action stay 'self'. Generated pages do not use this string
+ * — they carry pageCsp(), which allows no remote script.
+ */
 export const FILE_CSP =
-  "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
+  "script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 /**
  * The schemes a URL attribute may keep, one list per attribute. The page's own
