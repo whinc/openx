@@ -245,43 +245,35 @@ describe("markdownPage", () => {
     expect(html).toContain("<style>");
   });
 
-  test("a SKILL.md frontmatter becomes a card, not a setext heading", () => {
+  test("frontmatter is shown as highlighted YAML on any Markdown file", () => {
     const html = page(
-      '---\nname: demo-skill\ndescription: "Line one\\nline two"\nallowed-tools: Bash(ls:*)\ntriggers:\n  - one\n---\n\n# Demo\n',
-      "SKILL.md",
+      '---\nname: demo-skill\ndescription: "Line one\\nline two"\ntriggers:\n  - one\n---\n\n# Demo\n',
+      "notes.md",
     );
-    expect(html).toContain('<header class="frontmatter">');
-    expect(html).toContain('<p class="frontmatter-name">demo-skill</p>');
-    expect(html).toContain('<p class="frontmatter-description">Line one\nline two</p>');
-    expect(html).toContain("<dt>allowed-tools</dt><dd>Bash(ls:*)</dd>");
-    // A list under a key is not flattened into the card.
-    expect(html).not.toContain("triggers");
-    expect(html).not.toContain("---");
-    expect(html).toContain("<title>demo-skill</title>");
-    expect(html.match(/<h1>/g)).toHaveLength(1);
+    expect(html).toContain('<pre><code class="language-yaml">');
+    // The block reaches the page as it was written, list items and all, with
+    // its own delimiters and no key dropped.
+    expect(html).toContain('<span class="token punctuation">---</span>');
+    expect(html).toContain('<span class="token key atrule">name</span>');
+    expect(html).toContain("Line one\\nline two");
+    expect(html).toContain('<span class="token punctuation">-</span> one');
+    expect(html).toContain('<span class="token key atrule">triggers</span>');
+    // It is a code block, not a setext heading, and the body keeps its own.
+    expect(html).not.toMatch(/<h2[^>]*>/);
+    expect(html).toContain("<h1>Demo</h1>");
+    expect(html).toContain("<title>Demo</title>");
   });
 
-  test("the card is the page header when the body heading repeats the name", () => {
-    const html = page(
-      "---\nname: demo-skill\ndescription: A skill.\n---\n\n# demo-skill\n\nBody.\n",
-      "SKILL.md",
-    );
-    expect(html).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
-    expect(html).toContain('<p class="frontmatter-description">A skill.</p>');
-    expect(html.match(/<h1>/g)).toHaveLength(1);
-    expect(html).toContain("<p>Body.</p>");
-    expect(html).toContain("<title>demo-skill</title>");
-    // A body with no heading of its own takes the name as the card's heading.
-    const headlessBody = page("---\nname: demo-skill\n---\n\nJust prose.\n", "SKILL.md");
-    expect(headlessBody).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
-    expect(headlessBody.match(/<h1>/g)).toHaveLength(1);
-  });
-
-  test("a SKILL.md without frontmatter, and other names with it, render as before", () => {
-    expect(page("# Plain\n", "SKILL.md")).not.toContain('<header class="frontmatter">');
-    expect(page("---\nname: x\n---\n\nbody\n", "notes.md")).not.toContain(
-      '<header class="frontmatter">',
-    );
+  test("the file name no longer decides, and a body without a heading falls back to it", () => {
+    const source = "---\nname: demo-skill\n---\n\nProse.\n";
+    const skill = page(source, "SKILL.md");
+    expect(skill).toContain('<pre><code class="language-yaml">');
+    expect(skill).toContain("<p>Prose.</p>");
+    expect(skill).toContain("<title>SKILL.md</title>");
+    // A file without frontmatter is untouched.
+    const plain = page("# Plain\n", "SKILL.md");
+    expect(plain).not.toContain("language-yaml");
+    expect(plain).toContain("<title>Plain</title>");
   });
 
   test("a mermaid fence stays a language-mermaid block for the renderer", () => {

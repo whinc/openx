@@ -220,17 +220,6 @@ hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* mermaid (pele) diagrams */
 .diagram { margin: 1em 0; }
 p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
-/* a skill's frontmatter, rendered as a metadata card */
-header.frontmatter { margin: 0 0 32px; padding: 14px 18px; border: 1px solid #d1d9e0;
-  border-radius: 8px; background: #f6f8fa; }
-header.frontmatter .frontmatter-name { margin: 0 0 4px; font: 600 13px/1.4 ${PAGE_MONO}; color: #59636e; }
-header.frontmatter h1 { margin: 0 0 6px; padding: 0; border: 0; font-size: 26px; }
-header.frontmatter .frontmatter-description { margin: 0; font-size: 14px; line-height: 1.6;
-  color: #59636e; white-space: pre-wrap; }
-header.frontmatter dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px;
-  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid #d1d9e0; font-size: 13px; }
-header.frontmatter dt { color: #59636e; }
-header.frontmatter dd { margin: 0; font-family: ${PAGE_MONO}; white-space: pre-wrap; word-break: break-word; }
 /* landing page: the reason comes first, the guidance after */
 .notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid #d4a72c;
   border-left: 4px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
@@ -750,90 +739,14 @@ export interface MarkdownPageInput {
   path?: string;
 }
 
-interface FrontmatterField {
-  key: string;
-  value: string;
-  /** A list or nested map followed the key: its text is not a scalar value. */
-  nested?: boolean;
-}
-
-/** Only a SKILL.md opens with frontmatter; any other Markdown starts as prose. */
-function isSkillFile(name: string): boolean {
-  return name.toLowerCase() === "skill.md";
-}
-
 /**
- * Splits a leading YAML frontmatter block into its top-level keys. This is not
- * a YAML parser: a value is one line, and indented lines under a key (a list or
- * a nested map) stay attached to it as text.
+ * Splits a leading YAML frontmatter block off the body. The block is kept
+ * verbatim: it is shown as the YAML it is, so nothing here parses keys.
  */
-function splitFrontmatter(source: string): { fields: FrontmatterField[]; body: string } | null {
-  const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
+function splitFrontmatter(source: string): { block: string; body: string } | null {
+  const block = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
   if (!block) return null;
-  const fields: FrontmatterField[] = [];
-  for (const line of block[1]!.split(/\r?\n/)) {
-    const pair = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(line);
-    if (pair) {
-      // A block scalar's marker is not text; its lines arrive indented below.
-      const value = /^[|>][-+]?$/.test(pair[2]!.trim()) ? "" : unquote(pair[2]!);
-      fields.push({ key: pair[1]!, value });
-      continue;
-    }
-    const text = line.trim().replace(/^- /, "");
-    const last = fields[fields.length - 1];
-    if (last && text) {
-      last.nested = true;
-      last.value = last.value ? last.value + "\n" + text : text;
-    }
-  }
-  return { fields, body: source.slice(block[0].length) };
-}
-
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed) as string;
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
-  }
-  return trimmed;
-}
-
-/**
- * Frontmatter as the page's header: the name as its title when the body does
- * not already carry one, the description, then the remaining scalar keys. A
- * nested map or a list is only summarised by its key here, so those lines are
- * left out rather than dumped as a wall of text.
- */
-function frontmatterCard(fields: FrontmatterField[], title: string): string {
-  const value = (key: string) => fields.find((field) => field.key === key)?.value ?? "";
-  const name = value("name");
-  const description = value("description");
-  // A body that already names itself keeps that heading; the id is a label.
-  const label = title ? "" : name;
-  const rest = fields.filter(
-    (field) =>
-      field.key !== "name" &&
-      field.key !== "description" &&
-      field.value &&
-      !field.nested,
-  );
-  if (!title && !description && rest.length === 0) return "";
-  return [
-    '<header class="frontmatter">',
-    title ? `<h1>${escapeHtml(title)}</h1>` : "",
-    label ? `<p class="frontmatter-name">${escapeHtml(label)}</p>` : "",
-    description ? `<p class="frontmatter-description">${escapeHtml(description)}</p>` : "",
-    rest.length
-      ? `<dl>${rest.map((field) => `<dt>${escapeHtml(field.key)}</dt><dd>${escapeHtml(field.value)}</dd>`).join("")}</dl>`
-      : "",
-    "</header>",
-  ].join("");
+  return { block: block[0].replace(/\r?\n$/, ""), body: source.slice(block[0].length) };
 }
 
 /**
@@ -842,25 +755,19 @@ function frontmatterCard(fields: FrontmatterField[], title: string): string {
  * untrusted content that shares the daemon's origin and its token cookie.
  */
 export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
-  // A skill's frontmatter read as Markdown becomes prose, and its closing ---
-  // turns the whole block into a setext heading. It becomes the page header
-  // instead, and a body heading that only repeats the name is dropped.
-  const skill = isSkillFile(name) ? splitFrontmatter(source) : null;
-  const raw = skill ? skill.body : source;
+  // Frontmatter read as Markdown becomes prose, and its closing --- turns the
+  // block into a setext heading. Any file that opens with one shows it as YAML.
+  const meta = splitFrontmatter(source);
+  const raw = meta ? meta.body : source;
   const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(raw)?.[1]?.trim();
-  const metaName = skill?.fields.find((field) => field.key === "name")?.value ?? "";
-  const named = !!metaName && !!heading && heading.toLowerCase() === metaName.toLowerCase();
-  const doc = named ? raw.replace(/^ {0,3}#[ \t]+.+\r?\n?/m, "") : raw;
-  const title = metaName || heading || name;
-  // The name is the card's heading when that leaves exactly one on the page.
-  const cardTitle = metaName && (!heading || named) ? metaName : "";
+  const title = heading || name;
   // The allowlist runs over the parsed document, before the highlight: Prism
   // escapes what it emits and adds nothing but its own token spans, while the
   // URL filter would rewrite a fence that merely prints `href="…"`.
   const body =
-    (skill ? frontmatterCard(skill.fields, cardTitle) : "") +
+    (meta ? `<pre><code class="language-yaml">${highlight(meta.block, "yaml")}</code></pre>` : "") +
     highlightFences(
-      sanitizeHtml(Bun.markdown.html(doc, { noHtmlBlocks: true, noHtmlSpans: true })),
+      sanitizeHtml(Bun.markdown.html(raw, { noHtmlBlocks: true, noHtmlSpans: true })),
     );
   // One inline slot carries both boots: the diagram pass first, then the
   // change stream.
