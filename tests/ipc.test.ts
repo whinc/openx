@@ -76,6 +76,51 @@ describe("ipc frames", () => {
     }
   }, 20_000);
 
+  test("a peer that stops reading is dropped instead of buffered without bound", async () => {
+    const { socket, child } = await start();
+    try {
+      const paths = entryDirs(join(root, `work-${seq}`), 60);
+      for (const batch of [paths.slice(0, 30), paths.slice(30)]) {
+        const reply = await callDaemon(socket, "register", { data: { paths: batch }, timeoutMs: 10_000 });
+        expect(reply.ok).toBe(true);
+      }
+
+      let peer: Bun.Socket<unknown> | null = null;
+      const closed = new Promise<void>((resolve, reject) => {
+        Bun.connect({
+          unix: socket,
+          socket: {
+            open(socket_) {
+              peer = socket_;
+              let burst = "";
+              for (let i = 0; i < 200; i++) burst += JSON.stringify({ v: 1, id: `r${i}`, op: "status" }) + "\n";
+              socket_.write(burst);
+              // Stop reading: the replies pile up in the daemon instead.
+              socket_.pause();
+            },
+            data() {},
+            error() {},
+            close() {
+              resolve();
+            },
+          },
+        }).catch(reject);
+      });
+      await Bun.sleep(300);
+      peer!.resume();
+      const outcome = await Promise.race([
+        closed.then(() => "closed"),
+        Bun.sleep(5_000).then(() => "still open"),
+      ]);
+      expect(outcome).toBe("closed");
+      // Dropping the slow peer must not disturb the listener.
+      expect((await callDaemon(socket, "ping", { timeoutMs: 2_000 })).ok).toBe(true);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }, 20_000);
+
   test("a register request larger than the socket buffer reaches the daemon", async () => {
     const { socket, child } = await start();
     try {

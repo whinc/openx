@@ -756,7 +756,7 @@ function redirect(url: URL, headers: Headers): Response {
 interface IpcPeer {
   buffer: string;
   attached?: boolean;
-  /** Reply bytes that did not fit the socket buffer; drained on the next write. */
+  /** Reply bytes the socket buffer did not take; finished when the socket drains. */
   outbox: Uint8Array;
 }
 
@@ -766,10 +766,19 @@ interface IpcPeer {
  * large registry — has to be finished when the socket drains; writing it once
  * loses the tail and leaves the caller waiting out its timeout.
  */
-function sendReply(socket: Bun.Socket<IpcPeer>, text: string): void {
+function sendReply(state: State, socket: Bun.Socket<IpcPeer>, text: string): void {
   const bytes = Buffer.from(text);
-  socket.data.outbox =
+  const outbox =
     socket.data.outbox.length > 0 ? Buffer.concat([socket.data.outbox, bytes]) : bytes;
+  // One big reply is allowed to stream, but a peer that keeps asking while
+  // reading nothing must not grow the backlog without bound.
+  if (outbox.length > MAX_IPC_FRAME_CHARS && socket.data.outbox.length > 0) {
+    log(state, "ipc peer stopped reading its replies; dropping it");
+    socket.data.outbox = new Uint8Array(0);
+    socket.end();
+    return;
+  }
+  socket.data.outbox = outbox;
   flushReplies(socket);
 }
 
@@ -797,9 +806,9 @@ function listenIpc(state: State, options: DaemonOptions) {
             void handleOp(envelope, state, options, socket)
               .then((reply) => {
                 try {
-                  sendReply(socket, JSON.stringify(reply) + "\n");
-                } catch {
-                  // the client went away
+                  sendReply(state, socket, JSON.stringify(reply) + "\n");
+                } catch (error) {
+                  log(state, `ipc reply failed: ${error instanceof Error ? error.message : String(error)}`);
                 }
               })
               .catch((error) => log(state, `op failed: ${error instanceof Error ? error.message : String(error)}`));
