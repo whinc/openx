@@ -53,12 +53,17 @@ path is the file and the served root is its parent. `status` prints it percent-e
 a tab, space or newline in a filename cannot break the line.
 
 **Generated page** — A page openx builds itself: a rendered Markdown page, a directory
-index, a code/text viewer page, a csv or tsv table page, an svg wrapper page or a
+page, a code/text viewer page, a csv or tsv table page, an svg wrapper page or a
 notebook page. Generated pages carry the event stream, the change
 banner and the keepalive, which
 is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
 is not a generated page — it is bytes passed through unchanged, so it is a snapshot whose
 URL lives only as long as the idle window.
+
+**Directory page** — The generated page a directory entry serves: a tree of the directory
+in `<aside>`, the file named by `?file=` rendered in the pane beside it. The tree lists
+the page's own level plus the levels leading to that file; any other folder is fetched from
+`/__tree/<id>/<dir>` when it is opened. It replaced the `ls -al` index (ADR 0004).
 
 **Idle window** — The period with no activity after which the daemon exits, 600 s by
 default. Activity is an open event stream, a held attach connection, or an authorised

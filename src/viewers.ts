@@ -27,9 +27,14 @@ export interface CodePageInput {
  * wrapped or scrolled line cannot move the numbering out of step.
  */
 export function codePage({ source, name, nonce, id, path }: CodePageInput): string {
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeBody(source, name);
+  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeView(source, name).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
   return generatedPage({ title: name, body, nonce, script });
+}
+
+/** The viewer's markup alone: the page adds its heading, the pane does not. */
+export function codeView(source: string, name: string): { html: string } {
+  return { html: codeBody(source, name) };
 }
 
 function codeBody(source: string, name: string): string {
@@ -79,10 +84,14 @@ export interface CsvPageInput {
  * is stated in the page instead of being silent.
  */
 export function csvPage({ source, name, nonce, delimiter, id, path }: CsvPageInput): string {
-  const rows = parseRows(source, delimiter);
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + tableBody(rows);
+  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + csvView(source, delimiter).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
   return generatedPage({ title: name, body, nonce, script });
+}
+
+/** The table and its row note, without the page around them. */
+export function csvView(source: string, delimiter: string): { html: string } {
+  return { html: tableBody(parseRows(source, delimiter)) };
 }
 
 /**
@@ -188,10 +197,22 @@ export function svgPage({ name, nonce, id, path }: SvgPageInput): string {
   const reference = escapeHtml(lastSegment(path === undefined || path === "" ? encodePath(name) : path));
   const body =
     `<h1 class="path">${escapeHtml(name)}</h1>` +
-    `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
-    '<p class="svg-note">SVG image · shown as an image, so any script inside the file does not run.</p>';
+    svgView(reference, name).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
   return generatedPage({ title: name, body, nonce, script });
+}
+
+/**
+ * An SVG referenced as an image from `reference`, which is already encoded:
+ * a context where script does not run, so the file is neither rewritten nor
+ * sanitised.
+ */
+export function svgView(reference: string, name: string): { html: string } {
+  return {
+    html:
+      `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
+      '<p class="svg-note">SVG image · shown as an image, so any script inside the file does not run.</p>',
+  };
 }
 
 /**
@@ -246,10 +267,14 @@ function parseNotebook(source: string): Notebook | null {
  * this page ever shows.
  */
 export function notebookPage({ source, name, nonce, id, path }: NotebookPageInput): string {
-  const notebook = parseNotebook(source);
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + notebookBody(notebook);
+  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + notebookView(source).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
   return generatedPage({ title: name, body, nonce, script });
+}
+
+/** The cells and their stored outputs, without the page around them. */
+export function notebookView(source: string): { html: string } {
+  return { html: notebookBody(parseNotebook(source)) };
 }
 
 /** The text a cell's source or an output's text carries: a string or lines. */

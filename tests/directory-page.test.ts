@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { directoryPage } from "../src/page.ts";
+import { directoryPage } from "../src/ui/directory.tsx";
 
 const ID = "3x7kq9ab";
 let root = "";
@@ -21,101 +21,141 @@ function put(rel: string, body = ""): void {
   writeFileSync(target, body);
 }
 
+interface TreeData {
+  paths: string[];
+  unloadedDirectories: string[];
+  initialExpandedPaths: string[];
+  initialSelectedPaths: string[];
+  entry: string;
+  dir: string;
+  selected: string | null;
+}
+
+function treeData(html: string): TreeData {
+  const start = html.indexOf("window.__openxTree=") + "window.__openxTree=".length;
+  const end = html.indexOf(";\n", start);
+  return JSON.parse(html.slice(start, end)) as TreeData;
+}
+
 describe("directoryPage", () => {
-  test("the absolute path is the title and every child gets an ls -al row", () => {
+  test("the tree lists the page's own directory, directories slashed", () => {
     put("notes.txt", "hello");
     mkdirSync(join(root, "sub"));
 
-    const html = directoryPage({ id: ID, root, dir: root });
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    const data = treeData(html);
 
-    expect(html).toContain(`<h1 class="path">${root}</h1>`);
-    // A directory row starts with d, a file row with -, and both carry the
-    // uid/gid pair and the mtime the mode string sits beside.
-    expect(html).toMatch(
-      new RegExp(`d[-rwx]{9} +\\d+ +\\d+/\\d+ +\\d+ \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} </span><a class="dir" href="/d/${ID}/sub/">sub/</a>`),
-    );
-    expect(html).toMatch(
-      new RegExp(`-[-rwx]{9} +\\d+ +\\d+/\\d+ +\\d+ \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} </span><a class="" href="/d/${ID}/notes.txt">notes.txt</a>`),
-    );
+    expect(data.paths).toEqual(["sub/", "notes.txt"]);
+    expect(data.unloadedDirectories).toEqual(["sub/"]);
+    expect(html).toContain(`<title>${root}</title>`);
   });
 
-  test("directories come before files, and names sort inside each group", () => {
-    put("b.txt");
-    put("a.txt");
-    mkdirSync(join(root, "zdir"));
-    mkdirSync(join(root, "adir"));
+  test("the selected file's ancestors are open, and it is selected", () => {
+    put("a/b/deep.md", "# hi");
 
-    const html = directoryPage({ id: ID, root, dir: root })!;
-    const at = (name: string) => html.indexOf(`>${name}</a>`);
+    const data = treeData(directoryPage({ id: ID, dir: root, rel: "", selected: "a/b/deep.md", nonce: "n1" })!);
 
-    expect(at("adir/")).toBeGreaterThan(-1);
-    expect(at("adir/")).toBeLessThan(at("zdir/"));
-    expect(at("zdir/")).toBeLessThan(at("a.txt"));
-    expect(at("a.txt")).toBeLessThan(at("b.txt"));
+    expect(data.paths).toContain("a/");
+    expect(data.paths).toContain("a/b/");
+    expect(data.paths).toContain("a/b/deep.md");
+    expect(data.initialExpandedPaths).toEqual(["a/", "a/b/"]);
+    expect(data.initialSelectedPaths).toEqual(["a/b/deep.md"]);
+    // Every directory on the way is open, so none of them is still unloaded.
+    expect(data.unloadedDirectories).toEqual([]);
   });
 
-  test("hidden entries are dimmed", () => {
-    put(".secret");
-
-    const html = directoryPage({ id: ID, root, dir: root });
-
-    expect(html).toContain(`class=" hid" href="/d/${ID}/.secret"`);
-  });
-
-  test("an empty directory says so", () => {
-    const html = directoryPage({ id: ID, root, dir: root });
-
-    expect(html).toContain('<p class="empty">empty</p>');
-  });
-
-  test("the served root has no parent link", () => {
-    mkdirSync(join(root, "sub"));
-
-    const html = directoryPage({ id: ID, root, dir: root });
-
-    expect(html).not.toContain(">..</a>");
-  });
-
-  test("a directory below the root links back to its parent, with a trailing slash", () => {
+  test("a directory below the entry root is breadcrumbed by absolute links", () => {
     mkdirSync(join(root, "a"));
     mkdirSync(join(root, "a", "b"));
 
-    const deep = directoryPage({ id: ID, root, dir: join(root, "a", "b") });
-    expect(deep).toContain(`href="/d/${ID}/a/">..</a>`);
+    const html = directoryPage({
+      id: ID,
+      dir: join(root, "a", "b"),
+      rel: "a/b",
+      crumbs: [
+        { name: "root", href: `/d/${ID}/` },
+        { name: "a", href: `/d/${ID}/a/` },
+        { name: "b", href: `/d/${ID}/a/b/` },
+      ],
+    })!;
 
-    const oneDown = directoryPage({ id: ID, root, dir: join(root, "a") });
-    expect(oneDown).toContain(`href="/d/${ID}/">..</a>`);
+    expect(html).toContain(`href="/d/${ID}/a/"`);
+    expect(html).toContain('<span class="here">b</span>');
   });
 
-  test("links are absolute, percent-encoded and slashed for directories", () => {
-    mkdirSync(join(root, "a b"));
-    put("报告 #1.txt");
+  test("the pane is the file: markup, an image, a frame or a sentence", () => {
+    put("note.md", "# hi");
 
-    const html = directoryPage({ id: ID, root, dir: root });
+    const markup = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      pane: { name: "note.md", url: "note.md", kind: "html", content: "<h1>hi</h1>" },
+    })!;
+    expect(markup).toContain('<header class="pane-head"><span>note.md</span>');
+    expect(markup).toContain('<a href="note.md">Open on its own</a>');
+    expect(markup).toContain("<h1>hi</h1>");
 
-    expect(html).toContain(`href="/d/${ID}/a%20b/"`);
-    expect(html).toContain(`href="/d/${ID}/%E6%8A%A5%E5%91%8A%20%231.txt"`);
+    const image = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      pane: { name: "a.png", url: "a.png", kind: "image", content: "a.png" },
+    })!;
+    expect(image).toContain('<figure class="pane-image"><img src="a.png" alt="a.png"/></figure>');
+
+    const frame = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      pane: { name: "a.pdf", url: "a.pdf", kind: "frame", content: "a.pdf" },
+    })!;
+    expect(frame).toContain('<iframe class="pane-frame" src="a.pdf"');
+    expect(frame).toContain('<section class="pane frame">');
+
+    const note = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      pane: { name: "a.bin", url: "a.bin", kind: "note", content: "No preview." },
+    })!;
+    expect(note).toContain('<p class="note">No preview.</p>');
   });
 
-  test("an index boots the change stream for its own subtree", () => {
+  test("with no file chosen the pane says how to choose one", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "" })!;
+    expect(html).toContain("Select a file in the tree");
+    expect(html).not.toContain('<header class="pane-head"');
+  });
+
+  test("an empty directory says so instead of drawing a tree", () => {
+    const html = directoryPage({ id: ID, dir: root, rel: "" })!;
+    expect(html).toContain("This directory is empty.");
+    expect(html).not.toContain("<file-tree-container");
+  });
+
+  test("the page boots the change stream for the whole subtree", () => {
     mkdirSync(join(root, "sub"));
-    const html = directoryPage({ id: ID, root, dir: join(root, "sub"), nonce: "n1" });
+    const html = directoryPage({ id: ID, dir: join(root, "sub"), rel: "sub", nonce: "n1" })!;
 
     expect(html).toContain('"/__events/"');
     expect(html).toContain(`var ID = "${ID}"`);
     expect(html).toContain(', DOC = "sub",');
     expect(html).toContain(", INDEX = true;");
     expect(html).toContain('<script nonce="n1">');
+    expect(html).toContain('<body class="split">');
   });
 
-  test("the root index listens to the whole entry", () => {
-    const html = directoryPage({ id: ID, root, dir: root, nonce: "n1" });
-
-    expect(html).toContain(', DOC = "",');
-    expect(html).toContain(", INDEX = true;");
+  test("the client bundle is the page's only asset", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    expect(html).toContain('/__assets/');
+    expect(html).toContain("/directory.js");
+    expect(html).not.toContain("pele.js");
   });
 
   test("an unreadable directory yields null", () => {
-    expect(directoryPage({ id: ID, root, dir: join(root, "missing") })).toBeNull();
+    expect(directoryPage({ id: ID, dir: join(root, "missing"), rel: "missing" })).toBeNull();
   });
 });

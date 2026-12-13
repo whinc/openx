@@ -1,0 +1,125 @@
+// The directory page's data: what its tree shows on first paint, and what an
+// expanded folder asks for. Paths are relative to the page's directory and a
+// directory ends in "/", which is the shape the tree model takes.
+
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
+import { join, sep } from "node:path";
+
+export interface TreeListing {
+  /** The listed entries plus the chain down to the selected file. */
+  paths: string[];
+  /** Known directories whose children are not listed yet. */
+  unloaded: string[];
+  /** The selected file's ancestors: open on first paint. */
+  expanded: string[];
+}
+
+/** Directories first, then names, both in the tree's own natural order. */
+function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolean }): number {
+  if (a.dir !== b.dir) return a.dir ? -1 : 1;
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/** A stat only for entries the directory listing cannot classify itself. */
+function readLevel(dir: string): { name: string; dir: boolean }[] {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .map((entry) => {
+      if (entry.isDirectory()) return { name: entry.name, dir: true };
+      if (!entry.isSymbolicLink()) return { name: entry.name, dir: false };
+      try {
+        return { name: entry.name, dir: statSync(join(dir, entry.name)).isDirectory() };
+      } catch {
+        return { name: entry.name, dir: false };
+      }
+    })
+    .sort(order);
+}
+
+/** "a/b/c.md" -> ["a/", "a/b/"]: every directory above the file. */
+export function ancestors(rel: string): string[] {
+  const parts = rel.split("/").filter(Boolean);
+  const chain: string[] = [];
+  for (let index = 1; index < parts.length; index++) chain.push(parts.slice(0, index).join("/") + "/");
+  return chain;
+}
+
+/** One level under `prefix`, as the tree names it. */
+export function childListing(dir: string, prefix: string): { paths: string[]; unloaded: string[] } {
+  const paths: string[] = [];
+  const unloaded: string[] = [];
+  for (const entry of readLevel(dir)) {
+    const rel = prefix + entry.name + (entry.dir ? "/" : "");
+    paths.push(rel);
+    if (entry.dir) unloaded.push(rel);
+  }
+  return { paths, unloaded };
+}
+
+/**
+ * The first paint: the page's own directory, plus the levels leading to the
+ * selected file so the tree can show it selected. Every directory not opened
+ * along the way is marked unloaded, so expanding it fetches its children.
+ */
+export function treeListing(dir: string, selected: string | null): TreeListing {
+  // The caller may hand over a path that goes through a symlink (a temp
+  // directory on macOS does); the ancestor check compares real paths.
+  let base = dir;
+  try {
+    base = realpathSync(dir);
+  } catch {
+    // an unreadable directory simply lists nothing
+  }
+  const paths: string[] = [];
+  const unloaded: string[] = [];
+  const expanded: string[] = [];
+  const loaded = new Set<string>();
+  const add = (absolute: string, prefix: string): void => {
+    const level = childListing(absolute, prefix);
+    paths.push(...level.paths);
+    unloaded.push(...level.unloaded);
+    loaded.add(prefix);
+  };
+
+  add(dir, "");
+  for (const rel of selected === null ? [] : ancestors(selected)) {
+    // A path the request named but the disk no longer has is not opened.
+    let absolute: string;
+    try {
+      absolute = realpathSync(join(dir, rel));
+    } catch {
+      continue;
+    }
+    if (absolute !== base && !absolute.startsWith(base + sep)) continue;
+    expanded.push(rel);
+    add(absolute, rel);
+  }
+  return { paths, unloaded: unloaded.filter((path) => !loaded.has(path)), expanded };
+}
+
+/**
+ * A tree path resolved under `dir`. The value arrives decoded (it came from a
+ * query parameter), so it is validated the same way a request path is and never
+ * handed to a decoder again.
+ */
+export function treePath(dir: string, rel: string): string | null {
+  const parts: string[] = [];
+  for (const part of rel.split("/")) {
+    if (part === "") continue;
+    if (part === "." || part === ".." || part.includes("\u0000")) return null;
+    parts.push(part);
+  }
+  let real: string;
+  try {
+    real = realpathSync(join(dir, ...parts));
+  } catch {
+    return null;
+  }
+  return real === dir || real.startsWith(dir + sep) ? real : null;
+}

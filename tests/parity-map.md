@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **67 carried, 10 reworded, 16 retired** — 93 in total.
+Accounting: **65 carried, 10 reworded, 18 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (67)
+## Carried unchanged (65)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -55,10 +55,8 @@ it.
 | `md HEAD 200` | `head on markdown answers the page headers` | and reports its length |
 | `css subresource untouched` | `css subresource untouched` | a stylesheet fetched with `Sec-Fetch-Dest: style` keeps `text/css` |
 | `directory arg starts` | `a directory prints a slashed index URL` |  |
-| `listing shows dir mode` | `listing shows dir mode` | `<span class="dir">drwx` |
-| `listing shows file mode` | `listing shows file mode` | `<span class="">-rw` |
-| `listing has no pele` | `the directory index ships no renderer` | no `/__assets/` on the index |
-| `listing has $needle` | `listing has $p_name` | the loop prints one name per filename: notes.md, sub/, index.html, doc.pdf; the sub/ name also appears as a slash-suffixed child link |
+| `listing has no pele` | `the directory index ships no diagram renderer` | no `pele.js` on the index; the tree's own bundle is there |
+| `listing has $needle` | `listing has $p_name` | the loop prints one `data-item-path` per filename: notes.md, sub/, index.html, doc.pdf; the sub/ name keeps its trailing slash |
 | `dir redirects to slash` | `an un-slashed directory redirects to the slashed form` | GET only; HEAD answers 200 |
 | `subdir listing` | `the subdirectory lists its own children` |  |
 | `empty dir notice` | `empty dir notice` | `class="empty"` |
@@ -79,7 +77,7 @@ it.
 | `binary sniff falls back` | `unknown binary is octet-stream` |  |
 | `binary downloads` | `unknown binary downloads` |  |
 | `zip downloads` | `zip downloads` |  |
-| `non-ascii href encoded` | `non-ascii href encoded` | the listing's href, not only the response header |
+| `non-ascii href encoded` | `non-ascii href encoded` | the pane's href for the chosen file, not only the response header |
 | `non-ascii filename header` | `a non-ascii name is percent-encoded in filename*` |  |
 | `css top-level is text` | `css top-level is a text page` | a navigation on a stylesheet gets the text viewer |
 | `foreign prefix still 404` | `foreign prefix still 404` | a bare path is outside every entry; the origin-wide root is gone |
@@ -107,7 +105,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
 
-## Retired (16)
+## Retired (18)
 
 | Baseline assertion | Why it is retired |
 | --- | --- |
@@ -127,6 +125,8 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `no watch without yazi parent` | there is no watching relationship to opt out of |
 | `port increments by one` | a busy port is retried with backoff and then reported — see `a foreign port fails the start` |
 | `port holder starts` | the fake holder is harness set-up, not an assertion; the failure it drives is `a foreign port fails the start` |
+| `listing shows dir mode` | the tree view drops the `ls -al` columns; a directory is a row of its own — see `a directory row says it is one` |
+| `listing shows file mode` | same reason; the row type is what survives — see `the index lists files` |
 
 ## Port-level rules the suite now follows
 

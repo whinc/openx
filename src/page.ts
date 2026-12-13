@@ -1,15 +1,11 @@
 // Page-level concerns: the response headers every route shares, the policy of a
 // served HTML file, the single generated page shell and the pages built on it -
-// a directory index, a rendered Markdown document and (in viewers.ts) the
-// code/text viewer.
+// a rendered Markdown document and (in viewers.ts) the code/text viewer. The
+// directory page itself is a React component in ui/directory.tsx.
 
-import { readdirSync, statSync } from "node:fs";
-import type { Dirent } from "node:fs";
-import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
-import { canonicalPath, encodePath } from "./shared.ts";
 
 export { escapeHtml } from "./html.ts";
 
@@ -227,14 +223,39 @@ p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: #ffffffb3; word-break: break-all; }
-/* directory index */
-main > h1.path { margin: 0 0 16px; border: 0; padding: 0;
-  font: 600 14px/1.4 ${PAGE_MONO}; word-break: break-all; }
-pre.listing { font: 13px/1.5 ${PAGE_MONO}; white-space: pre; }
-pre.listing a { color: #24292e; text-decoration: none; }
-pre.listing a.dir { color: #0969da; font-weight: 600; }
-pre.listing a:hover { text-decoration: underline; }
-pre.listing .hid { opacity: .55; }
+/* directory page: the tree on the left, the selected file on the right */
+body.split { height: 100vh; overflow: hidden; }
+body.split main { max-width: none; margin: 0; padding: 0; height: 100vh; }
+div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100vh; }
+aside.tree { display: flex; flex-direction: column; min-height: 0; background: #f6f8fa;
+  border-right: 1px solid #d1d9e0; }
+nav.crumbs { padding: 10px 12px; border-bottom: 1px solid #d1d9e0;
+  font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
+nav.crumbs a { color: #24292e; }
+nav.crumbs .here { color: #59636e; }
+/* the tree's stylesheet offers light and dark and follows the OS; this page is
+   light-only, so its host pins the scheme instead of inheriting the choice */
+.tree-host { display: flex; flex: 1; min-height: 0; }
+.tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light; }
+section.pane { min-width: 0; min-height: 0; overflow: auto; padding: 24px 28px 64px; }
+section.pane.frame { display: flex; flex-direction: column; padding: 0; }
+section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
+section.pane.frame header.pane-head { margin: 0; padding: 10px 14px; border-bottom: 1px solid #d1d9e0; }
+section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 24px; min-height: 60vh; background: #f6f8fa;
+  border: 1px solid #d1d9e0; border-radius: 6px; }
+section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
+section.pane video, section.pane audio { width: 100%; }
+section.pane header.pane-head { display: flex; gap: 12px; align-items: baseline;
+  margin: 0 0 18px; font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
+section.pane header.pane-head a { font-weight: 400; white-space: nowrap; }
+@media (max-width: 720px) {
+  body.split main { height: auto; }
+  div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 34vh minmax(0, 1fr);
+    height: 100vh; }
+  aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; }
+  section.pane { padding: 18px 16px 48px; }
+}
 p.empty { color: #59636e; }
 /* code and text viewer: two pre columns, both never wrapping, so a number
    stays beside its line however far the code scrolls */
@@ -291,6 +312,8 @@ export interface PageCspOptions {
   nonce: string;
   /** Markdown documents may reference remote images, so diagram icons load. */
   images?: boolean;
+  /** The directory page frames a pdf or a served html from its own origin. */
+  frame?: boolean;
 }
 
 /**
@@ -299,11 +322,12 @@ export interface PageCspOptions {
  * embedded assets of ticket 07 and the nonce for the inline boot, and
  * connect-src 'self' is the change stream of ticket 08.
  */
-export function pageCsp({ nonce, images = false }: PageCspOptions): string {
+export function pageCsp({ nonce, images = false, frame = false }: PageCspOptions): string {
   return [
     "default-src 'none'",
     "img-src 'self' data:" + (images ? " https: http:" : ""),
     "media-src 'self' data:",
+    ...(frame ? ["frame-src 'self'"] : []),
     "style-src 'unsafe-inline'",
     `script-src 'self' 'nonce-${nonce}'`,
     "connect-src 'self'",
@@ -602,6 +626,8 @@ export interface GeneratedPageInput {
   script?: string;
   /** Embedded asset names to load, deferred, from this build's own origin. */
   assets?: string[];
+  /** A class on <body>; the directory page uses it for the two-column layout. */
+  bodyClass?: string;
 }
 
 /**
@@ -615,6 +641,7 @@ export function generatedPage({
   nonce,
   script = "",
   assets = [],
+  bodyClass = "",
 }: GeneratedPageInput): string {
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
@@ -625,7 +652,7 @@ export function generatedPage({
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
     nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
-    `</head><body><main>${body}</main></body></html>`,
+    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>${body}</main></body></html>`,
   ].join("");
 }
 
@@ -761,7 +788,18 @@ function splitFrontmatter(
  * escaped and every URL attribute passes the allowlist, because a .md file is
  * untrusted content that shares the daemon's origin and its token cookie.
  */
-export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
+export interface DocumentView {
+  /** The page title: the first heading, or the file name. */
+  title: string;
+  /** The document's own markup, without the page shell. */
+  html: string;
+  /** The inline boot the markup needs (diagrams, the change stream). */
+  script?: string;
+  /** Embedded assets the boot needs beside it. */
+  assets?: string[];
+}
+
+export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput, "nonce">): DocumentView {
   // Frontmatter read as Markdown becomes prose, and its closing --- turns the
   // block into a setext heading. Any file that opens with one shows it as YAML.
   const meta = splitFrontmatter(source);
@@ -783,7 +821,18 @@ export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInpu
   const boot = id
     ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false })
     : mermaidBoot();
-  return generatedPage({ title, body, nonce, script: boot, assets: ["pele.js"] });
+  return { title, html: body, script: boot, assets: ["pele.js"] };
+}
+
+export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
+  const view = markdownView({ source, name, id, path });
+  return generatedPage({
+    title: view.title,
+    body: view.html,
+    nonce,
+    script: view.script,
+    assets: view.assets,
+  });
 }
 
 export function baseHeaders(): Headers {
@@ -807,127 +856,6 @@ export function percentEncodeFilename(name: string): string {
 export function contentDisposition(inline: boolean, name: string): string {
   const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${percentEncodeFilename(name)}`;
-}
-
-// --- directory index ------------------------------------------------------
-
-export interface DirectoryPageInput {
-  /** The entry id, which every link is addressed by. */
-  id: string;
-  /** The entry's served root; request paths resolve against it. */
-  root: string;
-  /** The absolute directory to list. */
-  dir: string;
-  /** The page's script nonce; the daemon always supplies one. */
-  nonce?: string;
-}
-
-interface Row {
-  name: string;
-  isDir: boolean;
-  mode: string;
-  nlink: number;
-  owner: string;
-  size: number;
-  mtime: string;
-  hidden: boolean;
-  href: string;
-}
-
-function modeString(mode: number): string {
-  const type = mode & 0o170000;
-  const bit = (mask: number, letter: string) => (mode & mask ? letter : "-");
-  return (
-    (type === 0o040000 ? "d" : type === 0o120000 ? "l" : "-") +
-    bit(0o400, "r") + bit(0o200, "w") + bit(0o100, "x") +
-    bit(0o040, "r") + bit(0o020, "w") + bit(0o010, "x") +
-    bit(0o004, "r") + bit(0o002, "w") + bit(0o001, "x")
-  );
-}
-
-function fmtTime(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** An absolute /d/<id>/... link: percent-encoded per segment, slashed for dirs. */
-function indexPath(id: string, root: string, target: string, isDir: boolean): string {
-  const path = canonicalPath(`/d/${id}`, root, target);
-  return isDir && !path.endsWith("/") ? path + "/" : path;
-}
-
-function rowFor(id: string, root: string, path: string, name: string, fallbackDir: boolean): Row {
-  let isDir = fallbackDir;
-  let mode = "??????????";
-  let nlink = 0;
-  let owner = "-";
-  let size = 0;
-  let mtime = "-";
-  try {
-    const stat = statSync(path);
-    isDir = stat.isDirectory();
-    mode = modeString(stat.mode);
-    nlink = stat.nlink;
-    owner = `${stat.uid}/${stat.gid}`;
-    size = stat.size;
-    mtime = fmtTime(stat.mtimeMs);
-  } catch {
-    // a broken symlink still lists, with its metadata unknown
-  }
-  return {
-    name,
-    isDir,
-    mode,
-    nlink,
-    owner,
-    size,
-    mtime,
-    hidden: name.startsWith("."),
-    href: indexPath(id, root, path, isDir),
-  };
-}
-
-function renderRow(row: Row): string {
-  const cls = (row.isDir ? "dir" : "") + (row.hidden ? " hid" : "");
-  const num = (v: number | string, width: number) => String(v).padStart(width);
-  const label = row.isDir && row.name !== ".." ? row.name + "/" : row.name;
-  const meta = `${row.mode} ${num(row.nlink, 3)} ${num(row.owner, 11)} ${num(row.size, 9)} ${row.mtime} `;
-  return `<span class="${cls}">${meta}</span><a class="${cls}" href="${row.href}">${escapeHtml(label)}</a>`;
-}
-
-/**
- * An ls -al style index. An entry's root lists without a parent; every
- * directory below it starts with a ".." row, so a reader can walk back up.
- * Links are absolute and address the entry by id, not by a relative path.
- */
-export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): string | null {
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-
-  const rows = entries.map((entry) => rowFor(id, root, join(dir, entry.name), entry.name, entry.isDirectory()));
-  rows.sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-  const parent = dir === root ? null : rowFor(id, root, dirname(dir), "..", true);
-  const listing = [...(parent ? [parent] : []), ...rows];
-  const body =
-    (listing.length ? '<pre class="listing">' + listing.map(renderRow).join("\n") + "</pre>" : "") +
-    (rows.length === 0 ? '<p class="empty">empty</p>' : "");
-
-  // A document's stream ignores events elsewhere; an index hears its whole
-  // listing, which for the entry's root is the whole entry.
-  const rel = dir === root ? "" : relative(root, dir).split("\\").join("/");
-  const script = streamScript({ id, path: encodePath(rel), index: true });
-  return generatedPage({
-    title: dir,
-    body: `<h1 class="path">${escapeHtml(dir)}</h1>${body}`,
-    nonce,
-    script,
-  });
 }
 
 // --- landing page ---------------------------------------------------------

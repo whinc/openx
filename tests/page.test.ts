@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { directoryPage } from "../src/page.ts";
 import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { directoryPage } from "../src/ui/directory.tsx";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
@@ -404,12 +404,13 @@ describe("the page's embedded assets", () => {
 });
 
 describe("a directory index", () => {
-  test("ships neither bundle, because it has nothing to draw", () => {
+  test("ships the tree's own bundle and neither diagram nor highlighter", () => {
     const dir = mkdtempSync(join(tmpdir(), "openx-index-"));
     try {
       writeFileSync(join(dir, "a.txt"), "a\n");
-      const html = directoryPage({ id: "abcd1234", root: dir, dir, nonce: "n1" })!;
-      expect(html).not.toContain("/__assets/");
+      const html = directoryPage({ id: "abcd1234", dir, rel: "", nonce: "n1" })!;
+      const sources = [...html.matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
+      expect(sources).toEqual([`/__assets/${ASSET_BUILD}/directory.js`]);
       expect(html).not.toContain("language-mermaid");
       expect(html).not.toContain("Prism.manual");
     } finally {

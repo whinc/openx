@@ -1,17 +1,22 @@
-// The two vendored bundles, imported through Bun's file loader: a compiled
-// binary embeds them and an npm install reads them from the package directory,
-// through the same code path. A package that shipped without assets/ fails here
-// at module load — every command, `--version` included — instead of serving a
-// page whose scripts 404.
+// The generated bundles, imported through Bun's file loader: a compiled binary
+// embeds them and an npm install reads them from the package directory, through
+// the same code path. A package that shipped without assets/ fails here at
+// module load — every command, `--version` included — instead of serving a page
+// whose scripts 404.
 
 import { readFileSync } from "node:fs";
+import directoryPath from "../assets/directory.js" with { type: "file" };
 import pelePath from "../assets/pele.js" with { type: "file" };
 import prismPath from "../assets/prism.js" with { type: "file" };
 import { ASSET_BUILD, VENDORED_ASSETS, type VendoredAsset } from "./assets.generated.ts";
 
 export { ASSET_BUILD };
 
-const PATHS: Record<string, string> = { "pele.js": pelePath, "prism.js": prismPath };
+const PATHS: Record<string, string> = {
+  "directory.js": directoryPath,
+  "pele.js": pelePath,
+  "prism.js": prismPath,
+};
 const MEDIA_TYPE = "text/javascript; charset=utf-8";
 const CACHE = new Map<string, Uint8Array>();
 

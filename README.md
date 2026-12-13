@@ -18,7 +18,7 @@ http://127.0.0.1:8087/f/7p4wq8ze/dashboard.html?token=…
 | 类型 | 格式 | 打开后 | 效果 |
 | --- | --- | --- | --- |
 | Markdown | `.md` `.markdown` | 渲染成页面：标题、表格、代码高亮（服务端完成）、mermaid 图 | [![Markdown 渲染页](examples/screenshots/markdown.png)](examples/screenshots/markdown.png) |
-| 目录 | 任意目录 | `ls -al` 风格列表，含权限、大小、修改时间，可逐层进入 | [![目录索引页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
+| 目录 | 任意目录 | 左侧目录树、右侧所选文件：点文件夹就地展开，点文件换右侧内容，面包屑回到上层 | [![目录页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
 | 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用 | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
 | 图片 | `.png` `.jpg` `.gif` `.webp` `.avif` | 就地显示，浏览器自己的图片视图 | [![图片](examples/screenshots/image.png)](examples/screenshots/image.png) |
 | 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 | [![SVG 包装页](examples/screenshots/svg.png)](examples/screenshots/svg.png) |

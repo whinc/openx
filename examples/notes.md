@@ -13,7 +13,7 @@ how that type renders, and reuse it when a change needs checking by eye.
 | `icon.svg` `scripted.svg` | the wrapper page; the scripted one must not run its script |
 | `report.html` | a served page, with a script tag pointing at an https CDN |
 | `chart.png` `report.pdf` `tone.wav` `clip.mp4` | the browser's own viewers |
-| `tree/` | the directory index |
+| `tree/` | the directory page, a tree beside the chosen file |
 
 The prose paragraph below deliberately contains `onerror=` and `onclick=` as text: a
 regression this repository has already had once is the sanitizer eating prose that

@@ -21,12 +21,15 @@ import {
   baseHeaders,
   contentDisposition,
   FILE_CSP,
-  directoryPage,
   landingPage,
   markdownPage,
   pageCsp,
   type LandingKind,
 } from "./page.ts";
+import type { PaneView } from "./pane.ts";
+import { paneFor } from "./pane.ts";
+import { childListing, treePath } from "./tree.ts";
+import { directoryPage, type Crumb } from "./ui/directory.tsx";
 import { codePage, csvPage, notebookPage, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import {
@@ -315,6 +318,7 @@ function handleRequest(req: Request, state: State): Response {
     log(state, requestLine(req.method, url.pathname));
 
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
+    if (url.pathname.startsWith("/__tree/")) return serveTree(req, state, url.pathname);
 
     // The change stream sits inside the auth gate like every other route, and
     // answers a method other than GET with 405 rather than pretending to be a
@@ -387,7 +391,8 @@ function serveAsset(req: Request, byToken: boolean, state: State, pathname: stri
   headers.set("Content-Type", asset.mediaType);
   headers.set("Content-Length", String(asset.body.byteLength));
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  return new Response(isHead(req) ? null : asset.body, { status: 200, headers });
+  // Bun takes the bytes; the DOM types Response is declared against do not.
+  return new Response(isHead(req) ? null : (asset.body as unknown as BodyInit), { status: 200, headers });
 }
 
 function entryCanonicalUrl(entry: Entry, url: URL): URL {
@@ -501,18 +506,93 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
   // reports the index's headers without a redirect (a 302 cannot carry them).
-  if (!isHead(req)) {
-    const url = new URL(req.url);
-    if (!url.pathname.endsWith("/")) {
-      url.pathname += "/";
-      return redirect(url, headers);
-    }
+  const url = new URL(req.url);
+  if (!isHead(req) && !url.pathname.endsWith("/")) {
+    url.pathname += "/";
+    return redirect(url, headers);
   }
 
+  // The pane's file is named by the page's own query, relative to this
+  // directory. A file that has gone missing leaves the pane empty rather than
+  // costing the reader the tree.
+  const chosen = url.searchParams.get("file");
+  let file: string | null = null;
+  if (chosen !== null && chosen !== "") {
+    const candidate = treePath(dir, chosen);
+    try {
+      if (candidate !== null && statSync(candidate).isFile()) file = candidate;
+    } catch {
+      // a path that vanished between the two calls is simply not shown
+    }
+  }
+  const selected = file === null ? null : relative(dir, file).split(sep).join("/");
+  const pane = file === null ? null : paneForFile(dir, file);
+
   const nonce = crypto.randomUUID();
-  const html = directoryPage({ id: entry.id, root: entry.root, dir, nonce });
+  const html = directoryPage({
+    id: entry.id,
+    dir,
+    rel: encodePath(relative(entry.root, dir).split(sep).join("/")),
+    selected,
+    pane,
+    crumbs: crumbsFor(entry, dir),
+    nonce,
+  });
   if (html === null) return miss(req, "not-found", 404);
-  return serveGenerated(req, headers, { html, nonce });
+  return serveGenerated(req, headers, {
+    html,
+    nonce,
+    images: pane?.kind === "html",
+    frame: pane?.kind === "frame",
+  });
+}
+
+/** The chosen file as the pane sees it: the same decisions a page makes. */
+function paneForFile(dir: string, file: string): PaneView {
+  const reported = Bun.file(file).type || "";
+  return paneFor({
+    file,
+    url: encodePath(relative(dir, file).split(sep).join("/")),
+    type: reported,
+    size: statSync(file).size,
+    sample: needsSample(reported) ? readSample(file) : undefined,
+  });
+}
+
+/** The page's own directory, from the entry root down, each step a link. */
+function crumbsFor(entry: Entry, dir: string): Crumb[] {
+  const crumbs: Crumb[] = [{ name: basename(entry.path), href: `/d/${entry.id}/` }];
+  const rel = relative(entry.root, dir);
+  let trail = "";
+  for (const part of rel === "" ? [] : rel.split(sep)) {
+    trail += encodeSegment(part) + "/";
+    crumbs.push({ name: part, href: `/d/${entry.id}/${trail}` });
+  }
+  return crumbs;
+}
+
+const TREE_PATH = /^\/__tree\/([0-9a-z]{8})(\/.*)?$/;
+
+/**
+ * One directory's direct children, for the tree's lazy expansion. The tree
+ * addresses its own paths relative to the page, so this answers with names
+ * relative to the directory asked for and the client puts the prefix back.
+ */
+function serveTree(req: Request, state: State, pathname: string): Response {
+  if (req.method !== "GET") return plain("Method Not Allowed", 405);
+  const match = TREE_PATH.exec(pathname);
+  if (match === null) return plain("Not Found", 404);
+  const entry = state.entries.get(match[1]!);
+  if (entry === undefined || entry.kind !== "dir") return plain("Not Found", 404);
+  const dir = resolvePath(entry.root, match[2] ?? "");
+  if (dir === null) return plain("Not Found", 404);
+  try {
+    if (!statSync(dir).isDirectory()) return plain("Not Found", 404);
+  } catch {
+    return plain("Not Found", 404);
+  }
+  const listing = childListing(dir, "");
+  return json({ paths: listing.paths, unloadedDirectories: listing.unloaded });
 }
 
 interface GeneratedPage {
@@ -523,6 +603,8 @@ interface GeneratedPage {
   name?: string;
   /** Markdown pages may reference remote images, so diagram icons load. */
   images?: boolean;
+  /** The directory page frames a pdf or a served html from its own origin. */
+  frame?: boolean;
 }
 
 /**
@@ -540,7 +622,10 @@ function serveGenerated(
   const length = Buffer.byteLength(page.html);
   if (fallback !== undefined && length > PAGE_HTML_LIMIT) return fallback();
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce: page.nonce, images: page.images === true }));
+  headers.set(
+    "Content-Security-Policy",
+    pageCsp({ nonce: page.nonce, images: page.images === true, frame: page.frame === true }),
+  );
   if (page.name !== undefined) headers.set("Content-Disposition", contentDisposition(true, page.name));
   headers.set("Content-Length", String(length));
   return new Response(isHead(req) ? null : page.html, { status: 200, headers });
@@ -548,7 +633,7 @@ function serveGenerated(
 
 /**
  * A Markdown document is rendered into the same generated page shape as the
- * directory index: one nonced inline script slot, the shared generated-page
+ * directory page: one nonced inline script slot, the shared generated-page
  * CSP, a known length and a body only on GET.
  */
 function serveMarkdown(

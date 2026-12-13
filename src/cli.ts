@@ -108,7 +108,7 @@ Subcommands:
   upgrade           install the latest release, then restart the daemon
 
 Only a generated page keeps the daemon alive while it is visible: Markdown, a
-directory index, a code or text file, a csv table, an svg wrapper or a notebook.
+directory page, a code or text file, a csv table, an svg wrapper or a notebook.
 A PDF, an image or a video does not, so pass --idle 0 to keep one up.
 A file entry serves its parent directory by name (unlistable) so a document's
 sibling images resolve. Ctrl-C during --attach only detaches.

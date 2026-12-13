@@ -610,17 +610,19 @@ case $got in
   "200 text/html"*) pass "the root index is html" ;;
   *) bad "the root index is html" "$got" ;;
 esac
-grep -q "<h1 class=\"path\">$real_tree</h1>" "$tmp/index.out" && pass "the index title is the absolute path" || bad "the index title is the absolute path" "$(head -c 300 "$tmp/index.out")"
-grep -q ">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
-grep -q "/d/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
-grep -q 'class=" hid"' "$tmp/index.out" && pass "hidden entries are dimmed" || bad "hidden entries are dimmed"
-grep -q '/__assets/' "$tmp/index.out" && bad "the directory index ships no renderer" || pass "the directory index ships no renderer"
-if grep -q '>..</a>' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+grep -q "<title>$real_tree</title>" "$tmp/index.out" && pass "the index title is the absolute path" || bad "the index title is the absolute path" "$(head -c 300 "$tmp/index.out")"
+grep -q 'data-item-path="a.txt"' "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
+grep -q 'data-item-path="sub/"' "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
+grep -q 'data-item-type="folder"' "$tmp/index.out" && pass "a directory row says it is one" || bad "a directory row says it is one"
+grep -q 'data-item-path=".hidden"' "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
+grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
+grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
+if grep -q 'href="/d/' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
 [ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
-grep -q "/d/$dir_id/\">..</a>" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
-grep -q ">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+grep -q "href=\"/d/$dir_id/\"" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
+grep -q 'data-item-path="inner.txt"' "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
 
 for target in "sub/" "sub/inner.txt" "a.txt"; do
   got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}$target")
@@ -2089,16 +2091,32 @@ printf '%s' "$p_sniff" | grep -qi '^content-type: text/html' && printf '%s' "$p_
 req -D - -o /dev/null -b "$p_jar" "${p_dir_path}sample.zzz" | grep -qi '^content-type: application/octet-stream' \
   && pass "unknown ext text keeps its type without a navigation" || bad "unknown ext text keeps its type without a navigation"
 
-# a listing: modes, children by type, an empty directory, one non-ASCII href
+# the index is a tree of the directory, not a listing: names, row types, an
+# empty directory, and one non-ASCII name on its way into a URL
 p_list=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "$p_dir_path")
-printf '%s' "$p_list" | grep -q '<span class="dir">drwx' && pass "listing shows dir mode" || bad "listing shows dir mode"
-printf '%s' "$p_list" | grep -q '<span class="">-rw' && pass "listing shows file mode" || bad "listing shows file mode"
 for p_name in notes.md index.html doc.pdf; do
-  printf '%s' "$p_list" | grep -qF ">$p_name</a>" && pass "listing has $p_name" || bad "listing has $p_name"
+  printf '%s' "$p_list" | grep -qF "data-item-path=\"$p_name\"" && pass "listing has $p_name" || bad "listing has $p_name"
 done
-printf '%s' "$p_list" | grep -q 'href="/d/[^"]*%E6%8A%A5' && pass "non-ascii href encoded" || bad "non-ascii href encoded"
+printf '%s' "$p_list" | grep -qF 'data-item-path="sub/"' && pass "listing has sub/" || bad "listing has sub/"
+p_id=$(printf '%s' "$p_dir_path" | sed -n 's|.*/d/\([0-9a-z]*\)/|\1|p')
+p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
+printf '%s' "$p_pane" | grep -q 'href="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
 printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || bad "empty dir notice"
+
+# the chosen file: rendered beside the tree, its ancestors opened, its type
+# deciding the element; and the lazy listing the tree expands with
+p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
+printf '%s' "$p_chosen" | grep -q '<header class="pane-head"><span>notes.md</span>' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
+printf '%s' "$p_chosen" | grep -q '<h1>Parity</h1>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
+p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
+printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"
+printf '%s' "$p_nested" | grep -q 'aria-expanded="true"' && pass "the chosen file directory is open" || bad "the chosen file directory is open"
+p_frame=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=doc.pdf" | tr -d '\r')
+printf '%s' "$p_frame" | grep -q '<iframe class="pane-frame" src="doc.pdf"' && pass "a pdf is framed" || bad "a pdf is framed"
+p_tree_json=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id/")
+printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists a directory" || bad "the tree expansion lists a directory" "$(printf '%s' "$p_tree_json" | head -c 200)"
+[ "$(code -b "$p_jar" -H 'Sec-Fetch-Dest: document' "${p_origin}/__tree/$p_id/notes.md")" = "404" ] && pass "the tree expansion refuses a file" || bad "the tree expansion refuses a file"
 
 # the registry has no origin-wide root, so a bare path is 404 — the successor
 # to the old "a foreign prefix still 404"
