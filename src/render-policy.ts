@@ -183,6 +183,13 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
     return { inline: true, type };
   }
   if (bare === "application/pdf") return { inline: true, type };
+  // A code extension is text whatever the platform reports for it. Bun 1.4.5
+  // calls a .sql `application/x-sql`, a .rs `application/rls-services+xml`, a
+  // .php `application/x-httpd-php` and a .json5 `application/json5` — names the
+  // table below does not carry, and names that are not stable across systems.
+  // The extension is the dependable signal, and the text branch is where such a
+  // file belongs anyway, so it is consulted before the type table.
+  if (codeLanguage(path) !== null) return textDecision(navigation, path);
   if (bare.startsWith("text/") || TEXT_APPLICATION.test(bare)) return textDecision(navigation, path);
   if (!bare || bare === OCTET) {
     return isTextSample(sample ?? new Uint8Array())

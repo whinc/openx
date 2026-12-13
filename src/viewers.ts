@@ -4,7 +4,8 @@
 // only renders.
 
 import { highlight } from "./highlight.ts";
-import { escapeHtml, generatedPage, sanitizeHtml, streamScript } from "./page.ts";
+import { escapeHtml } from "./html.ts";
+import { generatedPage, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 
@@ -93,7 +94,7 @@ export function csvPage({ source, name, nonce, delimiter, id, path }: CsvPageInp
 function parseRows(source: string, delimiter: string): string[][] {
   // The byte-order mark a spreadsheet writes is not part of the first name.
   const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const rows: string[][] = [];
+  const rows: { cells: string[]; blank: boolean }[] = [];
   let row: string[] = [];
   let field = "";
   let quoted = false;
@@ -124,20 +125,22 @@ function parseRows(source: string, delimiter: string): string[][] {
       field = "";
     } else if (char === "\n" || char === "\r") {
       if (char === "\r" && text[index + 1] === "\n") index++;
-      row.push(field);
+      // A line with no field on it is a blank line: it may separate rows, but
+      // it is never a row of its own at the end of the file.
+      rows.push({ cells: [...row, field], blank: field === "" && row.length === 0 });
       field = "";
-      rows.push(row);
       row = [];
     } else {
       field += char;
     }
   }
   // The last row is complete even when the file does not end with a newline.
-  if (field !== "" || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
+  if (field !== "" || row.length > 0) rows.push({ cells: [...row, field], blank: false });
+  // A newline ends the row above it rather than opening one; a trailing blank
+  // line is that same ending written twice, so it goes instead of printing an
+  // empty <tr> and counting towards the row total.
+  while (rows.length > 0 && rows[rows.length - 1]!.blank) rows.pop();
+  return rows.map((entry) => entry.cells);
 }
 
 /**
@@ -303,7 +306,9 @@ function renderCell(cell: NotebookCell, language: string): string {
       // Raw HTML is escaped by the parser, so a Markdown cell cannot inject the
       // markup a code output is allowed to carry.
       const html = Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true });
-      return '<div class="cell cell-markdown">' + sanitizeHtml(html) + "</div>";
+      // A fence in a cell is the same fence as in a document: the allowlist
+      // first, then the server-side highlight the Markdown page uses.
+      return '<div class="cell cell-markdown">' + highlightFences(sanitizeHtml(html)) + "</div>";
     }
     case "code":
       return codeCell(cell, language);

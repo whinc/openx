@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   codeLanguage,
   decide,
@@ -73,6 +76,38 @@ describe("decide", () => {
         type: "text/plain; charset=utf-8",
         renderer: "code",
       });
+    }
+  });
+
+  // The reported type of a source file is not dependable: Bun 1.4.5 on macOS
+  // calls these four application/*, and none of those names is in the text
+  // table, so they used to fall through to an attachment.
+  test("a code extension is text whatever type the platform reports", () => {
+    const cases: [string, string][] = [
+      ["application/x-sql", "report.sql"],
+      ["application/rls-services+xml", "main.rs"],
+      ["application/x-httpd-php", "index.php"],
+      ["application/json5", "tsconfig.json5"],
+    ];
+    for (const [type, path] of cases) {
+      expect(decide({ type, navigation: true, path })).toEqual({
+        inline: true,
+        type: "text/plain; charset=utf-8",
+        renderer: "code",
+      });
+    }
+  });
+
+  test("the type Bun reports for a real file still lands on the text page", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openx-types-"));
+    try {
+      for (const name of ["a.sql", "b.rs", "c.php", "d.json5"]) {
+        writeFileSync(join(dir, name), "x\n");
+        const reported = Bun.file(join(dir, name)).type;
+        expect(decide({ type: reported, navigation: true, path: name }).renderer).toBe("code");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

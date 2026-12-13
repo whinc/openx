@@ -126,26 +126,18 @@ interface State {
 
 const SAMPLE_BYTES = 8192;
 /**
- * A rendered Markdown page is read and parsed on the request path, so the whole
+ * Every generated page is read and rendered on the request path, so the whole
  * document is in memory and the event loop is blocked while it renders. Past
- * this size the document is served as plain text instead, which streams.
+ * this size the file is served as plain text instead, which streams.
  */
-const MARKDOWN_RENDER_LIMIT = 4 * 1024 * 1024;
+const RENDER_INPUT_LIMIT = 4 * 1024 * 1024;
 /**
- * A code page is highlighted in one pass as well, with the same reason and the
- * same fallback: past this size the file is served as text, which streams.
+ * The document has a cap of its own, because rendering can multiply: a 3.9 MB
+ * source file highlights into tens of megabytes of spans, which is neither
+ * worth sending nor worth building. Past this size the page is not sent and the
+ * URL falls back to the same plain-text response as the input cap.
  */
-const CODE_RENDER_LIMIT = 4 * 1024 * 1024;
-/**
- * A csv table is parsed and built in one pass as well; past this size the file
- * is served as text, which streams, rather than as a table of unknown width.
- */
-const CSV_RENDER_LIMIT = 4 * 1024 * 1024;
-/**
- * A notebook is parsed and rendered in one pass as well; past this size the
- * stored JSON is served as text instead of a page.
- */
-const NOTEBOOK_RENDER_LIMIT = 4 * 1024 * 1024;
+const PAGE_HTML_LIMIT = 8 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
@@ -520,12 +512,38 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
   const nonce = crypto.randomUUID();
   const html = directoryPage({ id: entry.id, root: entry.root, dir, nonce });
   if (html === null) return miss(req, "not-found", 404);
+  return serveGenerated(req, headers, { html, nonce });
+}
 
+interface GeneratedPage {
+  html: string;
+  /** The page's own nonce: its inline script slot is the only script it runs. */
+  nonce: string;
+  /** Present when the page is a file's: the response then names that file. */
+  name?: string;
+  /** Markdown pages may reference remote images, so diagram icons load. */
+  images?: boolean;
+}
+
+/**
+ * The one response shape every generated page has: the page's CSP for its
+ * nonce, the length GET and HEAD both report, and a body only on GET. A page
+ * past PAGE_HTML_LIMIT is not sent at all; the caller's fallback answers as the
+ * URL did before the page existed, which is never an error status.
+ */
+function serveGenerated(
+  req: Request,
+  headers: Headers,
+  page: GeneratedPage,
+  fallback?: () => Response,
+): Response {
+  const length = Buffer.byteLength(page.html);
+  if (fallback !== undefined && length > PAGE_HTML_LIMIT) return fallback();
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  // A generated page has a known length, and HEAD must report what GET would.
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  headers.set("Content-Security-Policy", pageCsp({ nonce: page.nonce, images: page.images === true }));
+  if (page.name !== undefined) headers.set("Content-Disposition", contentDisposition(true, page.name));
+  headers.set("Content-Length", String(length));
+  return new Response(isHead(req) ? null : page.html, { status: 200, headers });
 }
 
 /**
@@ -543,7 +561,7 @@ function serveMarkdown(
 ): Response {
   // A document past the render limit keeps its bytes but loses the rendered
   // page: reading and parsing it here would stall every other request.
-  if (size > MARKDOWN_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
   // The stream compares event paths against this one, so it is encoded the
   // same way the daemon encodes the paths it sends.
@@ -555,11 +573,9 @@ function serveMarkdown(
     id: entry.id,
     path: encodePath(rel),
   });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce, images: true }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(req, headers, { html, nonce, name, images: true }, () =>
+    servePlain(req, headers, file, name, size),
+  );
 }
 
 /**
@@ -593,7 +609,7 @@ function serveCode(
   name: string,
   size: number,
 ): Response {
-  if (size > CODE_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
   const rel = relative(entry.root, file).split(sep).join("/");
   const html = codePage({
@@ -603,11 +619,9 @@ function serveCode(
     id: entry.id,
     path: encodePath(rel),
   });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(req, headers, { html, nonce, name }, () =>
+    servePlain(req, headers, file, name, size),
+  );
 }
 
 /**
@@ -623,7 +637,7 @@ function serveCsv(
   name: string,
   size: number,
 ): Response {
-  if (size > CSV_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
   const rel = relative(entry.root, file).split(sep).join("/");
   const html = csvPage({
@@ -634,11 +648,9 @@ function serveCsv(
     id: entry.id,
     path: encodePath(rel),
   });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(req, headers, { html, nonce, name }, () =>
+    servePlain(req, headers, file, name, size),
+  );
 }
 
 /**
@@ -657,11 +669,7 @@ function serveSvg(
   const nonce = crypto.randomUUID();
   const rel = relative(entry.root, file).split(sep).join("/");
   const html = svgPage({ name, nonce, id: entry.id, path: encodePath(rel) });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(req, headers, { html, nonce, name });
 }
 
 /**
@@ -677,7 +685,7 @@ function serveNotebook(
   name: string,
   size: number,
 ): Response {
-  if (size > NOTEBOOK_RENDER_LIMIT) return servePlain(req, headers, file, name, size);
+  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
   const rel = relative(entry.root, file).split(sep).join("/");
   const html = notebookPage({
@@ -687,11 +695,9 @@ function serveNotebook(
     id: entry.id,
     path: encodePath(rel),
   });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(req, headers, { html, nonce, name }, () =>
+    servePlain(req, headers, file, name, size),
+  );
 }
 // --- change streams -------------------------------------------------------
 

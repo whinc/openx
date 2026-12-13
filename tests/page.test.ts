@@ -78,10 +78,38 @@ describe("sanitizeHtml", () => {
     );
   });
 
-test("script elements and event handler attributes never survive", () => {
+  test("script elements and event handler attributes never survive", () => {
     const html =
       '<p onclick="steal()">a</p><script>alert(1)</script><img src="https://x/i.png" onerror=alert(2)><iframe src="https://x">frame</iframe>';
     expect(sanitizeHtml(html)).toBe('<p>a</p><img src="https://x/i.png">');
+  });
+
+  // The patterns used to run over the whole string, so prose that merely names
+  // an attribute lost the words around it: "<p>check the onerror=1</p>" came
+  // back as "<p>check the>". A text node is content, not markup.
+  test("text that names an attribute keeps every word", () => {
+    expect(sanitizeHtml("<p>check the onerror=1</p>")).toBe("<p>check the onerror=1</p>");
+    expect(sanitizeHtml("<p>the onclick= handler and href= value stay words</p>")).toBe(
+      "<p>the onclick= handler and href= value stay words</p>",
+    );
+  });
+
+  test("an event handler inside a tag still goes, whatever its quoting", () => {
+    expect(sanitizeHtml('<p onerror="x" class="a">t</p>')).toBe('<p class="a">t</p>');
+    expect(sanitizeHtml("<p/onclick=steal()>t</p>")).toBe("<p>t</p>");
+    expect(sanitizeHtml('<img src="a.png" ONERROR=alert(1)>')).toBe('<img src="a.png">');
+    // A value that only contains the name is not an attribute of its own.
+    expect(sanitizeHtml('<a title="see onerror=x" href="/y">z</a>')).toBe(
+      '<a title="see onerror=x" href="/y">z</a>',
+    );
+  });
+
+  test("style, meta and link elements never survive", () => {
+    // A style block can hide the change banner, and a meta refresh can navigate
+    // the reader away; neither is part of any markup this daemon emits.
+    const html =
+      '<style>#openx-banner{display:none}</style><meta http-equiv="refresh" content="0;url=https://x"><link rel="stylesheet" href="https://x/a.css"><p>a</p>';
+    expect(sanitizeHtml(html)).toBe("<p>a</p>");
   });
 
   test("an unclosed script takes its body with it rather than leaving it as text", () => {

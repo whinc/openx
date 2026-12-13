@@ -120,12 +120,35 @@ describe("csvPage", () => {
     expect(html).not.toContain("<table>");
   });
 
+  test("a blank line at the end is the last row's newline, not a row", () => {
+    const html = table("name,age\nAda,36\n\n");
+    expect(html.match(/<tr>/g)?.length).toBe(2);
+    expect(html).not.toContain("Showing");
+    expect(html).not.toContain("<td></td>");
+  });
+
+  test("a file of nothing but blank lines is an empty table", () => {
+    for (const source of ["\n", "\n\n", "\r\n\r\n", "\n\n\n"]) {
+      expect(table(source)).toContain("This table is empty.");
+      expect(table(source)).not.toContain("<table>");
+    }
+  });
+
+  test("a blank line between rows stays a row; only the tail goes", () => {
+    const html = table("a\n1\n\n2\n");
+    expect(html.match(/<tr>/g)?.length).toBe(4);
+  });
+
   test("past the row cap the page shows the first rows and counts the rest", () => {
-    const rows = Array.from({ length: CSV_ROW_LIMIT + 3 }, (_, i) => `r${i},v${i}`);
+    // The cap is a product decision, so the test names its value rather than
+    // reading it back from the constant it exists to pin down.
+    const limit = 2000;
+    expect(CSV_ROW_LIMIT).toBe(limit);
+    const rows = Array.from({ length: limit + 3 }, (_, i) => `r${i},v${i}`);
     const html = table(["a,b", ...rows].join("\n") + "\n");
-    expect(html).toContain(`Showing ${CSV_ROW_LIMIT} of ${CSV_ROW_LIMIT + 3} rows; 3 are not shown.`);
+    expect(html).toContain(`Showing ${limit} of ${limit + 3} rows; 3 are not shown.`);
     expect(html).toContain("<td>r1</td>");
-    expect(html).not.toContain(`<td>r${CSV_ROW_LIMIT + 2}</td>`);
+    expect(html).not.toContain(`<td>r${limit + 2}</td>`);
   });
 
   test("an entry gets the change banner and the stream", () => {
@@ -250,6 +273,14 @@ describe("notebookPage", () => {
     expect(nbPage(notebook([{ cell_type: "code", source: "x = 1\n" }]))).toContain(
       'class="language-python"',
     );
+  });
+
+  test("a fenced block in a markdown cell is highlighted like one in a document", () => {
+    const html = nbPage(
+      notebook([{ cell_type: "markdown", source: "```ts\nconst a = 1;\n```\n" }]),
+    );
+    expect(html).toContain('<pre><code class="language-ts">');
+    expect(html).toContain('<span class="token keyword">const</span>');
   });
 
   test("a markdown cell's raw html is escaped and an unknown cell type is skipped", () => {
@@ -392,6 +423,32 @@ describe("notebookPage", () => {
     expect(html).not.toContain("onerror");
     expect(html).toContain("<div>a</div>");
     expect(html).toContain('src="data:image/png;base64,AAAA"');
+  });
+
+  test("an html output cannot hide the banner or navigate the page away", () => {
+    const html = nbPage(
+      notebook([
+        {
+          cell_type: "code",
+          source: "x\n",
+          outputs: [
+            {
+              output_type: "display_data",
+              data: {
+                "text/html": [
+                  "<style>#openx-banner{display:none}</style>",
+                  '<meta http-equiv="refresh" content="0;url=https://x">',
+                  "<p>ok</p>",
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    );
+    expect(html).not.toContain("#openx-banner{display:none}");
+    expect(html).not.toContain("http-equiv");
+    expect(html).toContain("<p>ok</p>");
   });
 
   test("an output with only formats no page can show is dropped, not linked", () => {

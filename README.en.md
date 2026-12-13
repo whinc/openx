@@ -25,11 +25,13 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 | Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level |
 | Web page | `.html` | Served as HTML, its own scripts run, so single-file reports and charts work |
 | Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place |
+| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run |
 | PDF | `.pdf` | The browser's built-in viewer |
 | Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place |
 | Table | `.csv` `.tsv` | A table with the first row as the header, quotes and in-cell newlines kept intact; says how many rows it left out |
-| Text | `.txt` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Plain text instead of a download |
-| Everything else | `.svg`, zip, binaries, Office documents | Downloaded (a `.svg` downloads on navigation but still renders inside a page) |
+| Notebook | `.ipynb` | Cells in the order they were written: code, Markdown and the outputs already stored, long ones folded |
+| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; an unknown extension is plain text, never a download |
+| Everything else | zip, binaries, Office documents | Downloaded |
 
 ## Install
 

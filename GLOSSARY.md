@@ -53,7 +53,8 @@ path is the file and the served root is its parent. `status` prints it percent-e
 a tab, space or newline in a filename cannot break the line.
 
 **Generated page** — A page openx builds itself: a rendered Markdown page, a directory
-index or a code/text viewer page. Generated pages carry the event stream, the change
+index, a code/text viewer page, a csv or tsv table page, an svg wrapper page or a
+notebook page. Generated pages carry the event stream, the change
 banner and the keepalive, which
 is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
 is not a generated page — it is bytes passed through unchanged, so it is a snapshot whose

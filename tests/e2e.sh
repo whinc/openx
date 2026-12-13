@@ -288,6 +288,29 @@ case $got in
   *) bad "a file past the render limit is served as text" "$got" ;;
 esac
 
+# A .sql is reported as application/x-sql, which is not a text/* type, so the
+# extension has to decide: it is the text page, not a download.
+printf 'select 1;\n' >"$tmp/work/report.sql"
+sql_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report.sql 2>/dev/null | head -n 1)
+sql_path=${sql_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$sql_path")
+case $got in
+  "200 text/html"*) pass "a sql file is rendered as a page" ;;
+  *) bad "a sql file is rendered as a page" "$got" ;;
+esac
+
+# A page can be larger than the file it came from, because every token becomes
+# a span. Past the output cap the URL falls back to the file's bytes as text
+# instead of sending the document, and is no error either.
+yes 'const x = 1;' | head -c 3900000 >"$tmp/work/spans.ts"
+spans_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" spans.ts 2>/dev/null | head -n 1)
+spans_path=${spans_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$spans_path")
+case $got in
+  "200 text/plain"*) pass "a page past the output cap is served as text" ;;
+  *) bad "a page past the output cap is served as text" "$got" ;;
+esac
+
 # --- csv and tsv tables ----------------------------------------------------
 # A navigation of a csv is a table: the first row is the header, a quoted comma
 # stays in its cell, a doubled quote is one quote, and a quoted newline does not

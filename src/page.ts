@@ -65,16 +65,18 @@ const URL_ATTRIBUTE =
 /**
  * Elements that execute code or embed another document. A page built here
  * never needs one, and an output that carries one is not trusted markup: the
- * whole element goes, body included.
+ * whole element goes, body included. `<style>` belongs here too: a rule can
+ * hide the change banner or lay the document out over itself, and our own
+ * stylesheet is inlined by the shell, not carried by file content.
  */
-const ACTIVE_ELEMENTS = ["script", "iframe", "object", "embed", "applet", "frame", "frameset"];
+const ACTIVE_ELEMENTS = ["script", "iframe", "object", "embed", "applet", "frame", "frameset", "style"];
 
 /**
- * An event handler attribute runs code on a DOM event. The value may be quoted
- * or bare, and a parser also reads `/onerror=` as an attribute, so the slash
- * counts as a separator beside whitespace.
+ * Elements that carry no body but act on the document: a `meta` refresh
+ * navigates the reader away and a `link` loads a stylesheet or prefetches a
+ * URL. Only the tag goes, because there is no body to take with it.
  */
-const EVENT_ATTRIBUTE = /[\s\/]on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+const VOID_ELEMENTS = ["meta", "link"];
 
 function stripActive(html: string): string {
   let out = html;
@@ -86,11 +88,76 @@ function stripActive(html: string): string {
     // Whatever is left is a stray close tag.
     out = out.replace(new RegExp("<\\/?" + tag + "\\b[^>]*>", "gi"), "");
   }
-  return out.replace(EVENT_ATTRIBUTE, "");
+  for (const tag of VOID_ELEMENTS) {
+    out = out.replace(new RegExp("<" + tag + "\\b[^>]*>", "gi"), "");
+  }
+  return out;
 }
 
-export function sanitizeHtml(html: string): string {
-  return stripActive(html).replace(
+/** One tag: its name, the attribute text and an optional self-closing slash. */
+const TAG = /^<([a-zA-Z][^\s/>]*)([\s\S]*?)(\/?)>$/;
+
+/**
+ * An event handler attribute runs code on a DOM event. It only counts inside a
+ * tag: prose that happens to write `onerror=` around a word is a text node, and
+ * cutting the pattern out of the whole document ate the words beside it.
+ */
+function stripEventAttributes(tag: string): string {
+  const parsed = TAG.exec(tag);
+  if (parsed === null) return tag;
+  const [, name, body, selfClose] = parsed;
+  const kept: string[] = [];
+  // Another attribute's value may contain the name, so this walks the tag's
+  // attributes rather than searching the string for "on…=".
+  const attribute = /([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/g;
+  for (let match = attribute.exec(body!); match !== null; match = attribute.exec(body!)) {
+    if (!/^on/i.test(match[1]!)) kept.push(match[0]);
+  }
+  return "<" + name + (kept.length > 0 ? " " + kept.join(" ") : "") + (selfClose ? "/" : "") + ">";
+}
+
+/**
+ * Applies `map` to every tag and to nothing else. A tag ends at the first `>`
+ * outside a quoted value, the way a parser reads one; a `<` that cannot begin a
+ * tag — a stray comparison in a text node — is left where it is.
+ */
+function mapTags(html: string, map: (tag: string) => string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < html.length) {
+    const open = html.indexOf("<", cursor);
+    if (open === -1) break;
+    if (!/[a-z!/?]/i.test(html[open + 1] ?? "")) {
+      out += html.slice(cursor, open + 1);
+      cursor = open + 1;
+      continue;
+    }
+    let end = open + 1;
+    let quote = "";
+    for (; end < html.length; end++) {
+      const char = html[end]!;
+      if (quote !== "") {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    if (end >= html.length) break;
+    out += html.slice(cursor, open) + map(html.slice(open, end + 1));
+    cursor = end + 1;
+  }
+  return out + html.slice(cursor);
+}
+
+/**
+ * A tag's attributes with its event handlers gone and every URL rewritten. The
+ * URL filter runs per tag for the same reason the handler filter does: a text
+ * node that prints `href="…"` must survive as text.
+ */
+function safeAttributes(tag: string): string {
+  return stripEventAttributes(tag).replace(
     URL_ATTRIBUTE,
     (
       _match: string,
@@ -106,6 +173,10 @@ export function sanitizeHtml(html: string): string {
       return `${name}=${quote}${safeUrl(name, value)}${quote}`;
     },
   );
+}
+
+export function sanitizeHtml(html: string): string {
+  return mapTags(stripActive(html), safeAttributes);
 }
 
 const PAGE_FONT =
@@ -654,9 +725,10 @@ const FENCED_CODE = /<pre><code( class="language-([^"]*)")?>([\s\S]*?)<\/code><\
  * highlighter the code page uses, and Prism escapes the result again as it
  * emits its spans. A mermaid fence is left as source, because the page's own
  * script reads its text to draw the diagram; a fence whose grammar the bundle
- * does not carry comes back as escaped text.
+ * does not carry comes back as escaped text. A notebook's Markdown cell goes
+ * through this too, so one fenced block is coloured the same wherever it sits.
  */
-function highlightFences(html: string): string {
+export function highlightFences(html: string): string {
   return html.replace(
     FENCED_CODE,
     (match: string, attr: string | undefined, language: string | undefined, body: string) => {
