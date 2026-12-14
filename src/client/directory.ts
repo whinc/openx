@@ -102,6 +102,16 @@ function boot(data: TreeData): void {
     if (query === "") address.searchParams.delete("q");
     else address.searchParams.set("q", query);
     history.replaceState(null, "", address.toString());
+    // The pane repeats the filter; it is server-painted, so a live query left
+    // it counting files the tree no longer showed.
+    const filteredBlock = document.querySelector<HTMLElement>(".pane-filtered");
+    const listingBlock = document.querySelector<HTMLElement>(".pane-listing");
+    if (filteredBlock !== null && listingBlock !== null) {
+      filteredBlock.hidden = query === "";
+      listingBlock.hidden = query !== "";
+      const word = filteredBlock.querySelector<HTMLElement>(".pane-filter-word");
+      if (word !== null) word.textContent = query;
+    }
     // A filter that finds nothing would otherwise leave the unfiltered list
     // on screen and contradict its own message, so the list steps aside.
     // `pending` says the daemon is still looking below this level: the line

@@ -176,41 +176,41 @@ function Pane({
         {/* The folder is the subject of the page, so it is the headline; the
             state is the sentence under it. */}
         <h1>{folder}</h1>
-        {query !== null && query.trim() !== "" ? (
-          <>
-            {/* A filtered tree and a pane that counts every item contradict each
-                other, so the pane speaks about the filter instead. */}
-            <p>The tree is filtered to “{query.trim()}”.</p>
-            <p className="hint">
-              <a href="?">Clear the filter</a> to see the whole folder again.
-            </p>
-          </>
-        ) : (
-          <>
-            <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
-            <p className="hint">
-              {empty
-                ? "Anything you add appears here on the next refresh."
-                : `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${count - fileCount} ${
-                    count - fileCount === 1 ? "folder" : "folders"
-                  }`}
-            </p>
-          </>
-        )}
-        {starts.length === 0 || (query !== null && query.trim() !== "") ? null : (
-          <>
-            <p className="hint">
-              {fileCount > starts.length ? `A few of the ${fileCount} files here:` : "Files in this folder:"}
-            </p>
-            <ul className="starts">
-              {starts.map((path) => (
-                <li key={path}>
-                  <a href={`?file=${linkPath(path)}`}>{path}</a>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
+        {/* Both states are rendered, and the filter box switches between them:
+            the pane used to keep the sentence the server painted, so a live
+            query left it counting files the tree no longer showed. */}
+        <div className="pane-filtered" hidden={query === null || query.trim() === ""}>
+          <p>
+            The tree is filtered to “<span className="pane-filter-word">{query?.trim() ?? ""}</span>”.
+          </p>
+          <p className="hint">
+            <a href="?">Clear the filter</a> to see the whole folder again.
+          </p>
+        </div>
+        <div className="pane-listing" hidden={query !== null && query.trim() !== ""}>
+          <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
+          <p className="hint">
+            {empty
+              ? "Anything you add appears here on the next refresh."
+              : `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${count - fileCount} ${
+                  count - fileCount === 1 ? "folder" : "folders"
+                }`}
+          </p>
+          {starts.length === 0 ? null : (
+            <>
+              <p className="hint">
+                {fileCount > starts.length ? `A few of the ${fileCount} files here:` : "Files in this folder:"}
+              </p>
+              <ul className="starts">
+                {starts.map((path) => (
+                  <li key={path}>
+                    <a href={`?file=${linkPath(path)}`}>{path}</a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
       </div>
     );
   }

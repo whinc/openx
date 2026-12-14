@@ -462,6 +462,8 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      and it names the file the reader is in. */
   aside.tree[data-collapsed] { height: auto; position: sticky; top: 0; z-index: 3; }
   aside.tree[data-collapsed] .tree-panel { display: none; }
+  /* a 60vh stage on a phone is mostly empty box; the picture sets its own size */
+  section.pane figure.pane-image { min-height: 0; }
   section.pane { padding: 0 16px 48px; }
   section.pane header.pane-head { margin-bottom: 14px; padding-top: 18px; }
   /* the shelf already took half the screen: the opening block starts right under
