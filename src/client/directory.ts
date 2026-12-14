@@ -224,6 +224,16 @@ function boot(data: TreeData): void {
   // from the host, so it is named once it exists.
   host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);
 
+  // Escape ends the filter; the cursor goes back to the tree, so the arrow keys
+  // the footer promises work again without another Tab.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    requestAnimationFrame(() => {
+      const row = host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (row !== null && row !== undefined) row.focus();
+    });
+  });
+
   // "/" puts the cursor in the filter, the way a mail client does. Typing in a
   // field of its own keeps the keystroke.
   document.addEventListener("keydown", (event) => {

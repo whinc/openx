@@ -84,7 +84,11 @@ export function describe(file: string, type: string, size: number): string {
     if (bare === "application/pdf") label = "PDF";
     else if (bare === "application/octet-stream") label = "File";
     else if (sub === "") label = "File";
-    else if (kind === "image" || kind === "audio" || kind === "video" || kind === "text") label = sub.toUpperCase();
+    // "MPEG · 16 KB" is a container format, not a thing the reader is holding:
+    // a sound is an audio file, a clip is a video.
+    else if (kind === "audio") label = "Audio";
+    else if (kind === "video") label = "Video";
+    else if (kind === "image" || kind === "text") label = sub.toUpperCase();
     else label = sub.charAt(0).toUpperCase() + sub.slice(1);
   }
   return `${label} · ${bytes(size)}`;

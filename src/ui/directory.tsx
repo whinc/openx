@@ -163,13 +163,26 @@ function Pane({
         {/* The folder is the subject of the page, so it is the headline; the
             state is the sentence under it. */}
         <h1>{folder}</h1>
-        <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
-        <p className="hint">
-          {empty
-            ? "Anything you add appears here on the next refresh."
-            : `${count} ${count === 1 ? "item" : "items"} · folders open in place`}
-        </p>
-        {starts.length === 0 ? null : (
+        {query !== null && query.trim() !== "" ? (
+          <>
+            {/* A filtered tree and a pane that counts every item contradict each
+                other, so the pane speaks about the filter instead. */}
+            <p>The tree is filtered to “{query.trim()}”.</p>
+            <p className="hint">
+              <a href="?">Clear the filter</a> to see the whole folder again.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
+            <p className="hint">
+              {empty
+                ? "Anything you add appears here on the next refresh."
+                : `${count} ${count === 1 ? "item" : "items"} · folders open in place`}
+            </p>
+          </>
+        )}
+        {starts.length === 0 || (query !== null && query.trim() !== "") ? null : (
           <>
             <p className="hint">Or start with one of these:</p>
             <ul className="starts">
@@ -224,7 +237,7 @@ function Pane({
           <button type="button" className="copy">
             Copy link
           </button>
-          <a href={pane.url}>Open as a page</a>
+          <a href={pane.url}>Open without the tree</a>
         </span>
       </header>
       {body}
