@@ -4,6 +4,7 @@
 
 import { FileTree } from "@pierre/trees";
 import { treeSurface } from "../tree-options.ts";
+import { mountAside, type AsideData } from "./aside.ts";
 import { mountHelp } from "./help.tsx";
 
 interface TreeData {
@@ -20,6 +21,8 @@ interface TreeData {
   /** The filter the address carried, restored on the first paint. */
   query: string | null;
   selected: string | null;
+  /** The shelf island's props. */
+  aside: AsideData;
 }
 
 interface ChildPage {
@@ -436,4 +439,7 @@ function boot(data: TreeData): void {
 mountHelp();
 
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
-if (data !== undefined) boot(data);
+if (data !== undefined) {
+  mountAside(data.aside, data.paths, data.query);
+  boot(data);
+}

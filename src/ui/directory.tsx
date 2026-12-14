@@ -5,17 +5,14 @@ import { readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { generatedPage, streamScript } from "../page.ts";
 import type { PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
 import { treeSurface } from "../tree-options.ts";
+import { TreeAside, type Crumb } from "./tree-aside.tsx";
 
-export interface Crumb {
-  name: string;
-  href: string;
-}
-
+export type { Crumb };
 export interface PageNotice {
   /** What the stale `?file=` value was, in a sentence. */
   text: string;
@@ -295,7 +292,7 @@ function Pane({
 }
 
 interface PageProps {
-  treeHtml: string;
+  asideHtml: string;
   empty: boolean;
   crumbs: Crumb[];
   pane: PaneView | null;
@@ -304,8 +301,6 @@ interface PageProps {
   paths: string[];
   /** The filter the address carries, kept by the links back to the folder. */
   query?: string | null;
-  /** The page's CSP nonce, for the fold script the shelf ships inline. */
-  nonce?: string;
 }
 
 /** A tree path as a URL: segments encoded, slashes kept. */
@@ -318,43 +313,7 @@ function handleLabel(crumbs: Crumb[]): string {
   return crumbs.length === 0 ? "Files" : crumbs[crumbs.length - 1]!.name;
 }
 
-/**
- * A phone folds the tree to one bar so the file can have the screen. The fold
- * runs here, between the aside and the pane, so the page never paints the tall
- * tree first and jumps; without a script the panel simply stays open.
- */
-function foldScript(): string {
-  return `(function () {
-  var aside = document.querySelector("aside.tree");
-  var handle = aside && aside.querySelector(".tree-handle");
-  if (!aside || !handle) return;
-  var hint = handle.querySelector(".handle-hint");
-  var narrow = window.matchMedia("(max-width: 900px)");
-  var fold = function (collapsed) {
-    aside.toggleAttribute("data-collapsed", collapsed);
-    handle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    var button = aside.querySelector(".crumbs .fold");
-    if (button) button.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    if (hint) hint.textContent = collapsed ? "Browse" : "Hide";
-  };
-  if (aside.hasAttribute("data-file") && narrow.matches) fold(true);
-  // Two controls, one state: the bar opens the shelf, the crumbs row closes it.
-  var controls = aside.querySelectorAll(".tree-handle, .crumbs .fold");
-  for (var i = 0; i < controls.length; i++) {
-    controls[i].addEventListener("click", function () {
-      fold(!aside.hasAttribute("data-collapsed"));
-    });
-  }
-  // Turning the phone sideways gives the tree its own column back; narrowing a
-  // window with a file open folds it, the same way a phone starts.
-  narrow.addEventListener("change", function (event) {
-    if (!event.matches) fold(false);
-    else if (aside.hasAttribute("data-file")) fold(true);
-  });
-})();`;
-}
-
-function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonce }: PageProps): ReactElement {
+function Page({ asideHtml, empty, crumbs, pane, notice, paths, query = null }: PageProps): ReactElement {
   // The opening screen offers the first few files: a pane that is only a
   // sentence leaves the one useful action inside a 280px column.
   const files = paths.filter((path) => !path.endsWith("/"));
@@ -367,98 +326,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   return (
     <div className="split">
-      <aside className="tree" aria-label="Directory tree" data-file={pane === null ? undefined : ""}>
-        {empty ? null : (
-          <button
-            type="button"
-            className="tree-handle"
-            aria-expanded="true"
-            aria-controls="tree-panel"
-          >
-            <span className="handle-icon" aria-hidden="true">
-              ☰
-            </span>
-            <span className="handle-label">
-              {handleLabel(crumbs)}
-              {pane === null ? "" : ` / ${pane.name}`}
-            </span>
-            <span className="handle-hint">Hide</span>
-          </button>
-        )}
-        <div className="tree-panel" id="tree-panel">
-          <nav className="crumbs" aria-label="Breadcrumb">
-            <span className="prompt" aria-hidden="true">
-              ❯{" "}
-            </span>
-            {crumbs.map((crumb, index) => (
-              <span key={crumb.href}>
-              {index === crumbs.length - 1 ? (
-                pane === null ? (
-                  <span className="here">{crumb.name}</span>
-                ) : (
-                  <a className="here" href={back} title="Back to the folder">
-                    {crumb.name}
-                  </a>
-                )
-              ) : (
-                <a href={crumb.href}>{crumb.name}</a>
-              )}
-                {index === crumbs.length - 1 ? "" : " / "}
-              </span>
-            ))}
-            {/* The shelf's other half: on a phone the crumbs row is the header
-                while the tree is open, and this is how it folds again. */}
-            <button
-              type="button"
-              className="help"
-              aria-haspopup="dialog"
-              aria-label="Keys and links"
-            >
-              ?
-            </button>
-            {empty ? null : (
-              <button
-                type="button"
-                className="fold"
-                aria-controls="tree-panel"
-                aria-expanded="true"
-                aria-label="Hide the file tree"
-              >
-                Hide
-              </button>
-            )}
-          </nav>
-          {empty ? null : <div className="tree-host" dangerouslySetInnerHTML={{ __html: treeHtml }} />}
-          <p className="tree-nomatch" role="status" hidden>
-            No files match.
-          </p>
-          {/* Without a script the tree cannot expand, so the same level is a list
-              of plain links: a folder becomes its own page, a file its own pane. */}
-          <noscript>
-            <div className="tree-fallback">
-              <p>The tree needs JavaScript. This folder, as links:</p>
-              <ul>
-                {paths.map((path) => (
-                  <li key={path}>
-                    <a href={path.endsWith("/") ? `${linkPath(path)}/` : `?file=${linkPath(path)}`}>
-                      {path}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </noscript>
-          <p className="tree-note">
-            ↑↓ move · ↵ open
-            <br />
-            / filter · ? help
-          </p>
-        </div>
-        {/* ui-sdk's Dialog mounts here; the markup is in src/client/help.tsx. */}
-        <div id="tree-help-root" />
-        {/* The shelf's fold runs before this pane is painted: see foldScript. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: foldScript() }} />
-      </aside>
+      <div id="tree-aside-root" dangerouslySetInnerHTML={{ __html: asideHtml }} />
       <section
         className={`pane${pane?.kind === "frame" ? " frame" : ""}`}
         aria-labelledby={pane === null ? undefined : "pane-title"}
@@ -516,7 +384,26 @@ export function directoryPage({
     listing.paths.length === 0
       ? ""
       : serializeFileTreeSsrPayload(preloadFileTree({ ...options, ...treeSurface() }));
-  const data = { ...options, entry: id, dir: rel, name: basename(dir), selected, query };
+  const asideProps = {
+    treeHtml,
+    empty: listing.paths.length === 0,
+    crumbs,
+    label: handleLabel(crumbs),
+    paneName: pane?.name ?? null,
+    paths: listing.paths,
+    query,
+  };
+  const asideHtml = renderToString(<TreeAside {...asideProps} />);
+  const data = {
+    ...options,
+    entry: id,
+    dir: rel,
+    name: basename(dir),
+    selected,
+    query,
+    // The shelf's own props, so the island hydrates the markup above.
+    aside: { empty: asideProps.empty, crumbs, label: asideProps.label, paneName: asideProps.paneName },
+  };
   const script =
     `window.__openxTree=${scriptSafe(data)};\n` +
     (pane?.script ?? "") +
@@ -526,14 +413,13 @@ export function directoryPage({
     streamScript({ id, path: rel, index: true });
   const body = renderToStaticMarkup(
     <Page
-      treeHtml={treeHtml}
+      asideHtml={asideHtml}
       empty={listing.paths.length === 0}
       crumbs={crumbs}
       pane={pane}
       notice={notice}
       paths={listing.paths}
       query={query}
-      nonce={nonce}
     />,
   );
   return generatedPage({

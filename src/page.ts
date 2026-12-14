@@ -246,7 +246,12 @@ aside.tree { display: flex; flex-direction: column; min-height: 0; background: #
   border-right: 1px solid #eaeaea; position: sticky; top: 0; height: 100dvh; }
 /* The panel is everything but the handle; on a phone the handle folds it away
    so the file can have the screen, and the bar still says whose tree it is. */
+/* the shelf is a React island inside a grid slot: the wrapper and ui-sdk's
+   collapsible are layout-transparent, so the handle and panel stay the two
+   flex children the rules below were written for */
+#tree-aside-root, aside.tree [data-slot="collapsible"] { display: contents; }
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+aside.tree .tree-panel[hidden] { display: none; }
 aside.tree .tree-handle { display: none; align-items: baseline; gap: 8px; width: 100%;
   padding: 10px 12px; border: 0; background: none; color: #171717; cursor: pointer;
   text-align: left; font: 12px/1.6 ${PAGE_MONO}; }
