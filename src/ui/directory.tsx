@@ -279,6 +279,11 @@ function foldScript(): string {
   var aside = document.querySelector("aside.tree");
   var handle = aside && aside.querySelector(".tree-handle");
   if (!aside || !handle) return;
+  var help = aside.querySelector(".help");
+  var sheet = document.getElementById("tree-help");
+  if (help && sheet && typeof sheet.showModal === "function") {
+    help.addEventListener("click", function () { sheet.showModal(); });
+  }
   var hint = handle.querySelector(".handle-hint");
   var narrow = window.matchMedia("(max-width: 900px)");
   var fold = function (collapsed) {
@@ -359,6 +364,9 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             ))}
             {/* The shelf's other half: on a phone the crumbs row is the header
                 while the tree is open, and this is how it folds again. */}
+            <button type="button" className="help" aria-haspopup="dialog" aria-controls="tree-help">
+              ?
+            </button>
             {empty ? null : (
               <button
                 type="button"
@@ -394,11 +402,28 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
           <p className="tree-note">
             ↑↓ move · ↵ opens · / filters
             <br />
-            ⌘/Ctrl-click opens a tab
-            <br />
-            Private link · works while openx runs
+            ? for keys and links
           </p>
         </div>
+        <dialog className="help-sheet" id="tree-help" aria-labelledby="tree-help-title">
+          <h2 id="tree-help-title">Keys and links</h2>
+          <dl>
+            <dt>↑ ↓</dt>
+            <dd>move through the tree</dd>
+            <dt>↵</dt>
+            <dd>open the row; a folder opens in place</dd>
+            <dt>/</dt>
+            <dd>filter the tree</dd>
+            <dt>Esc</dt>
+            <dd>clear the filter</dd>
+            <dt>⌘/Ctrl-click</dt>
+            <dd>open a file in a new tab</dd>
+          </dl>
+          <p>The address is the file: it carries the file and the filter. Copy link when you want to hand it to someone; it works while openx is running.</p>
+          <form method="dialog">
+            <button>Close</button>
+          </form>
+        </dialog>
         {/* The shelf's fold runs before this pane is painted: see foldScript. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: foldScript() }} />
       </aside>

@@ -255,9 +255,23 @@ nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
   font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
 /* the fold control rides at the end of the trail, and only a folded-capable
    (narrow) header ever shows it */
-nav.crumbs .fold { display: none; margin-left: auto; padding: 0 0 0 10px;
+nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
   border: 0; background: none; color: #59636e; cursor: pointer; font: inherit; }
-nav.crumbs .fold:hover { color: #0969da; }
+nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #0969da; }
+/* the help sheet: every shortcut in one place, at any width */
+nav.crumbs .help { margin-left: auto; padding: 0 0 0 10px; border: 0; background: none;
+  color: #59636e; cursor: pointer; font: inherit; }
+.help-sheet { border: 1px solid #d1d9e0; border-radius: 10px; padding: 20px 22px; max-width: 380px;
+  color: #24292e; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
+.help-sheet::backdrop { background: rgba(36, 41, 46, .28); }
+.help-sheet h2 { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
+.help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
+.help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
+.help-sheet dd { margin: 0; color: #59636e; }
+.help-sheet p { margin: 0 0 14px; color: #59636e; }
+.help-sheet form { margin: 0; text-align: right; }
+.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #d1d9e0; border-radius: 6px;
+  background: #f6f8fa; cursor: pointer; }
 nav.crumbs a { color: #24292e; }
 /* the prompt's trailing space is trimmed inside a flex item */
 nav.crumbs .prompt { margin-right: 5px; }
@@ -416,7 +430,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 @media (pointer: coarse), (max-width: 900px) {
   section.pane header.pane-head button.copy { padding: 11px 12px; }
   section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
-  nav.crumbs .fold { padding: 11px 6px; }
+  nav.crumbs .fold, nav.crumbs .help { padding: 11px 6px; }
   aside.tree .tree-handle { padding: 12px; }
   section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
   section.pane .pane-dir { padding-block: 6px; }
