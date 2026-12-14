@@ -436,6 +436,12 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      takes the inset instead of sitting flush with the screen edge */
   section.pane.frame header.pane-head { padding-inline: 16px; }
   aside.tree p.tree-note { display: none; }
+  /* the folded bar above names the file; repeating it as an h1 44px lower costs
+     a row of screen for nothing. It stays in the document, so the pane keeps
+     its accessible name. */
+  body.split:has(aside.tree[data-collapsed]) section.pane header.pane-head .pane-title {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
   /* the shelf scrolls inside a 44vh box, and a Mac's scrollbar is invisible:
      the fade at the cut edge is what says the list goes on */
   aside.tree:not([data-collapsed]) .tree-host { mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
