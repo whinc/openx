@@ -110,12 +110,16 @@ function copyScript(): string {
  * A path as place plus name: the folders it lives under are context, the file
  * itself is what the reader opened, and only the second one is emphasised.
  */
-function SplitPath({ path }: { path: string }): ReactElement {
+function SplitPath({ path, back }: { path: string; back: string }): ReactElement {
   const cut = path.lastIndexOf("/");
   if (cut === -1) return <>{path}</>;
   return (
     <>
-      <span className="pane-dir">{path.slice(0, cut + 1)}</span>
+      {/* The folder half is a way back to the folder: closing the file needs no
+          third control next to the two that are already here. */}
+      <a className="pane-dir" href={back} title="Back to the folder">
+        {path.slice(0, cut + 1)}
+      </a>
       {path.slice(cut + 1)}
     </>
   );
@@ -128,6 +132,7 @@ function Pane({
   count,
   starts,
   folder,
+  query,
 }: {
   pane: PaneView | null;
   empty: boolean;
@@ -137,7 +142,10 @@ function Pane({
   starts: string[];
   /** The folder's name: the subject of a page with no file open. */
   folder: string;
+  /** The tree's filter, so the way back to the folder keeps it. */
+  query: string | null;
 }): ReactElement {
+  const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   if (notice !== null) {
     return (
       <div className="pane-notice" role="status">
@@ -209,11 +217,11 @@ function Pane({
           {/* A rendered document brings its own h1; the other panes need one. */}
           {pane.heading === true ? (
             <div className="pane-title" id="pane-title" title={pane.path}>
-              <SplitPath path={pane.path} />
+              <SplitPath path={pane.path} back={back} />
             </div>
           ) : (
             <h1 className="pane-title" id="pane-title" title={pane.path}>
-              <SplitPath path={pane.path} />
+              <SplitPath path={pane.path} back={back} />
             </h1>
           )}
           <span className="pane-meta">{pane.meta}</span>
@@ -238,6 +246,8 @@ interface PageProps {
   notice: PageNotice | null;
   /** The current level, for a reader whose browser runs no script. */
   paths: string[];
+  /** The filter the address carries, kept by the links back to the folder. */
+  query?: string | null;
   /** The page's CSP nonce, for the fold script the shelf ships inline. */
   nonce?: string;
 }
@@ -267,6 +277,8 @@ function foldScript(): string {
   var fold = function (collapsed) {
     aside.toggleAttribute("data-collapsed", collapsed);
     handle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    var button = aside.querySelector(".crumbs .fold");
+    if (button) button.setAttribute("aria-expanded", collapsed ? "false" : "true");
     if (hint) hint.textContent = collapsed ? "Browse" : "Hide";
   };
   if (aside.hasAttribute("data-file") && narrow.matches) fold(true);
@@ -277,14 +289,16 @@ function foldScript(): string {
       fold(!aside.hasAttribute("data-collapsed"));
     });
   }
-  // Turning the phone sideways gives the tree its own column back.
+  // Turning the phone sideways gives the tree its own column back; narrowing a
+  // window with a file open folds it, the same way a phone starts.
   narrow.addEventListener("change", function (event) {
     if (!event.matches) fold(false);
+    else if (aside.hasAttribute("data-file")) fold(true);
   });
 })();`;
 }
 
-function Page({ treeHtml, empty, crumbs, pane, notice, paths, nonce }: PageProps): ReactElement {
+function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonce }: PageProps): ReactElement {
   // The opening screen offers the first few files: a pane that is only a
   // sentence leaves the one useful action inside a 280px column.
   const starts =
@@ -383,6 +397,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, nonce }: PageProps
           count={paths.length}
           starts={starts}
           folder={handleLabel(crumbs)}
+          query={query}
         />
       </section>
     </div>
@@ -441,6 +456,7 @@ export function directoryPage({
       pane={pane}
       notice={notice}
       paths={listing.paths}
+      query={query}
       nonce={nonce}
     />,
   );

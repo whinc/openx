@@ -89,6 +89,79 @@ function boot(data: TreeData): void {
   let findSequence = 0;
   const expanded = new Set<string>(data.initialExpandedPaths);
   for (const path of remembered(storageKey)) expanded.add(path);
+  // One filter routine, used by the box and by a query the address carried in.
+  const applySearch = (raw: string): void => {
+    const value = raw;
+    const query = raw.trim();
+    // The address carries the filter, so a reload or a copied link keeps it.
+    const address = new URL(window.location.href);
+    if (query === "") address.searchParams.delete("q");
+    else address.searchParams.set("q", query);
+    history.replaceState(null, "", address.toString());
+    // A filter that finds nothing would otherwise leave the unfiltered list
+    // on screen and contradict its own message, so the list steps aside.
+    // `pending` says the daemon is still looking below this level: the line
+    // then reports the search instead of a dead end the reader did not reach.
+    const show = (hit: boolean, pending = false): void => {
+      if (noMatch !== null) {
+        noMatch.hidden = hit;
+        noMatch.toggleAttribute("data-pending", !hit && pending);
+        if (!hit) {
+          noMatch.textContent = pending
+            ? `Looking further down for “${value}”…`
+            : `No files match “${value}”.`;
+        }
+      }
+      // Only the rows are hidden: the filter box itself must survive a query
+      // that found nothing, or the reader cannot edit or clear it.
+      host.toggleAttribute("data-nomatches", !hit);
+      treeHost?.toggleAttribute("data-nomatches", !hit);
+    };
+    if (query === "") {
+      findSequence++;
+      clearTimeout(findTimer);
+      show(true);
+      return;
+    }
+    const local = [...known].some((path) => {
+      const name = path.split("/").filter(Boolean).pop() ?? "";
+      return name.toLowerCase().includes(query.toLowerCase());
+    });
+    // Even one letter asks the daemon: a match in a folder nobody has opened
+    // yet is still a match, and a list that quietly stops at the loaded rows
+    // would be wrong without saying so.
+    const deep = query.length >= 1;
+    show(local, deep);
+    if (!deep) return;
+    // The tree only filters what it has loaded; ask the daemon for names
+    // further down, then hand it the paths so the filter can find them.
+    const ticket = ++findSequence;
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => {
+      const trail = data.dir === "" ? "" : data.dir + "/";
+      void fetch(`/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}`)
+        .then((response) => (response.ok ? (response.json() as Promise<{ paths: string[] }>) : { paths: [] }))
+        .then((page) => {
+          // An answer for a query the reader has already replaced is dropped,
+          // or the list would end up showing a search nobody asked for.
+          if (ticket !== findSequence) return;
+          for (const path of page.paths) {
+            if (known.has(path)) continue;
+            known.add(path);
+            try {
+              model.add(path);
+            } catch {
+              // a path that appeared and vanished again is simply not added
+            }
+          }
+          show(page.paths.length > 0);
+        })
+        .catch(() => {
+          if (ticket === findSequence) show(false);
+        });
+    }, 180);
+  };
+
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -97,76 +170,7 @@ function boot(data: TreeData): void {
     initialSelectedPaths: data.initialSelectedPaths,
     initialSearchQuery: data.query ?? undefined,
     ...treeSurface(),
-    onSearchChange: (value) => {
-      const query = (value ?? "").trim();
-      // The address carries the filter, so a reload or a copied link keeps it.
-      const address = new URL(window.location.href);
-      if (query === "") address.searchParams.delete("q");
-      else address.searchParams.set("q", query);
-      history.replaceState(null, "", address.toString());
-      // A filter that finds nothing would otherwise leave the unfiltered list
-      // on screen and contradict its own message, so the list steps aside.
-      // `pending` says the daemon is still looking below this level: the line
-      // then reports the search instead of a dead end the reader did not reach.
-      const show = (hit: boolean, pending = false): void => {
-        if (noMatch !== null) {
-          noMatch.hidden = hit;
-          noMatch.toggleAttribute("data-pending", !hit && pending);
-          if (!hit) {
-            noMatch.textContent = pending
-              ? `Looking further down for “${value}”…`
-              : `No files match “${value}”.`;
-          }
-        }
-        // Only the rows are hidden: the filter box itself must survive a query
-        // that found nothing, or the reader cannot edit or clear it.
-        host.toggleAttribute("data-nomatches", !hit);
-        treeHost?.toggleAttribute("data-nomatches", !hit);
-      };
-      if (query === "") {
-        findSequence++;
-        clearTimeout(findTimer);
-        show(true);
-        return;
-      }
-      const local = [...known].some((path) => {
-        const name = path.split("/").filter(Boolean).pop() ?? "";
-        return name.toLowerCase().includes(query.toLowerCase());
-      });
-      // Even one letter asks the daemon: a match in a folder nobody has opened
-      // yet is still a match, and a list that quietly stops at the loaded rows
-      // would be wrong without saying so.
-      const deep = query.length >= 1;
-      show(local, deep);
-      if (!deep) return;
-      // The tree only filters what it has loaded; ask the daemon for names
-      // further down, then hand it the paths so the filter can find them.
-      const ticket = ++findSequence;
-      clearTimeout(findTimer);
-      findTimer = setTimeout(() => {
-        const trail = data.dir === "" ? "" : data.dir + "/";
-        void fetch(`/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}`)
-          .then((response) => (response.ok ? (response.json() as Promise<{ paths: string[] }>) : { paths: [] }))
-          .then((page) => {
-            // An answer for a query the reader has already replaced is dropped,
-            // or the list would end up showing a search nobody asked for.
-            if (ticket !== findSequence) return;
-            for (const path of page.paths) {
-              if (known.has(path)) continue;
-              known.add(path);
-              try {
-                model.add(path);
-              } catch {
-                // a path that appeared and vanished again is simply not added
-              }
-            }
-            show(page.paths.length > 0);
-          })
-          .catch(() => {
-            if (ticket === findSequence) show(false);
-          });
-      }, 180);
-    },
+    onSearchChange: (value) => applySearch(value ?? ""),
     onExpandedChange: (path, open) => {
       if (open) expanded.add(path);
       else expanded.delete(path);
@@ -213,6 +217,9 @@ function boot(data: TreeData): void {
     };
   });
   model.hydrate({ fileTreeContainer: host });
+  // A link can carry a filter: apply the state the server already rendered, so
+  // a query that matched nothing is not left looking like a broken filter.
+  if (data.query !== null && data.query.trim() !== "") applySearch(data.query);
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
   host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);

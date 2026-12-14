@@ -200,6 +200,9 @@ pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; paddin
 pre code { background: none; padding: 0; font-size: 85%; }
 table { border-collapse: collapse; margin: 1em 0; }
 th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
+/* a heading over left-aligned cells reads as a misalignment, and the csv table
+   already aligns both to the start */
+th { text-align: left; }
 tr:nth-child(2n) { background: #f6f8fa; }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
 img { max-width: 100%; }
@@ -226,11 +229,14 @@ p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: #ffffffb3; word-break: break-all; }
 /* directory page: the tree on the left, the selected file on the right */
-body.split { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
-body.split main { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0; }
-div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100%; }
+/* The document scrolls, not the pane: PageDown, Home and End work wherever the
+   reader's focus is, and the scrollbar is the one the browser draws. The tree
+   is pinned beside it. */
+body.split { min-height: 100dvh; display: flex; flex-direction: column; }
+body.split main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; }
+div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
 aside.tree { display: flex; flex-direction: column; min-height: 0; background: #f6f8fa;
-  border-right: 1px solid #d1d9e0; }
+  border-right: 1px solid #d1d9e0; position: sticky; top: 0; height: 100dvh; }
 /* The panel is everything but the handle; on a phone the handle folds it away
    so the file can have the screen, and the bar still says whose tree it is. */
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -286,8 +292,7 @@ aside.tree .tree-fallback a { color: #24292e; }
 /* No top padding: it would become the sticky header's ceiling (a scrollport's
    sticky offset starts inside its padding), leaving a band of scrolling text
    above the header. The header carries the top space itself. */
-section.pane { min-width: 0; min-height: 0; overflow: auto;
-  padding: 0 clamp(16px, 3vw, 28px) 64px; }
+section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
 /* One column carries the pane, and prose is set narrower than the blocks that
    need the room: a line of text that runs past ~70 characters is hard to track
    back to, while a code line or a table would only scroll. Both stay centred on
@@ -296,7 +301,7 @@ section.pane { min-width: 0; min-height: 0; overflow: auto;
    widths are in rem, not ch, so a heading at 2em keeps the body's measure. */
 section.pane > * { max-width: 56rem; margin-inline: auto; }
 section.pane :is(p, ul, ol, dl, blockquote, details, hr) {
-  max-width: 42rem; margin-inline: 0 auto; }
+  max-width: 34rem; margin-inline: 0 auto; }
 /* A heading carries a rule under it (h1, h2); stopping that rule 14rem before
    the table below it reads as a break, not as a measure. */
 section.pane :is(h1, h2, h3, h4, h5, h6) { margin-inline: 0 auto; }
@@ -323,14 +328,17 @@ section.pane div.pane-notice { max-width: 560px; margin: 16vh auto 0; padding: 1
   border: 1px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
 section.pane div.pane-notice p { margin: 0; font-size: 15px; }
 section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: #4d3c05; }
-section.pane.frame { display: flex; flex-direction: column; padding: 0; }
+section.pane.frame { display: flex; flex-direction: column; padding: 0; height: 100dvh; }
 section.pane.frame > * { max-width: none; }
 section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
 /* A frame keeps the full width for the document itself, but its header stays on
    the same column as every other page: switching to a pdf must not shift the
    file name 120px to the left. */
+/* the document inside keeps the whole width, the rule under the header spans it
+   too, and only the heading text sits on the column */
+section.pane.frame { border-bottom: 1px solid #eaeef2; }
 section.pane.frame header.pane-head { margin: 0 auto; max-width: 56rem; width: 100%;
-  padding: 20px 0 12px; border-bottom: 1px solid #eaeef2; }
+  padding: 20px 0 12px; }
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
   margin: 0; padding: 24px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
@@ -344,7 +352,9 @@ section.pane figure.pane-media video, section.pane figure.pane-media audio { dis
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
   max-width: 56rem; margin: 0 auto 18px;
-  font: 600 13px/1.5 ${PAGE_MONO}; word-break: break-all; }
+  font: 600 15px/1.5 ${PAGE_MONO}; word-break: break-all; }
+/* the file is the loudest thing in this row: the two actions are quiet text */
+section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
 /* The path reads as a location plus a name, so a deep file still says where it
    is without every segment shouting at the same weight. */
 section.pane .pane-file { display: flex; gap: 4px 10px; align-items: baseline;
@@ -357,10 +367,9 @@ section.pane .pane-title { margin: 0; font: inherit; color: #24292e;
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
   font-weight: 400; white-space: nowrap; }
-section.pane header.pane-head button.copy { font: inherit; padding: 2px 8px;
-  border: 1px solid #d1d9e0; border-radius: 6px; background: #f6f8fa; color: #24292e;
-  cursor: pointer; }
-section.pane header.pane-head button.copy:hover { background: #eef1f4; }
+section.pane header.pane-head button.copy { font: inherit; padding: 2px 0;
+  border: 0; background: none; color: #0969da; cursor: pointer; }
+section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 /* 900, not 720: below that a fixed 280px column leaves the document under 400px
    and the file header wraps into two rows, so the shelf is the better layout
    earlier than the phone breakpoint. */
@@ -369,7 +378,12 @@ section.pane header.pane-head button.copy:hover { background: #eef1f4; }
      file is open (the script does it before the first paint), so the file gets
      the screen and one tap brings the tree back. */
   div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; }
+  aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; position: static; }
+  section.pane.frame { height: auto; }
+  section.pane.frame iframe.pane-frame { min-height: 70vh; }
+  /* the pane keeps its own horizontal padding at 0 for the frame, so the header
+     takes the inset instead of sitting flush with the screen edge */
+  section.pane.frame header.pane-head { padding-inline: 16px; }
   aside.tree p.tree-note { display: none; }
   aside.tree .tree-handle { display: flex; }
   /* While the shelf is open the crumbs row is the bar, so the handle steps
@@ -379,7 +393,9 @@ section.pane header.pane-head button.copy:hover { background: #eef1f4; }
   /* Open, the shelf is still only a screenful and scrolls inside; folded, it is
      the one bar. */
   aside.tree { height: 44vh; }
-  aside.tree[data-collapsed] { height: auto; }
+  /* folded, the bar stays: it is the only way back to the tree while reading,
+     and it names the file the reader is in. */
+  aside.tree[data-collapsed] { height: auto; position: sticky; top: 0; z-index: 3; }
   aside.tree[data-collapsed] .tree-panel { display: none; }
   section.pane { padding: 0 16px 48px; }
   section.pane header.pane-head { margin-bottom: 14px; padding-top: 18px; }
@@ -391,6 +407,7 @@ section.pane header.pane-head button.copy:hover { background: #eef1f4; }
   section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
   nav.crumbs .fold { padding: 11px 6px; }
   aside.tree .tree-handle { padding: 12px; }
+  section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
 }
 p.empty { color: #59636e; }
 /* code and text viewer: two pre columns, both never wrapping, so a number
@@ -458,7 +475,8 @@ div.cell.cell-code { border: 1px solid #d1d9e0; border-radius: 6px; overflow: hi
 div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: #f6f8fa; }
 div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid #eaeef2;
   border-radius: 0; background: #fff; }
-div.cell details { border-top: 1px solid #eaeef2; padding: 6px 14px; background: #fff; }
+div.cell details { border-top: 1px solid #eaeef2; padding: 6px 14px; background: #fff;
+  max-width: none; }
 div.cell details > summary { cursor: pointer; }
 div.cell pre.output.stream.stderr, div.cell pre.output.error { color: #a40e26; }
 div.cell pre.output.error { background: #fff5f5; border-color: #f0c0c4; }

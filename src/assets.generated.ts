@@ -5,7 +5,7 @@
 export const ASSET_VERSIONS = { prismjs: "1.30.0", pele: "1.13.0" } as const;
 
 /** The /__assets/<build>/ segment: the content hash of every vendored bundle. */
-export const ASSET_BUILD = "1c93ed1a3a23e705";
+export const ASSET_BUILD = "6e34ee2860fdd165";
 
 export interface VendoredAsset {
   name: string;
@@ -14,7 +14,7 @@ export interface VendoredAsset {
 }
 
 export const VENDORED_ASSETS: VendoredAsset[] = [
-  { name: "directory.js", bytes: 288036, sha256: "5cc7fac0ef08c46617c51e41ecd391bfe17769e430d61d1297017c1c46ca2eb4" },
+  { name: "directory.js", bytes: 288100, sha256: "18765914f1ae13a495e39eb52d4f187bedc71a42548958f2fa0b4aa94e1dfb75" },
   { name: "pele.js", bytes: 733670, sha256: "0b0a46c57a5a6971670c09f5ec4066705bd78505f90fd11adf6260325efa0910" },
   { name: "prism.js", bytes: 574826, sha256: "518fa49d8a62681a44dc2840a9b1838f4530d208c3cf18603dce8487d5e34290" },
 ];
