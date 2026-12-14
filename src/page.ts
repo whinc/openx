@@ -259,7 +259,7 @@ nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
   border: 0; background: none; color: #59636e; cursor: pointer; font: inherit; }
 nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #0969da; }
 /* the help sheet: every shortcut in one place, at any width */
-nav.crumbs .help { margin-left: auto; padding: 0 0 0 10px; border: 0; background: none;
+nav.crumbs .help { margin-left: auto; padding: 3px 8px; border: 0; background: none;
   color: #59636e; cursor: pointer; font: inherit; }
 .help-sheet { border: 1px solid #d1d9e0; border-radius: 10px; padding: 20px 22px; max-width: 380px;
   color: #24292e; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
@@ -281,10 +281,13 @@ nav.crumbs .help { margin-left: auto; padding: 0 0 0 10px; border: 0; background
 nav.crumbs a { color: #24292e; }
 /* the prompt's trailing space is trimmed inside a flex item */
 nav.crumbs .prompt { margin-right: 5px; }
+/* crumbs are 14px of text in a flex row: padding is the only thing that gives
+   a mouse a box worth clicking */
+nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: #59636e; }
 nav.crumbs .prompt { color: #0969da; font-weight: 600; }
 aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
-  color: #59636e; font: 11px/1.4 ${PAGE_MONO}; }
+  color: #59636e; font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #59636e;
   border-bottom: 1px solid #d1d9e0; background: #eef1f4;
@@ -326,15 +329,16 @@ section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr)
 /* the header's own padding already holds the space under it */
 section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
 section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-section.pane div.pane-empty { max-width: 460px; margin: 0 auto; text-align: center;
-  min-height: calc(100dvh - 64px); display: flex; flex-direction: column; align-items: center;
-  justify-content: center; }
+/* the opening screen sits on the same left edge as the documents it leads to;
+   centring it in a wide empty pane pulled the eye off the tree */
+section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
+  align-items: flex-start; padding-top: 20px; }
 section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: #59636e; font-size: 13px; line-height: 1.6; }
 /* the opening screen's offer: the first files, as a plain row of links */
 section.pane div.pane-empty ul.starts { list-style: none; margin: 12px 0 0; padding: 0;
-  display: flex; flex-wrap: wrap; gap: 6px 10px; justify-content: center; }
+  display: flex; flex-wrap: wrap; gap: 6px 10px; }
 section.pane div.pane-empty ul.starts li { margin: 0; }
 section.pane div.pane-empty ul.starts a { display: inline-block; padding: 4px 10px;
   border: 1px solid #d1d9e0; border-radius: 999px; background: #f6f8fa;
@@ -365,7 +369,7 @@ section.pane.frame header.pane-head { margin: 0; max-width: none;
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin-inline: 0 auto; padding: 24px; min-height: 60vh; background: #f6f8fa;
+  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 /* A player is an artifact like a picture, so it gets the same stage: a bordered
@@ -394,13 +398,24 @@ section.pane .pane-file { display: flex; gap: 4px 10px; align-items: baseline;
 section.pane .pane-dir { color: #59636e; font-weight: 400; }
 section.pane .pane-meta { color: #59636e; font-weight: 400; font-size: 12px;
   white-space: nowrap; }
+/* a document's h1 sits inside the 38rem prose column while its tables use the
+   56rem one: an underline under the h1 alone reads as a line that stopped
+   halfway across the page, so the heading keeps only its weight */
+section.pane h1 { border-bottom: 0; padding-bottom: 0; }
 section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #24292e;
   word-break: normal; overflow-wrap: anywhere; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
   font-weight: 400; white-space: nowrap; }
-section.pane header.pane-head button.copy { font: inherit; padding: 2px 0;
+/* the tools are text, but a mouse still needs a box it can hit: a link's
+   line box is 18px, so the padding carries it to 24 */
+section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
   border: 0; background: none; color: #0969da; cursor: pointer; }
+section.pane header.pane-head .pane-tools a { padding-block: 4px; }
+/* the shelf's own help button folds with the shelf; this one is for a phone */
+section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
+  color: #0969da; font: inherit; padding: 4px 6px; cursor: pointer; }
+@media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
 section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 /* 900, not 720: below that a fixed 280px column leaves the document under 400px
    and the file header wraps into two rows, so the shelf is the better layout

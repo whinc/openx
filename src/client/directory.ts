@@ -87,12 +87,16 @@ function boot(data: TreeData): void {
   // Which query owns the list: a slow answer for an older one must not land on
   // top of the one the reader typed since.
   let findSequence = 0;
+  // The filter in force. A row the query hid is still in the model and still
+  // selected, so without this an Enter on an empty list opens that stale file.
+  let activeQuery = "";
   const expanded = new Set<string>(data.initialExpandedPaths);
   for (const path of remembered(storageKey)) expanded.add(path);
   // One filter routine, used by the box and by a query the address carried in.
   const applySearch = (raw: string): void => {
     const value = raw;
     const query = raw.trim();
+    activeQuery = query;
     // The address carries the filter, so a reload or a copied link keeps it.
     const address = new URL(window.location.href);
     if (query === "") address.searchParams.delete("q");
@@ -190,6 +194,7 @@ function boot(data: TreeData): void {
         return;
       }
       if (file === data.selected) return;
+      if (activeQuery !== "" && !file.toLowerCase().includes(activeQuery.toLowerCase())) return;
       // The next page opens with the tree focused, so arrow keys keep walking
       // the directory instead of falling back to the browser's scrolling.
       try {
@@ -255,6 +260,20 @@ function boot(data: TreeData): void {
     if (field == null) return;
     event.preventDefault();
     field.focus();
+  });
+
+  // The footer promises "? for keys and links" whether the sheet's button is on
+  // screen or not, so the key is wired here rather than left to a click.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+      return;
+    }
+    const sheet = document.getElementById("tree-help") as HTMLDialogElement | null;
+    if (sheet === null || typeof sheet.showModal !== "function") return;
+    event.preventDefault();
+    if (!sheet.open) sheet.showModal();
   });
 
   const rowPath = (event: Event): string | null => {

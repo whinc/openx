@@ -184,7 +184,7 @@ function Pane({
         )}
         {starts.length === 0 || (query !== null && query.trim() !== "") ? null : (
           <>
-            <p className="hint">Or start with one of these:</p>
+            <p className="hint">Files in this folder:</p>
             <ul className="starts">
               {starts.map((path) => (
                 <li key={path}>
@@ -234,10 +234,23 @@ function Pane({
           <span className="pane-meta">{pane.meta}</span>
         </div>
         <span className="pane-tools">
+          {/* the shelf's help button folds away with the shelf, so the header
+              carries a second one for the narrow layout */}
+          <button
+            type="button"
+            className="help help-inline"
+            aria-haspopup="dialog"
+            aria-controls="tree-help"
+            aria-label="Keys and links"
+          >
+            ?
+          </button>
           <button type="button" className="copy">
             Copy link
           </button>
-          <a href={pane.url}>Open without the tree</a>
+          <a href={pane.url} target="_blank" rel="noopener">
+            Open without the tree
+          </a>
         </span>
       </header>
       {body}
@@ -279,10 +292,12 @@ function foldScript(): string {
   var aside = document.querySelector("aside.tree");
   var handle = aside && aside.querySelector(".tree-handle");
   if (!aside || !handle) return;
-  var help = aside.querySelector(".help");
   var sheet = document.getElementById("tree-help");
-  if (help && sheet && typeof sheet.showModal === "function") {
-    help.addEventListener("click", function () { sheet.showModal(); });
+  var helps = document.querySelectorAll(".help");
+  for (var h = 0; h < helps.length; h++) {
+    helps[h].addEventListener("click", function () {
+      if (sheet && typeof sheet.showModal === "function") sheet.showModal();
+    });
   }
   var hint = handle.querySelector(".handle-hint");
   var narrow = window.matchMedia("(max-width: 900px)");
@@ -406,9 +421,9 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             </div>
           </noscript>
           <p className="tree-note">
-            ↑↓ move · ↵ opens · / filters
+            ↑↓ move · ↵ open
             <br />
-            ? for keys and links
+            / filter · ? help
           </p>
         </div>
         <dialog className="help-sheet" id="tree-help" aria-labelledby="tree-help-title">
@@ -422,11 +437,14 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             <dd>filter the tree</dd>
             <dt>Esc</dt>
             <dd>clear the filter</dd>
+            <dt>?</dt>
+            <dd>open this sheet</dd>
             <dt>⌘/Ctrl-click</dt>
             <dd>open a file in a new tab</dd>
           </dl>
           <p className="touch-only">Tap a row to open it; a folder opens in place, and the filter above the tree narrows the list.</p>
           <p>The address is the file: it carries the file and the filter. Copy link when you want to hand it to someone; it works while openx is running.</p>
+          <p>Open without the tree reads the file in a tab of its own, with no shelf beside it.</p>
           <form method="dialog">
             <button>Close</button>
           </form>
