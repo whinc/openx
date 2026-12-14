@@ -404,8 +404,9 @@ section.pane .pane-meta { color: #59636e; font-weight: 400; font-size: 12px;
   white-space: nowrap; }
 /* a document's h1 sits inside the 38rem prose column while its tables use the
    56rem one: an underline under the h1 alone reads as a line that stopped
-   halfway across the page, so the heading keeps only its weight */
-section.pane h1 { border-bottom: 0; padding-bottom: 0; }
+   halfway across the page, so the heading keeps only its weight. Scoped to the
+   document body, so a pane's own headings keep whatever rule they are given. */
+section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
 section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #24292e;
   word-break: normal; overflow-wrap: anywhere; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }

@@ -90,6 +90,18 @@ function boot(data: TreeData): void {
   // The filter in force. A row the query hid is still in the model and still
   // selected, so without this an Enter on an empty list opens that stale file.
   let activeQuery = "";
+  // The row a modified click just opened in another tab. Declared here, with
+  // the rest of the state: the selection listener below runs during hydration
+  // too, and a later `let` would leave it in the temporal dead zone.
+  let secondTab = { path: "", at: 0 };
+  // Whether a row is on screen. A filtered-out row keeps its model entry and
+  // its selection, so visibility — not the query string — is what decides
+  // whether opening it is the reader's doing.
+  const rowVisible = (path: string): boolean => {
+    const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${CSS.escape(path)}"]`);
+    if (row === null || row === undefined) return false;
+    return row.getBoundingClientRect().height > 0;
+  };
   const expanded = new Set<string>(data.initialExpandedPaths);
   for (const path of remembered(storageKey)) expanded.add(path);
   // One filter routine, used by the box and by a query the address carried in.
@@ -204,9 +216,12 @@ function boot(data: TreeData): void {
         return;
       }
       if (file === data.selected) return;
-      if (activeQuery !== "" && !file.toLowerCase().includes(activeQuery.toLowerCase())) return;
+      // A row the filter hid is still selected behind the list; Enter on an
+      // empty list must not open it. A row the reader can see is always fair
+      // game, even when the query matched it only through its folder.
+      if (activeQuery !== "" && !rowVisible(file)) return;
       // the click that just opened a second tab must not move this one too
-      if (Date.now() - secondTab < 1000) return;
+      if (file === secondTab.path && Date.now() - secondTab.at < 1000) return;
       // The next page opens with the tree focused, so arrow keys keep walking
       // the directory instead of falling back to the browser's scrolling.
       try {
@@ -244,12 +259,17 @@ function boot(data: TreeData): void {
   }
   // Filtering then walking is one gesture: Enter opens the first file the
   // filter found, and the down arrow hands the keyboard to that row. The
-  // listener is on the field itself and in the capture phase, because the
-  // library's own handler keeps the keystroke inside the shadow root.
+  // listener sits on the shadow root in the capture phase: the library's own
+  // input handler stops the keydown inside the shadow tree, so a document
+  // listener never sees it.
   host.shadowRoot?.addEventListener(
     "keydown",
     (event: Event) => {
-      const key = (event as KeyboardEvent).key;
+      const keystroke = event as KeyboardEvent;
+      // An input method commits a candidate with Enter and walks the candidate
+      // list with the arrow keys; neither is the reader asking for a row.
+      if (keystroke.isComposing || keystroke.keyCode === 229) return;
+      const key = keystroke.key;
       if (key !== "Enter" && key !== "ArrowDown") return;
       const source = event.composedPath()[0] as HTMLElement | undefined;
       if (source?.tagName !== "INPUT") return;
@@ -288,6 +308,8 @@ function boot(data: TreeData): void {
   // the footer promises work again without another Tab.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    // Escape during a composition cancels the candidate, not the filter.
+    if (event.isComposing || event.keyCode === 229) return;
     // A dialog has its own Escape: it closes the sheet and hands focus back to
     // the button that opened it, so this handler must stay out of the way.
     if (document.querySelector("dialog[open]") !== null) return;
@@ -345,8 +367,8 @@ function boot(data: TreeData): void {
   // A modified click is the reader asking for a second tab, the way every link
   // on the web works; the tree's rows are buttons, so it is served here.
   // Stopping the pointer event does not stop the library's selection change,
-  // which would also send this tab to the file: a flag keeps it home.
-  let secondTab = 0;
+  // which would also send this tab to the file: the row and a short window
+  // keep it home.
   host.addEventListener(
     "pointerdown",
     (event) => {
@@ -355,7 +377,7 @@ function boot(data: TreeData): void {
       if (path === null || path.endsWith("/")) return;
       event.preventDefault();
       event.stopPropagation();
-      secondTab = Date.now();
+      secondTab = { path, at: Date.now() };
       window.open(urlFor(path), "_blank", "noopener");
     },
     true,

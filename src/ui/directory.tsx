@@ -87,15 +87,31 @@ function copyScript(token?: string): string {
     button.textContent = "Copy failed \u00b7 use the address";
     setTimeout(function () { button.textContent = "Copy link"; }, 2500);
   };
-  // The selection trick runs inside the click, where the browser still counts
-  // it as a gesture; the async clipboard can sit unanswered for a permission
-  // prompt, and a button that answers nothing reads as broken.
-  button.addEventListener("click", function () {
-    if (legacy()) done();
-    else if (navigator.clipboard) navigator.clipboard.writeText(address()).then(done, failed);
+  // The async clipboard is the first move: it leaves the page's selection and
+  // focus alone. The selection trick is the fallback for a browser without it,
+  // a denied permission, or a prompt that never answers — a button that stays
+  // mute reads as broken.
+  var settled = false;
+  var finish = function (copied) {
+    if (settled) return;
+    settled = true;
+    if (copied) done();
     else failed();
+  };
+  button.addEventListener("click", function () {
+    settled = false;
+    if (!navigator.clipboard) {
+      finish(legacy());
+      return;
+    }
+    navigator.clipboard.writeText(address()).then(
+      function () { finish(true); },
+      function () { finish(legacy()); },
+    );
+    setTimeout(function () { if (!settled) finish(legacy()); }, 800);
   });
   function legacy() {
+    var active = document.activeElement;
     var field = document.createElement("textarea");
     field.value = address();
     field.setAttribute("readonly", "");
@@ -110,6 +126,9 @@ function copyScript(token?: string): string {
       copied = false;
     } finally {
       document.body.removeChild(field);
+      // select() moves focus to the scratch field; a keyboard reader gets it
+      // back where it was, or the next Tab starts from the top of the page.
+      if (active && typeof active.focus === "function") active.focus();
     }
     return copied;
   }
@@ -465,7 +484,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             <dd>open a file in a new tab</dd>
           </dl>
           <p className="touch-only">Tap a row to open it; a folder opens in place, and the filter above the tree narrows the list.</p>
-          <p>The address is the file: it carries the file and the filter. Copy link when you want to hand it to someone; it works while openx is running.</p>
+          <p>The address is the file: it carries the file and the filter. Copy link hands that address to someone — the link carries this daemon's key, so whoever holds it can read what you have open until openx stops.</p>
           <p>Open without the tree reads the file in a tab of its own, with no shelf beside it.</p>
           <form method="dialog">
             <button>Close</button>
