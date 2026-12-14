@@ -87,15 +87,14 @@ function copyScript(token?: string): string {
     button.textContent = "Copy failed \u00b7 use the address";
     setTimeout(function () { button.textContent = "Copy link"; }, 2500);
   };
+  // The selection trick runs inside the click, where the browser still counts
+  // it as a gesture; the async clipboard can sit unanswered for a permission
+  // prompt, and a button that answers nothing reads as broken.
   button.addEventListener("click", function () {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(address()).then(done, function () { legacy(); });
-      return;
-    }
-    legacy();
+    if (legacy()) done();
+    else if (navigator.clipboard) navigator.clipboard.writeText(address()).then(done, failed);
+    else failed();
   });
-  // Browsers without the async clipboard, or a denied permission, get the
-  // old selection trick rather than a button that silently does nothing.
   function legacy() {
     var field = document.createElement("textarea");
     field.value = address();
@@ -104,14 +103,15 @@ function copyScript(token?: string): string {
     field.style.opacity = "0";
     document.body.appendChild(field);
     field.select();
+    var copied = false;
     try {
-      if (document.execCommand("copy")) done();
-      else failed();
+      copied = document.execCommand("copy");
     } catch {
-      failed();
+      copied = false;
     } finally {
       document.body.removeChild(field);
     }
+    return copied;
   }
 });`;
 }
