@@ -115,8 +115,7 @@ describe("vendor-assets --check", () => {
       // the tree options it shares with the server.
       cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
       cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
-      mkdirSync(join(dir, "src", "ui"), { recursive: true });
-      cpSync(join(repo, "src", "ui", "tree-aside.tsx"), join(dir, "src", "ui", "tree-aside.tsx"));
+      cpSync(join(repo, "src", "ui"), join(dir, "src", "ui"), { recursive: true });
       expect(await verifyAssets(dir)).toEqual([]);
       appendFileSync(join(dir, "assets", "pele.js"), "\n");
       const problems = await verifyAssets(dir);

@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { HelpSheet } from "../client/help.tsx";
 
 export interface Crumb {
   name: string;
@@ -30,25 +31,29 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
   const hasFile = paneName !== null;
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   // A phone folds the shelf when a file is open, and unfolds when it turns
-  // sideways; the server paints it open, then this settles it.
+  // sideways. The server cannot know the width, so until hydration settles it
+  // the page paints a file's shelf folded; otherwise the tree flashes open and
+  // collapses a frame later.
   const [open, setOpen] = useState(true);
+  const [mounted, setMounted] = useState(false);
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 900px)");
     const sync = (event: MediaQueryListEvent) => {
       if (!event.matches) setOpen(true);
       else if (hasFile) setOpen(false);
     };
+    setMounted(true);
     if (narrow.matches && hasFile) setOpen(false);
     narrow.addEventListener("change", sync);
     return () => narrow.removeEventListener("change", sync);
   }, [hasFile]);
+  const collapsed = !open || (hasFile && !mounted);
 
   return (
     <aside
       className="tree"
       aria-label="Directory tree"
-      data-file={hasFile ? "" : undefined}
-      data-collapsed={open ? undefined : ""}
+      data-collapsed={collapsed ? "" : undefined}
     >
       <Collapsible open={open} onOpenChange={setOpen}>
         {empty ? null : (
@@ -60,7 +65,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               {label}
               {hasFile ? ` / ${paneName}` : ""}
             </span>
-            <span className="handle-hint">{open ? "Hide" : "Browse"}</span>
+            <span className="handle-hint">{collapsed ? "Browse" : "Hide"}</span>
           </CollapsibleTrigger>
         )}
         <CollapsiblePanel className="tree-panel" id="tree-panel" keepMounted>
@@ -129,8 +134,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
           </p>
         </CollapsiblePanel>
       </Collapsible>
-      {/* ui-sdk's Dialog mounts here; the markup is in src/client/help.tsx. */}
-      <div id="tree-help-root" />
+      <HelpSheet />
     </aside>
   );
 }

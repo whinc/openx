@@ -456,7 +456,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      its accessible name. */
   /* the bar already says which folder this is; the headline repeated it 28px
      lower and pushed the first sentence down */
-  body.split aside.tree + section.pane div.pane-empty h1 {
+  body.split section.pane div.pane-empty h1 {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap; }
   body.split:has(aside.tree[data-collapsed]) section.pane header.pane-head .pane-title {

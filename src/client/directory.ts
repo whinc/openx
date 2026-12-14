@@ -5,7 +5,6 @@
 import { FileTree } from "@pierre/trees";
 import { treeSurface } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
-import { mountHelp } from "./help.tsx";
 
 interface TreeData {
   id: string;
@@ -435,8 +434,6 @@ function boot(data: TreeData): void {
     new ResizeObserver(() => reveal(data.selected!, false, 1)).observe(host);
   }
 }
-
-mountHelp();
 
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) {

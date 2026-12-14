@@ -1,7 +1,7 @@
 // The help sheet: one dialog, opened by any .help button or by "?" on the
 // keyboard. ui-sdk owns the modal, the focus trap, Escape and returning focus.
 
-import { createRoot } from "react-dom/client";
+import { useEffect } from "react";
 import {
   createDialogController,
   Dialog,
@@ -17,18 +17,55 @@ const help = createDialogController();
 // so the control that asked for the sheet is remembered here.
 let opener: HTMLElement | null = null;
 
-function HelpSheet() {
+function sheetIsOpen(): boolean {
+  return document.querySelector('[data-slot="dialog-content"][data-open]') !== null;
+}
+
+export function HelpSheet() {
+  // Delegated, so the header's own button (painted outside this island) and
+  // the shelf's button open the same dialog.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const button = target?.closest<HTMLElement>(".help");
+      if (!button || sheetIsOpen()) return;
+      event.preventDefault();
+      opener = button;
+      void help.open();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const typing = event.composedPath().some((node) => {
+        const element = node as HTMLElement;
+        return element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" || element?.isContentEditable === true;
+      });
+      if (typing || sheetIsOpen()) return;
+      event.preventDefault();
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      void help.open();
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
   return (
     <Dialog
       controller={help}
       onOpenChange={(open) => {
         // After ui-sdk has put focus back to whatever held it when the sheet
         // opened from code, the control that asked for it gets focus again.
-        if (!open && opener !== null) {
-          const target = opener;
-          opener = null;
-          setTimeout(() => target.focus(), 0);
-        }
+        if (open || opener === null) return;
+        const target = opener;
+        opener = null;
+        setTimeout(() => {
+          // A hidden control cannot take focus; leaving it to ui-sdk's own
+          // return target beats dropping focus on the body.
+          if (target.isConnected && target.offsetParent !== null) target.focus();
+        }, 0);
       }}
     >
       <DialogBackdrop />
@@ -65,32 +102,4 @@ function HelpSheet() {
       </DialogContent>
     </Dialog>
   );
-}
-
-export function mountHelp(): void {
-  const host = document.getElementById("tree-help-root");
-  if (host === null) return;
-  createRoot(host).render(<HelpSheet />);
-
-  document.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement | null;
-    const button = target?.closest<HTMLElement>(".help");
-    if (button) {
-      event.preventDefault();
-      opener = button;
-      void help.open();
-    }
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) return;
-    const typing = event.composedPath().some((node) => {
-      const element = node as HTMLElement;
-      return element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" || element?.isContentEditable === true;
-    });
-    if (typing) return;
-    event.preventDefault();
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    void help.open();
-  });
 }
