@@ -175,9 +175,12 @@ export function sanitizeHtml(html: string): string {
   return mapTags(stripActive(html), safeAttributes);
 }
 
+// DESIGN.md: Geist for everything, Geist Mono for code and identifiers. Both
+// are named, never fetched: a local file browser must read the same offline,
+// so a machine without them falls back to its own UI faces.
 const PAGE_FONT =
-  '-apple-system, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
-const PAGE_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  'Geist, "Geist Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+const PAGE_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 // One stylesheet for every generated page, inlined: a page must not fetch a
 // stylesheet, and style-src therefore allows only inline rules. The Markdown
@@ -187,32 +190,33 @@ const PAGE_CSS = `
 :root { color-scheme: light;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #fff; color: #24292e;
+body { margin: 0; background: #fff; color: #171717;
   font: 16px/1.6 ${PAGE_FONT}; }
 main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
-h1, h2 { border-bottom: 1px solid #d1d9e0; padding-bottom: .3em; }
+/* hierarchy comes from type, not from a rule under every heading */
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
-a { color: #0969da; text-decoration: none; }
-a:hover { text-decoration: underline; }
+a { color: #171717; text-decoration: underline; text-decoration-color: #d4d4d4;
+  text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
 code, pre { font-family: ${PAGE_MONO}; }
-code { background: #f6f8fa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
-pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; padding: 16px; overflow: auto; }
+code { background: #fafafa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+pre { background: #fafafa; border: 1px solid #eaeaea; border-radius: 6px; padding: 16px; overflow: auto; }
 pre code { background: none; padding: 0; font-size: 85%; }
 table { border-collapse: collapse; margin: 1em 0; }
-th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
+th, td { border: 1px solid #eaeaea; padding: 6px 13px; }
 /* a heading over left-aligned cells reads as a misalignment, and the csv table
    already aligns both to the start */
 th { text-align: left; }
-tr:nth-child(2n) { background: #f6f8fa; }
-blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
+tr:nth-child(2n) { background: #fafafa; }
+blockquote { margin: 0 0 1em; padding: 0 1em; color: #4d4d4d; border-left: .25em solid #eaeaea; }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
 section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
   margin-inline: 0; overflow-x: auto; }
-hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
+hr { border: 0; border-top: 1px solid #eaeaea; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
-.token.punctuation { color: #24292e; }
+.token.punctuation { color: #171717; }
 /* #d73a49 on the code block's grey is 4.3:1, under AA for this size; this is
    the same red one step darker */
 .token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: #b31d28; }
@@ -223,7 +227,7 @@ hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 .token.tag, .token.selector, .token.inserted { color: #22863a; }
 /* mermaid (pele) diagrams */
 .diagram { margin: 1em 0; }
-p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
+p.diagram-error { margin: 0 0 1em; color: #4d4d4d; font: 85%/1.6 ${PAGE_MONO}; }
 /* landing page: the reason comes first, the guidance after */
 .notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid #d4a72c;
   border-left: 4px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
@@ -238,39 +242,39 @@ p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
 body.split { min-height: 100dvh; display: flex; flex-direction: column; }
 body.split main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; }
 div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
-aside.tree { display: flex; flex-direction: column; min-height: 0; background: #f6f8fa;
-  border-right: 1px solid #d1d9e0; position: sticky; top: 0; height: 100dvh; }
+aside.tree { display: flex; flex-direction: column; min-height: 0; background: #fafafa;
+  border-right: 1px solid #eaeaea; position: sticky; top: 0; height: 100dvh; }
 /* The panel is everything but the handle; on a phone the handle folds it away
    so the file can have the screen, and the bar still says whose tree it is. */
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 aside.tree .tree-handle { display: none; align-items: baseline; gap: 8px; width: 100%;
-  padding: 10px 12px; border: 0; background: none; color: #24292e; cursor: pointer;
+  padding: 10px 12px; border: 0; background: none; color: #171717; cursor: pointer;
   text-align: left; font: 12px/1.6 ${PAGE_MONO}; }
 aside.tree .tree-handle:hover { background: #eef1f4; }
-aside.tree .tree-handle .handle-icon { color: #0969da; font-weight: 600; }
+aside.tree .tree-handle .handle-icon { color: #171717; font-weight: 600; }
 aside.tree .tree-handle .handle-label { font-weight: 600; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 aside.tree .tree-handle .handle-hint { margin-left: auto; padding-left: 8px;
-  color: #59636e; font-weight: 400; white-space: nowrap; }
+  color: #4d4d4d; font-weight: 400; white-space: nowrap; }
 nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
-  padding: 10px 12px; border-bottom: 1px solid #d1d9e0;
+  padding: 10px 12px; border-bottom: 1px solid #eaeaea;
   font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
 /* the fold control rides at the end of the trail, and only a folded-capable
    (narrow) header ever shows it */
 nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
-  border: 0; background: none; color: #59636e; cursor: pointer; font: inherit; }
-nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #0969da; }
+  border: 0; background: none; color: #4d4d4d; cursor: pointer; font: inherit; }
+nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #171717; }
 /* the help sheet: every shortcut in one place, at any width */
 nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
-  color: #59636e; cursor: pointer; font: inherit; }
-.help-sheet { border: 1px solid #d1d9e0; border-radius: 10px; padding: 20px 22px; max-width: 380px;
-  color: #24292e; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
+  color: #4d4d4d; cursor: pointer; font: inherit; }
+.help-sheet { border: 1px solid #eaeaea; border-radius: 10px; padding: 20px 22px; max-width: 380px;
+  color: #171717; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
 .help-sheet::backdrop { background: rgba(36, 41, 46, .28); }
 .help-sheet h2 { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
-.help-sheet dd { margin: 0; color: #59636e; }
-.help-sheet p { margin: 0 0 14px; color: #59636e; }
+.help-sheet dd { margin: 0; color: #4d4d4d; }
+.help-sheet p { margin: 0 0 14px; color: #4d4d4d; }
 .help-sheet .touch-only { display: none; }
 /* a phone has no keyboard, so the sheet tells it what a thumb can do */
 @media (pointer: coarse), (max-width: 900px) {
@@ -278,31 +282,31 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   .help-sheet .touch-only { display: block; }
 }
 .help-sheet form { margin: 0; text-align: right; }
-.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #d1d9e0; border-radius: 6px;
-  background: #f6f8fa; cursor: pointer; }
-nav.crumbs a { color: #24292e; }
+.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #eaeaea; border-radius: 6px;
+  background: #fafafa; cursor: pointer; }
+nav.crumbs a { color: #171717; }
 /* the prompt's trailing space is trimmed inside a flex item */
 nav.crumbs .prompt { margin-right: 5px; }
 /* crumbs are 14px of text in a flex row: padding is the only thing that gives
    a mouse a box worth clicking */
 nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
-nav.crumbs .here { color: #59636e; }
-nav.crumbs .prompt { color: #0969da; font-weight: 600; }
-aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
-  color: #59636e; font: 12px/1.5 ${PAGE_MONO}; }
+nav.crumbs .here { color: #4d4d4d; }
+nav.crumbs .prompt { color: #171717; font-weight: 600; }
+aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid #eaeaea;
+  color: #4d4d4d; font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
-aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #59636e;
-  border-bottom: 1px solid #d1d9e0; background: #eef1f4;
+aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #4d4d4d;
+  border-bottom: 1px solid #eaeaea; background: #eef1f4;
   font: 12px/1.5 ${PAGE_FONT}; }
 /* still looking: the same line, without the alarm a dead end would earn */
-aside.tree p.tree-nomatch[data-pending] { background: #f6f8fa; }
+aside.tree p.tree-nomatch[data-pending] { background: #fafafa; }
 aside.tree p.tree-nomatch[hidden] { display: none; }
 /* nothing to list: the filter keeps its place and the list stops filling the column */
 .tree-host[data-nomatches] { flex: none; }
 aside.tree .tree-fallback { padding: 8px 12px; font: 12px/1.6 ${PAGE_MONO}; }
-aside.tree .tree-fallback p { margin: 0 0 6px; color: #59636e; }
+aside.tree .tree-fallback p { margin: 0 0 6px; color: #4d4d4d; }
 aside.tree .tree-fallback ul { margin: 0; padding-left: 16px; word-break: break-all; }
-aside.tree .tree-fallback a { color: #24292e; }
+aside.tree .tree-fallback a { color: #171717; }
 /* the tree's stylesheet offers light and dark and follows the OS; this page is
    light-only, so its host pins the scheme instead of inheriting the choice, and
    leans the selected row far enough from hover that the reading row is obvious */
@@ -313,8 +317,8 @@ aside.tree .tree-fallback a { color: #24292e; }
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
 .tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light;
   --trees-selected-bg: #d5e3fa; --trees-selected-fg: #0b1f33;
-  --trees-bg-muted: #edf0f3; --trees-focus-ring-color-override: #0969da;
-  --trees-selected-focused-border-color-override: #0969da;
+  --trees-bg-muted: #edf0f3; --trees-focus-ring-color-override: #171717;
+  --trees-selected-focused-border-color-override: #171717;
   --trees-focus-ring-width-override: 2px; --trees-scrollbar-thumb: #c3cbd4; }
 /* No top padding: it would become the sticky header's ceiling (a scrollport's
    sticky offset starts inside its padding), leaving a band of scrolling text
@@ -337,7 +341,7 @@ section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-d
   align-items: flex-start; padding-top: 20px; }
 section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
-section.pane div.pane-empty p.hint { margin-top: 8px; color: #59636e; font-size: 13px; line-height: 1.6; }
+section.pane div.pane-empty p.hint { margin-top: 8px; color: #4d4d4d; font-size: 13px; line-height: 1.6; }
 /* the only way out of an empty filter: a plain link is 15px tall */
 section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
 /* the opening screen's offer: the first files, as a plain row of links */
@@ -345,8 +349,8 @@ section.pane div.pane-empty ul.starts { list-style: none; margin: 12px 0 0; padd
   display: flex; flex-wrap: wrap; gap: 6px 10px; }
 section.pane div.pane-empty ul.starts li { margin: 0; }
 section.pane div.pane-empty ul.starts a { display: inline-block; padding: 4px 10px;
-  border: 1px solid #d1d9e0; border-radius: 999px; background: #f6f8fa;
-  color: #24292e; font: 12px/1.4 ${PAGE_MONO}; }
+  border: 1px solid #eaeaea; border-radius: 999px; background: #fafafa;
+  color: #171717; font: 12px/1.4 ${PAGE_MONO}; }
 section.pane div.pane-empty ul.starts a:hover { background: #eef1f4; text-decoration: none; }
 /* keys are for keyboards: the same sentence in two voices, one shown */
 section.pane .touch { display: none; }
@@ -367,20 +371,20 @@ section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; w
    file name 120px to the left. */
 /* the document inside keeps the whole width, the rule under the header spans it
    too, and only the heading text sits on the column */
-section.pane.frame { border-bottom: 1px solid #eaeef2; }
+section.pane.frame { border-bottom: 1px solid #eaeaea; }
 section.pane.frame header.pane-head { margin: 0; max-width: none;
   padding: 20px clamp(16px, 3vw, 28px) 12px; }
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: #f6f8fa;
-  border: 1px solid #d1d9e0; border-radius: 6px; }
+  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: #fafafa;
+  border: 1px solid #eaeaea; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 /* A player is an artifact like a picture, so it gets the same stage: a bordered
    card on the column's left edge, sized to what it holds. Media is inline by
    default, which is why it used to sit 100px off the page's axis. */
-section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid #d1d9e0;
-  border-radius: 6px; background: #f6f8fa; }
+section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid #eaeaea;
+  border-radius: 6px; background: #fafafa; }
 /* a sound is a player, not a stage: the card stops at the player's width
    instead of stretching across the column (fit-content collapses, because the
    player inside asks for 100% of it) */
@@ -399,15 +403,15 @@ section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
    is without every segment shouting at the same weight. */
 section.pane .pane-file { display: flex; gap: 4px 10px; align-items: baseline;
   flex-wrap: wrap; min-width: 0; }
-section.pane .pane-dir { color: #59636e; font-weight: 400; }
-section.pane .pane-meta { color: #59636e; font-weight: 400; font-size: 12px;
+section.pane .pane-dir { color: #4d4d4d; font-weight: 400; }
+section.pane .pane-meta { color: #4d4d4d; font-weight: 400; font-size: 12px;
   white-space: nowrap; }
 /* a document's h1 sits inside the 38rem prose column while its tables use the
    56rem one: an underline under the h1 alone reads as a line that stopped
    halfway across the page, so the heading keeps only its weight. Scoped to the
    document body, so a pane's own headings keep whatever rule they are given. */
 section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
-section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #24292e;
+section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #171717;
   word-break: normal; overflow-wrap: anywhere; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
@@ -415,11 +419,11 @@ section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-item
 /* the tools are text, but a mouse still needs a box it can hit: a link's
    line box is 18px, so the padding carries it to 24 */
 section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
-  border: 0; background: none; color: #0969da; cursor: pointer; }
+  border: 0; background: none; color: #171717; cursor: pointer; }
 section.pane header.pane-head .pane-tools a { padding-block: 4px; }
 /* the shelf's own help button folds with the shelf; this one is for a phone */
 section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
-  color: #0969da; font: inherit; padding: 5px 10px; cursor: pointer; }
+  color: #171717; font: inherit; padding: 5px 10px; cursor: pointer; }
 @media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
 section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 /* 900, not 720: below that a fixed 280px column leaves the document under 400px
@@ -430,7 +434,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      file is open (the script does it before the first paint), so the file gets
      the screen and one tap brings the tree back. */
   div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; position: static; }
+  aside.tree { border-right: 0; border-bottom: 1px solid #eaeaea; position: static; }
   section.pane.frame { height: auto; }
   section.pane.frame iframe.pane-frame { min-height: 70vh; }
   /* the pane keeps its own horizontal padding at 0 for the frame, so the header
@@ -482,16 +486,16 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
   section.pane .pane-dir { padding-block: 6px; }
 }
-p.empty { color: #59636e; }
+p.empty { color: #4d4d4d; }
 /* code and text viewer: two pre columns, both never wrapping, so a number
    stays beside its line however far the code scrolls */
 div.code { display: grid; grid-template-columns: max-content max-content;
-  align-items: start; overflow: auto; border: 1px solid #d1d9e0;
-  border-radius: 6px; background: #f6f8fa; }
+  align-items: start; overflow: auto; border: 1px solid #eaeaea;
+  border-radius: 6px; background: #fafafa; }
 div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
   padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
 div.code pre.gutter { position: sticky; left: 0; z-index: 1; padding: 12px 10px 12px 14px;
-  text-align: right; color: #6a737d; background: #f6f8fa; border-right: 1px solid #d1d9e0;
+  text-align: right; color: #6a737d; background: #fafafa; border-right: 1px solid #eaeaea;
   user-select: none; }
 div.code pre.source { padding: 12px 16px 12px 14px; }
 div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
@@ -499,18 +503,18 @@ div.code code { background: none; padding: 0; border-radius: 0; font-size: inher
    scrolls inside the table instead of pushing the page sideways */
 div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
 div.table table { margin: 0; }
-div.table th { position: sticky; top: 0; z-index: 1; background: #f6f8fa; text-align: left; }
+div.table th { position: sticky; top: 0; z-index: 1; background: #fafafa; text-align: left; }
 div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
-p.note { color: #59636e; font-size: 14px; }
+p.note { color: #4d4d4d; font-size: 14px; }
 /* "This file is empty" is a state, not a sentence that failed to render: a
    dashed placeholder says the emptiness is the answer. */
-section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed #d1d9e0;
-  border-radius: 8px; background: #f6f8fa; color: #59636e; font-size: 14px; }
+section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed #eaeaea;
+  border-radius: 8px; background: #fafafa; color: #4d4d4d; font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
   padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
-  color: #24292e; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  color: #171717; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 #openx-banner.show { display: flex; }
 /* On the split page the banner is a row of the layout, above the tree and the
    pane, so it can never cover the sticky file header and it shows for a pdf
@@ -522,7 +526,7 @@ body.split #openx-banner { position: static; z-index: auto; flex: none;
    it needs; a shadow there reads as a smudge across the page. */
 /* The file name sits on the column's left margin, over the paragraph it names. */
 body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
-  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeef2; }
+  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeaea; }
 @media (max-width: 900px) {
   /* With the shelf above it, a sticky header either collides with the folded
      bar or eats a tenth of a phone screen for one line: the bar carries the
@@ -531,36 +535,36 @@ body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 
   section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
 }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
-  border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
+  border-radius: 6px; background: #fff; color: #171717; cursor: pointer; }
 #openx-banner button:hover { background: #fffdf0; }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
 figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
-  padding: 24px; min-height: 60vh; background: #f6f8fa; border: 1px solid #d1d9e0;
+  padding: 24px; min-height: 60vh; background: #fafafa; border: 1px solid #eaeaea;
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-p.svg-note { margin: 12px 0 0; color: #59636e; font-size: 13px; }
+p.svg-note { margin: 12px 0 0; color: #4d4d4d; font-size: 13px; }
 /* notebook: one block per cell, its outputs framed so a long one stays bounded.
    The cell classes are prefixed so they cannot collide with the code viewer. */
 div.cell { margin: 0 0 20px; }
 /* One cell is one box: the code it ran on top, what it printed below, under a
    hairline. Two identical boxes made a result look like another cell. */
-div.cell.cell-code { border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden; }
-div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: #f6f8fa; }
-div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid #eaeef2;
+div.cell.cell-code { border: 1px solid #eaeaea; border-radius: 6px; overflow: hidden; }
+div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: #fafafa; }
+div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid #eaeaea;
   border-radius: 0; background: #fff; }
-div.cell details { border-top: 1px solid #eaeef2; padding: 6px 14px; background: #fff;
+div.cell details { border-top: 1px solid #eaeaea; padding: 6px 14px; background: #fff;
   max-width: none; }
 div.cell details > summary { cursor: pointer; }
 div.cell pre.output.stream.stderr, div.cell pre.output.error { color: #a40e26; }
 div.cell pre.output.error { background: #fff5f5; border-color: #f0c0c4; }
-div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid #d1d9e0;
+div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid #eaeaea;
   border-radius: 6px; overflow: auto; }
-div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid #d1d9e0;
+div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid #eaeaea;
   border-radius: 6px; }
 div.cell details.fold { margin: 8px 0 0; }
-div.cell details.fold > summary { color: #59636e; font-size: 13px; cursor: pointer; }
-div.cell details.fold > summary:hover { color: #24292e; }
+div.cell details.fold > summary { color: #4d4d4d; font-size: 13px; cursor: pointer; }
+div.cell details.fold > summary:hover { color: #171717; }
 `;
 
 export interface PageCspOptions {
@@ -896,7 +900,7 @@ const CLIENT_CODE = String.raw`(function () {
 /** A terminal prompt on a blue tile, encoded so it fits in an href. */
 const FAVICON = encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
-    "<rect width='16' height='16' rx='4' fill='#0969da'/>" +
+    "<rect width='16' height='16' rx='4' fill='#171717'/>" +
     "<path d='M4.2 5.2 7 8l-2.8 2.8' fill='none' stroke='#fff' stroke-width='1.6' " +
     "stroke-linecap='round' stroke-linejoin='round'/>" +
     "<path d='M8.6 10.8h3.2' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/>" +
