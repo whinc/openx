@@ -4,6 +4,7 @@
 
 import { FileTree } from "@pierre/trees";
 import { treeSurface } from "../tree-options.ts";
+import { mountHelp } from "./help.tsx";
 
 interface TreeData {
   id: string;
@@ -311,8 +312,12 @@ function boot(data: TreeData): void {
     // Escape during a composition cancels the candidate, not the filter.
     if (event.isComposing || event.keyCode === 229) return;
     // A dialog has its own Escape: it closes the sheet and hands focus back to
-    // the button that opened it, so this handler must stay out of the way.
-    if (document.querySelector("dialog[open]") !== null) return;
+    // the button that opened it, so stay out of the way. The path is read here
+    // because the dialog may already have closed by the time this bubble runs.
+    const inDialog = event.composedPath().some((node) => {
+      return (node as HTMLElement)?.getAttribute?.("data-slot") === "dialog-content";
+    });
+    if (inDialog) return;
     requestAnimationFrame(() => {
       const row = host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]');
       if (row !== null && row !== undefined) row.focus();
@@ -335,23 +340,6 @@ function boot(data: TreeData): void {
     if (field == null) return;
     event.preventDefault();
     field.focus();
-  });
-
-  // The footer promises "? for keys and links" whether the sheet's button is on
-  // screen or not, so the key is wired here rather than left to a click.
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) return;
-    // the filter box lives in a shadow root, so the event's target is the host:
-    // the path is what says whether the keystroke belongs to a text field
-    const typing = event.composedPath().some((node) => {
-      const element = node as HTMLElement;
-      return element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" || element?.isContentEditable === true;
-    });
-    if (typing) return;
-    const sheet = document.getElementById("tree-help") as HTMLDialogElement | null;
-    if (sheet === null || typeof sheet.showModal !== "function") return;
-    event.preventDefault();
-    if (!sheet.open) sheet.showModal();
   });
 
   const rowPath = (event: Event): string | null => {
@@ -444,6 +432,8 @@ function boot(data: TreeData): void {
     new ResizeObserver(() => reveal(data.selected!, false, 1)).observe(host);
   }
 }
+
+mountHelp();
 
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) boot(data);

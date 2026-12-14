@@ -283,7 +283,6 @@ function Pane({
             type="button"
             className="help help-inline"
             aria-haspopup="dialog"
-            aria-controls="tree-help"
             aria-label="Keys and links"
           >
             ?
@@ -329,13 +328,6 @@ function foldScript(): string {
   var aside = document.querySelector("aside.tree");
   var handle = aside && aside.querySelector(".tree-handle");
   if (!aside || !handle) return;
-  var sheet = document.getElementById("tree-help");
-  // Delegated: the header's own help button is painted after this script runs.
-  document.addEventListener("click", function (event) {
-    var target = event.target;
-    if (!target || !target.closest || !target.closest(".help")) return;
-    if (sheet && typeof sheet.showModal === "function" && !sheet.open) sheet.showModal();
-  });
   var hint = handle.querySelector(".handle-hint");
   var narrow = window.matchMedia("(max-width: 900px)");
   var fold = function (collapsed) {
@@ -420,7 +412,6 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
               type="button"
               className="help"
               aria-haspopup="dialog"
-              aria-controls="tree-help"
               aria-label="Keys and links"
             >
               ?
@@ -463,33 +454,8 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             / filter · ? help
           </p>
         </div>
-        <dialog className="help-sheet" id="tree-help" aria-labelledby="tree-help-title">
-          <h2 id="tree-help-title">
-            <span className="keys-only">Keys and links</span>
-            {/* a phone has rows, not keys */}
-            <span className="touch-only">Rows and links</span>
-          </h2>
-          <dl className="keys-only">
-            <dt>↑ ↓</dt>
-            <dd>move through the tree</dd>
-            <dt>↵</dt>
-            <dd>open the row; a folder opens in place</dd>
-            <dt>/</dt>
-            <dd>filter the tree</dd>
-            <dt>Esc</dt>
-            <dd>clear the filter</dd>
-            <dt>?</dt>
-            <dd>open this sheet</dd>
-            <dt>⌘/Ctrl-click</dt>
-            <dd>open a file in a new tab</dd>
-          </dl>
-          <p className="touch-only">Tap a row to open it; a folder opens in place, and the filter above the tree narrows the list.</p>
-          <p>The address is the file: it carries the file and the filter. Copy link hands that address to someone — the link carries this daemon's key, so whoever holds it can read what you have open until openx stops.</p>
-          <p>Open without the tree reads the file in a tab of its own, with no shelf beside it.</p>
-          <form method="dialog">
-            <button>Close</button>
-          </form>
-        </dialog>
+        {/* ui-sdk's Dialog mounts here; the markup is in src/client/help.tsx. */}
+        <div id="tree-help-root" />
         {/* The shelf's fold runs before this pane is painted: see foldScript. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: foldScript() }} />
       </aside>

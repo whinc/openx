@@ -267,10 +267,15 @@ nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #171717; }
 /* the help sheet: every shortcut in one place, at any width */
 nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
   color: #4d4d4d; cursor: pointer; font: inherit; }
-.help-sheet { border: 1px solid #eaeaea; border-radius: 10px; padding: 20px 22px; max-width: 380px;
-  color: #171717; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
-.help-sheet::backdrop { background: rgba(36, 41, 46, .28); }
-.help-sheet h2 { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
+/* ui-sdk's Dialog ships no styles: the backdrop and the sheet are placed here */
+[data-slot="dialog-backdrop"] { position: fixed; inset: 0; z-index: 20; background: rgba(23, 23, 23, .28); }
+[data-slot="dialog-content"].help-sheet { position: fixed; inset: 50% auto auto 50%; z-index: 21;
+  transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
+  border: 1px solid #eaeaea; border-radius: 8px; padding: 20px 22px;
+  background: #fff; color: #171717; font: 13px/1.6 ${PAGE_FONT};
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
+[data-slot="dialog-content"].help-sheet:focus { outline: none; }
+.help-sheet [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
 .help-sheet dd { margin: 0; color: #4d4d4d; }
@@ -281,7 +286,7 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   .help-sheet .keys-only { display: none; }
   .help-sheet .touch-only { display: block; }
 }
-.help-sheet form { margin: 0; text-align: right; }
+.help-sheet .help-actions { margin: 0; text-align: right; }
 .help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #eaeaea; border-radius: 6px;
   background: #fafafa; cursor: pointer; }
 nav.crumbs a { color: #171717; }
