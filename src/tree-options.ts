@@ -62,8 +62,12 @@ export function treeSurface(): {
       // Six saturated file colours per screen competed with the one row that
       // matters (the selected one). The column's job is names, so the types
       // keep their shape and lose their hue.
-      '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }',
-    labels: { searchPlaceholder: "Filter files", searchAriaLabel: "Filter files" },
+      '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
+      // Arrow keys move a focus the reader has to be able to see; the library
+      // only paints the ring for a pointer, so the row gets one of its own.
+      '[role="treeitem"]:focus-visible { outline: 2px solid #0969da; outline-offset: -2px; border-radius: 6px; }',
+    // It matches folders too, so "files" would be a promise the list cannot keep.
+    labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names" },
     sort: comparePaths,
     initialVisibleRowCount: 12,
     // Folders stay where the sort put them. Pinning the open ones to the top

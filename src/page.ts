@@ -207,7 +207,8 @@ tr:nth-child(2n) { background: #f6f8fa; }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
-section.pane > div:not(.table) > table { display: block; max-width: 100%; overflow-x: auto; }
+section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
+  margin-inline: auto; overflow-x: auto; }
 hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
@@ -264,8 +265,9 @@ nav.crumbs .here { color: #59636e; }
 nav.crumbs .prompt { color: #0969da; font-weight: 600; }
 aside.tree p.tree-note { margin: 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
   color: #59636e; font: 11px/1.4 ${PAGE_MONO}; }
+/* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #59636e;
-  border-bottom: 1px solid #d1d9e0; background: #fff8c5;
+  border-bottom: 1px solid #d1d9e0; background: #eef1f4;
   font: 12px/1.5 ${PAGE_FONT}; }
 /* still looking: the same line, without the alarm a dead end would earn */
 aside.tree p.tree-nomatch[data-pending] { background: #f6f8fa; }
@@ -300,12 +302,11 @@ section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
    evenly on either side and reads as a card rather than a misalignment. The
    widths are in rem, not ch, so a heading at 2em keeps the body's measure. */
 section.pane > * { max-width: 56rem; margin-inline: auto; }
-section.pane :is(p, ul, ol, dl, blockquote, details, hr) {
-  max-width: 34rem; margin-inline: 0 auto; }
-/* A heading carries a rule under it (h1, h2); stopping that rule 14rem before
-   the table below it reads as a break, not as a measure. */
-section.pane :is(h1, h2, h3, h4, h5, h6) { margin-inline: 0 auto; }
-section.pane div.pane-empty { max-width: 460px; margin: 26vh auto 0; text-align: center; }
+section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr) {
+  max-width: 34rem; margin-inline: auto; }
+section.pane div.pane-empty { max-width: 460px; margin: 0 auto; text-align: center;
+  min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; }
 section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: #59636e; font-size: 13px; line-height: 1.6; }
@@ -339,19 +340,26 @@ section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; w
 section.pane.frame { border-bottom: 1px solid #eaeef2; }
 section.pane.frame header.pane-head { margin: 0 auto; max-width: 56rem; width: 100%;
   padding: 20px 0 12px; }
+/* margin auto, not 0: the block's centring must apply here too, or pictures and
+   players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin: 0; padding: 24px; min-height: 60vh; background: #f6f8fa;
+  margin-inline: auto; padding: 24px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 /* A player is an artifact like a picture, so it gets the same stage: a bordered
    card on the column's left edge, sized to what it holds. Media is inline by
    default, which is why it used to sit 100px off the page's axis. */
-section.pane figure.pane-media { margin: 0; padding: 16px; border: 1px solid #d1d9e0;
+section.pane figure.pane-media { margin-inline: auto; padding: 16px; border: 1px solid #d1d9e0;
   border-radius: 6px; background: #f6f8fa; }
-section.pane figure.pane-media video, section.pane figure.pane-media audio { display: block; width: 100%; }
+section.pane figure.pane-media video { display: block; width: 100%; }
+/* a tone is five seconds long; stretching its player across the column says
+   "something is missing" */
+section.pane figure.pane-media audio { display: block; width: 100%; max-width: 30rem; }
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
-  max-width: 56rem; margin: 0 auto 18px;
+  /* The band spans the pane (so a wide table scrolling under the sticky header
+     is covered edge to edge) while its contents sit on the text's measure. */
+  max-width: none; margin: 0 0 18px;
   font: 600 15px/1.5 ${PAGE_MONO}; word-break: break-all; }
 /* the file is the loudest thing in this row: the two actions are quiet text */
 section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
@@ -399,6 +407,9 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   aside.tree[data-collapsed] .tree-panel { display: none; }
   section.pane { padding: 0 16px 48px; }
   section.pane header.pane-head { margin-bottom: 14px; padding-top: 18px; }
+  /* the shelf already took half the screen: the opening block starts right under
+     it instead of centring itself out of sight */
+  section.pane div.pane-empty { min-height: 0; padding-block: 28px 0; justify-content: flex-start; }
 }
 /* A thumb is not a mouse: the controls a phone shows get targets a thumb can
    hit, without changing what they look like. */
@@ -408,6 +419,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   nav.crumbs .fold { padding: 11px 6px; }
   aside.tree .tree-handle { padding: 12px; }
   section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
+  section.pane .pane-dir { padding-block: 6px; }
 }
 p.empty { color: #59636e; }
 /* code and text viewer: two pre columns, both never wrapping, so a number
@@ -418,7 +430,7 @@ div.code { display: grid; grid-template-columns: max-content max-content;
 div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
   padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
 div.code pre.gutter { position: sticky; left: 0; z-index: 1; padding: 12px 10px 12px 14px;
-  text-align: right; color: #8c959f; background: #f6f8fa; border-right: 1px solid #d1d9e0;
+  text-align: right; color: #6a737d; background: #f6f8fa; border-right: 1px solid #d1d9e0;
   user-select: none; }
 div.code pre.source { padding: 12px 16px 12px 14px; }
 div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
@@ -448,11 +460,12 @@ body.split #openx-banner { position: static; z-index: auto; flex: none;
    still says which file it is. The hairline is what the content sliding under
    it needs; a shadow there reads as a smudge across the page. */
 body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
-  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeef2; }
-@media (max-width: 720px) {
-  /* On a phone a 100px sticky header is a tenth of the screen bought for one
-     line of text: the shelf bar names the file instead, and the header scrolls
-     away with the document. */
+  padding: 22px max(0px, calc((100% - 34rem) / 2)) 12px;
+  background: #fff; border-bottom: 1px solid #eaeef2; }
+@media (max-width: 900px) {
+  /* With the shelf above it, a sticky header either collides with the folded
+     bar or eats a tenth of a phone screen for one line: the bar carries the
+     file's name, and the header scrolls away with the document. */
   body.split section.pane:not(.frame) > header.pane-head { position: static; }
   section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
 }
@@ -461,7 +474,7 @@ body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 
 #openx-banner button:hover { background: #fffdf0; }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
-figure.svg { display: flex; align-items: center; justify-content: center; margin: 0;
+figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: auto;
   padding: 24px; min-height: 60vh; background: #f6f8fa; border: 1px solid #d1d9e0;
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }

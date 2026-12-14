@@ -165,15 +165,9 @@ function Pane({
         <h1>{folder}</h1>
         <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
         <p className="hint">
-          {empty ? (
-            "Anything you add appears here on the next refresh."
-          ) : (
-            <>
-              {`${count} ${count === 1 ? "item" : "items"} · folders open in place · `}
-              <span className="keys">↑↓ and ↵ walk the tree</span>
-              <span className="touch">tap one above</span>
-            </>
-          )}
+          {empty
+            ? "Anything you add appears here on the next refresh."
+            : `${count} ${count === 1 ? "item" : "items"} · folders open in place`}
         </p>
         {starts.length === 0 ? null : (
           <>
@@ -301,10 +295,11 @@ function foldScript(): string {
 function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonce }: PageProps): ReactElement {
   // The opening screen offers the first few files: a pane that is only a
   // sentence leaves the one useful action inside a 280px column.
-  const starts =
-    pane === null && notice === null
-      ? paths.filter((path) => !path.endsWith("/")).slice(0, 4)
-      : [];
+  const files = paths.filter((path) => !path.endsWith("/"));
+  // A README is the file a stranger wants first; the rest keep the tree's order.
+  const readme = files.findIndex((path) => /(^|\/)(readme|index)\.[a-z]+$/i.test(path));
+  if (readme > 0) files.unshift(files.splice(readme, 1)[0]!);
+  const starts = pane === null && notice === null ? files.slice(0, 4) : [];
   return (
     <div className="split">
       <aside className="tree" aria-label="Directory tree" data-file={pane === null ? undefined : ""}>

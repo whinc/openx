@@ -232,6 +232,10 @@ function boot(data: TreeData): void {
     if (target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
       return;
     }
+    // On a phone the field is inside the folded shelf: open it first, or the
+    // shortcut does nothing at all.
+    const aside = document.querySelector<HTMLElement>("aside.tree");
+    if (aside?.hasAttribute("data-collapsed")) aside.querySelector<HTMLElement>(".tree-handle")?.click();
     const field = host.shadowRoot?.querySelector<HTMLInputElement>("input");
     if (field == null) return;
     event.preventDefault();
