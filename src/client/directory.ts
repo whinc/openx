@@ -218,8 +218,13 @@ function boot(data: TreeData): void {
   });
   model.hydrate({ fileTreeContainer: host });
   // A link can carry a filter: apply the state the server already rendered, so
-  // a query that matched nothing is not left looking like a broken filter.
-  if (data.query !== null && data.query.trim() !== "") applySearch(data.query);
+  // a query that matched nothing is not left looking like a broken filter. The
+  // field keeps the query but not the focus: a page that opens into a text box
+  // turns every arrow key into a cursor move.
+  if (data.query !== null && data.query.trim() !== "") {
+    applySearch(data.query);
+    if (document.activeElement === host) host.blur();
+  }
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
   host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);

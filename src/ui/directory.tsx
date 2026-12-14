@@ -209,7 +209,7 @@ function Pane({
         <video controls src={pane.content} />
       </figure>
     ) : pane.kind === "audio" ? (
-      <figure className="pane-media">
+      <figure className="pane-media pane-audio">
         <audio controls src={pane.content} />
       </figure>
     ) : pane.kind === "frame" ? (
@@ -364,7 +364,13 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             ))}
             {/* The shelf's other half: on a phone the crumbs row is the header
                 while the tree is open, and this is how it folds again. */}
-            <button type="button" className="help" aria-haspopup="dialog" aria-controls="tree-help">
+            <button
+              type="button"
+              className="help"
+              aria-haspopup="dialog"
+              aria-controls="tree-help"
+              aria-label="Keys and links"
+            >
               ?
             </button>
             {empty ? null : (
@@ -407,7 +413,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
         </div>
         <dialog className="help-sheet" id="tree-help" aria-labelledby="tree-help-title">
           <h2 id="tree-help-title">Keys and links</h2>
-          <dl>
+          <dl className="keys-only">
             <dt>↑ ↓</dt>
             <dd>move through the tree</dd>
             <dt>↵</dt>
@@ -419,6 +425,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             <dt>⌘/Ctrl-click</dt>
             <dd>open a file in a new tab</dd>
           </dl>
+          <p className="touch-only">Tap a row to open it; a folder opens in place, and the filter above the tree narrows the list.</p>
           <p>The address is the file: it carries the file and the filter. Copy link when you want to hand it to someone; it works while openx is running.</p>
           <form method="dialog">
             <button>Close</button>

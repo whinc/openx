@@ -269,6 +269,12 @@ nav.crumbs .help { margin-left: auto; padding: 0 0 0 10px; border: 0; background
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
 .help-sheet dd { margin: 0; color: #59636e; }
 .help-sheet p { margin: 0 0 14px; color: #59636e; }
+.help-sheet .touch-only { display: none; }
+/* a phone has no keyboard, so the sheet tells it what a thumb can do */
+@media (pointer: coarse), (max-width: 900px) {
+  .help-sheet .keys-only { display: none; }
+  .help-sheet .touch-only { display: block; }
+}
 .help-sheet form { margin: 0; text-align: right; }
 .help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #d1d9e0; border-radius: 6px;
   background: #f6f8fa; cursor: pointer; }
@@ -277,7 +283,7 @@ nav.crumbs a { color: #24292e; }
 nav.crumbs .prompt { margin-right: 5px; }
 nav.crumbs .here { color: #59636e; }
 nav.crumbs .prompt { color: #0969da; font-weight: 600; }
-aside.tree p.tree-note { margin: 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
+aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid #d1d9e0;
   color: #59636e; font: 11px/1.4 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #59636e;
@@ -321,7 +327,7 @@ section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr)
 section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
 section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 section.pane div.pane-empty { max-width: 460px; margin: 0 auto; text-align: center;
-  min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+  min-height: calc(100dvh - 64px); display: flex; flex-direction: column; align-items: center;
   justify-content: center; }
 section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
@@ -354,8 +360,8 @@ section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; w
 /* the document inside keeps the whole width, the rule under the header spans it
    too, and only the heading text sits on the column */
 section.pane.frame { border-bottom: 1px solid #eaeef2; }
-section.pane.frame header.pane-head { margin: 0 0 0 clamp(16px, 3vw, 28px); max-width: 38rem;
-  padding: 20px 0 12px; }
+section.pane.frame header.pane-head { margin: 0; max-width: none;
+  padding: 20px clamp(16px, 3vw, 28px) 12px; }
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
@@ -367,6 +373,10 @@ section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: a
    default, which is why it used to sit 100px off the page's axis. */
 section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid #d1d9e0;
   border-radius: 6px; background: #f6f8fa; }
+/* a sound is a player, not a stage: the card stops at the player's width
+   instead of stretching across the column (fit-content collapses, because the
+   player inside asks for 100% of it) */
+section.pane figure.pane-audio { width: min(30rem, 100%); }
 section.pane figure.pane-media video { display: block; width: 100%; }
 /* a tone is five seconds long; stretching its player across the column says
    "something is missing" */
