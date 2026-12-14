@@ -42,6 +42,7 @@ export function treeSurface(): {
   fileTreeSearchMode: "hide-non-matches";
   labels: { searchPlaceholder: string; searchAriaLabel: string };
   sort: typeof comparePaths;
+  itemHeight: number;
   initialVisibleRowCount: number;
   stickyFolders: boolean;
   unsafeCSS: string;
@@ -76,6 +77,11 @@ export function treeSurface(): {
     // It matches folders too, so "files" would be a promise the list cannot keep.
     labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names" },
     sort: comparePaths,
+    // 30 (the library's default) is a mouse-sized row; a thumb on a phone
+    // lands on the neighbour. 34 keeps the list dense on a desk and usable in
+    // the hand, and the server preload carries the same number, so the first
+    // paint does not jump when the tree takes over.
+    itemHeight: 34,
     initialVisibleRowCount: 12,
     // Folders stay where the sort put them. Pinning the open ones to the top
     // (stickyFolders) buys a visible address for a deep file but breaks the
