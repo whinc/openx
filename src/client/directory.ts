@@ -195,6 +195,8 @@ function boot(data: TreeData): void {
       }
       if (file === data.selected) return;
       if (activeQuery !== "" && !file.toLowerCase().includes(activeQuery.toLowerCase())) return;
+      // the click that just opened a second tab must not move this one too
+      if (Date.now() - secondTab < 1000) return;
       // The next page opens with the tree focused, so arrow keys keep walking
       // the directory instead of falling back to the browser's scrolling.
       try {
@@ -233,6 +235,17 @@ function boot(data: TreeData): void {
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
   host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);
+  // The footer teaches the arrow keys; a page that opens with nothing focused
+  // answers them with the browser's own scrolling. The chosen row (or the
+  // first one) takes focus without dragging the page anywhere.
+  if (document.activeElement === document.body) {
+    requestAnimationFrame(() => {
+      const row =
+        host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ??
+        host.shadowRoot?.querySelector<HTMLElement>('[role="treeitem"]');
+      row?.focus({ preventScroll: true });
+    });
+  }
 
   // Escape ends the filter; the cursor goes back to the tree, so the arrow keys
   // the footer promises work again without another Tab.
@@ -266,10 +279,13 @@ function boot(data: TreeData): void {
   // screen or not, so the key is wired here rather than left to a click.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) return;
-    const target = event.target as HTMLElement | null;
-    if (target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-      return;
-    }
+    // the filter box lives in a shadow root, so the event's target is the host:
+    // the path is what says whether the keystroke belongs to a text field
+    const typing = event.composedPath().some((node) => {
+      const element = node as HTMLElement;
+      return element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" || element?.isContentEditable === true;
+    });
+    if (typing) return;
     const sheet = document.getElementById("tree-help") as HTMLDialogElement | null;
     if (sheet === null || typeof sheet.showModal !== "function") return;
     event.preventDefault();
@@ -288,6 +304,9 @@ function boot(data: TreeData): void {
 
   // A modified click is the reader asking for a second tab, the way every link
   // on the web works; the tree's rows are buttons, so it is served here.
+  // Stopping the pointer event does not stop the library's selection change,
+  // which would also send this tab to the file: a flag keeps it home.
+  let secondTab = 0;
   host.addEventListener(
     "pointerdown",
     (event) => {
@@ -296,6 +315,7 @@ function boot(data: TreeData): void {
       if (path === null || path.endsWith("/")) return;
       event.preventDefault();
       event.stopPropagation();
+      secondTab = Date.now();
       window.open(urlFor(path), "_blank", "noopener");
     },
     true,

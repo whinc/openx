@@ -98,7 +98,7 @@ describe("directoryPage", () => {
     // A rendered document brings its own h1, so the pane title is not one.
     expect(markup).toContain('<div class="pane-title" id="pane-title" title="note.md">note.md</div>');
     expect(markup).toContain('<a href="note.md" target="_blank" rel="noopener">Open without the tree</a>');
-    expect(markup).toContain('<button type="button" class="copy">Copy link</button>');
+    expect(markup).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
     expect(markup).toContain("<h1>hi</h1>");
 
     const image = directoryPage({

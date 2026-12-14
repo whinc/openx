@@ -259,7 +259,7 @@ nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
   border: 0; background: none; color: #59636e; cursor: pointer; font: inherit; }
 nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #0969da; }
 /* the help sheet: every shortcut in one place, at any width */
-nav.crumbs .help { margin-left: auto; padding: 3px 8px; border: 0; background: none;
+nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
   color: #59636e; cursor: pointer; font: inherit; }
 .help-sheet { border: 1px solid #d1d9e0; border-radius: 10px; padding: 20px 22px; max-width: 380px;
   color: #24292e; font: 13px/1.6 ${PAGE_FONT}; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
@@ -351,7 +351,7 @@ section.pane .touch { display: none; }
   section.pane .touch { display: inline; }
 }
 /* a ?file= value this directory cannot show: say so instead of an empty pane */
-section.pane div.pane-notice { max-width: 560px; margin: 16vh auto 0; padding: 14px 18px;
+section.pane div.pane-notice { max-width: 560px; margin: 24px 0 0; padding: 14px 18px;
   border: 1px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
 section.pane div.pane-notice p { margin: 0; font-size: 15px; }
 section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: #4d3c05; }
@@ -414,7 +414,7 @@ section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
 section.pane header.pane-head .pane-tools a { padding-block: 4px; }
 /* the shelf's own help button folds with the shelf; this one is for a phone */
 section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
-  color: #0969da; font: inherit; padding: 4px 6px; cursor: pointer; }
+  color: #0969da; font: inherit; padding: 5px 10px; cursor: pointer; }
 @media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
 section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 /* 900, not 720: below that a fixed 280px column leaves the document under 400px
@@ -432,6 +432,9 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      takes the inset instead of sitting flush with the screen edge */
   section.pane.frame header.pane-head { padding-inline: 16px; }
   aside.tree p.tree-note { display: none; }
+  /* the shelf scrolls inside a 44vh box, and a Mac's scrollbar is invisible:
+     the fade at the cut edge is what says the list goes on */
+  aside.tree:not([data-collapsed]) .tree-host { mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
   aside.tree .tree-handle { display: flex; }
   /* While the shelf is open the crumbs row is the bar, so the handle steps
      aside rather than repeating the folder's name above it. */

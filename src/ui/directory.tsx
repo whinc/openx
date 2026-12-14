@@ -74,7 +74,7 @@ function copyScript(): string {
   };
   // A refused clipboard must not look like a copy that worked.
   var failed = function () {
-    button.textContent = "Copy failed";
+    button.textContent = "Copy failed \u00b7 use the address";
     setTimeout(function () { button.textContent = "Copy link"; }, 2500);
   };
   button.addEventListener("click", function () {
@@ -131,6 +131,7 @@ function Pane({
   notice,
   count,
   starts,
+  fileCount,
   folder,
   query,
 }: {
@@ -140,6 +141,8 @@ function Pane({
   count: number;
   /** The first few files, so the opening screen offers something to open. */
   starts: string[];
+  /** How many files the folder holds: the offer names what it leaves out. */
+  fileCount: number;
   /** The folder's name: the subject of a page with no file open. */
   folder: string;
   /** The tree's filter, so the way back to the folder keeps it. */
@@ -184,7 +187,9 @@ function Pane({
         )}
         {starts.length === 0 || (query !== null && query.trim() !== "") ? null : (
           <>
-            <p className="hint">Files in this folder:</p>
+            <p className="hint">
+              {fileCount > starts.length ? `A few of the ${fileCount} files here:` : "Files in this folder:"}
+            </p>
             <ul className="starts">
               {starts.map((path) => (
                 <li key={path}>
@@ -245,7 +250,7 @@ function Pane({
           >
             ?
           </button>
-          <button type="button" className="copy">
+          <button type="button" className="copy" aria-live="polite">
             Copy link
           </button>
           <a href={pane.url} target="_blank" rel="noopener">
@@ -293,12 +298,12 @@ function foldScript(): string {
   var handle = aside && aside.querySelector(".tree-handle");
   if (!aside || !handle) return;
   var sheet = document.getElementById("tree-help");
-  var helps = document.querySelectorAll(".help");
-  for (var h = 0; h < helps.length; h++) {
-    helps[h].addEventListener("click", function () {
-      if (sheet && typeof sheet.showModal === "function") sheet.showModal();
-    });
-  }
+  // Delegated: the header's own help button is painted after this script runs.
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.closest || !target.closest(".help")) return;
+    if (sheet && typeof sheet.showModal === "function" && !sheet.open) sheet.showModal();
+  });
   var hint = handle.querySelector(".handle-hint");
   var narrow = window.matchMedia("(max-width: 900px)");
   var fold = function (collapsed) {
@@ -463,6 +468,7 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
           notice={notice}
           count={paths.length}
           starts={starts}
+          fileCount={files.length}
           folder={handleLabel(crumbs)}
           query={query}
         />
