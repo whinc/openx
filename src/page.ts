@@ -208,7 +208,7 @@ blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
 section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
-  margin-inline: auto; overflow-x: auto; }
+  margin-inline: 0; overflow-x: auto; }
 hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
@@ -295,15 +295,14 @@ aside.tree .tree-fallback a { color: #24292e; }
    sticky offset starts inside its padding), leaving a band of scrolling text
    above the header. The header carries the top space itself. */
 section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
-/* One column carries the pane, and prose is set narrower than the blocks that
-   need the room: a line of text that runs past ~70 characters is hard to track
-   back to, while a code line or a table would only scroll. Both stay centred on
-   the same axis, so a wider block (always a bordered one: code, a table) grows
-   evenly on either side and reads as a card rather than a misalignment. The
-   widths are in rem, not ch, so a heading at 2em keeps the body's measure. */
-section.pane > * { max-width: 56rem; margin-inline: auto; }
+/* One hard left margin: every block in the pane starts at the same x, so the
+   document has a single edge to read down. Blocks that hold layout - code, a
+   table, a picture - run wider than prose, which stops at 38rem (about 78
+   characters) because a line past that is hard to track back to. Only the
+   right edge is ragged, and that is what a column looks like. */
+section.pane > * { max-width: 56rem; margin-inline: 0 auto; }
 section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr) {
-  max-width: 34rem; margin-inline: auto; }
+  max-width: 38rem; }
 section.pane div.pane-empty { max-width: 460px; margin: 0 auto; text-align: center;
   min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
   justify-content: center; }
@@ -338,7 +337,7 @@ section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; w
 /* the document inside keeps the whole width, the rule under the header spans it
    too, and only the heading text sits on the column */
 section.pane.frame { border-bottom: 1px solid #eaeef2; }
-section.pane.frame header.pane-head { margin: 0 auto; max-width: 56rem; width: 100%;
+section.pane.frame header.pane-head { margin: 0 0 0 clamp(16px, 3vw, 28px); max-width: 38rem;
   padding: 20px 0 12px; }
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
@@ -357,9 +356,7 @@ section.pane figure.pane-media video { display: block; width: 100%; }
 section.pane figure.pane-media audio { display: block; width: 100%; max-width: 30rem; }
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
-  /* The band spans the pane (so a wide table scrolling under the sticky header
-     is covered edge to edge) while its contents sit on the text's measure. */
-  max-width: none; margin: 0 0 18px;
+  max-width: 38rem; margin: 0 0 18px;
   font: 600 15px/1.5 ${PAGE_MONO}; word-break: break-all; }
 /* the file is the loudest thing in this row: the two actions are quiet text */
 section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
@@ -370,7 +367,7 @@ section.pane .pane-file { display: flex; gap: 4px 10px; align-items: baseline;
 section.pane .pane-dir { color: #59636e; font-weight: 400; }
 section.pane .pane-meta { color: #59636e; font-weight: 400; font-size: 12px;
   white-space: nowrap; }
-section.pane .pane-title { margin: 0; font: inherit; color: #24292e;
+section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #24292e;
   word-break: normal; overflow-wrap: anywhere; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
@@ -459,9 +456,9 @@ body.split #openx-banner { position: static; z-index: auto; flex: none;
 /* The file's name travels with the reader: a long document scrolled halfway
    still says which file it is. The hairline is what the content sliding under
    it needs; a shadow there reads as a smudge across the page. */
+/* The file name sits on the column's left margin, over the paragraph it names. */
 body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
-  padding: 22px max(0px, calc((100% - 34rem) / 2)) 12px;
-  background: #fff; border-bottom: 1px solid #eaeef2; }
+  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeef2; }
 @media (max-width: 900px) {
   /* With the shelf above it, a sticky header either collides with the folded
      bar or eats a tenth of a phone screen for one line: the bar carries the
