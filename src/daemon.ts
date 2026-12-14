@@ -357,9 +357,9 @@ function handleRequest(req: Request, state: State): Response {
 
     if (rest === undefined) {
       const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
-      return serveResource(req, headers, entry, target, navigation);
+      return serveResource(req, headers, entry, target, navigation, state.token);
     }
-    return serveResource(req, headers, entry, rest, navigation);
+    return serveResource(req, headers, entry, rest, navigation, state.token);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
     return plain("Internal Error", 500);
@@ -437,6 +437,7 @@ function serveResource(
   entry: Entry,
   rawRest: string,
   navigation: boolean,
+  token: string,
 ): Response {
   const file = resolvePath(entry.root, rawRest);
   if (!file) return miss(req, "not-found", 404);
@@ -446,7 +447,7 @@ function serveResource(
   } catch {
     return miss(req, "not-found", 404);
   }
-  if (stat.isDirectory()) return serveIndex(req, headers, entry, file);
+  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
   if (!stat.isFile()) return miss(req, "not-found", 404);
@@ -501,7 +502,7 @@ function serveResource(
  * A file entry's served root is its parent directory; the directory itself is
  * there only so relative subresources resolve. It stays unlistable.
  */
-function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): Response {
+function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, token: string): Response {
   if (entry.kind !== "dir") return miss(req, "not-found", 404);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
@@ -544,6 +545,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
     crumbs: crumbsFor(entry, dir),
     query: filter === "" ? null : filter,
     nonce,
+    token,
   });
   if (html === null) return miss(req, "not-found", 404);
   return serveGenerated(req, headers, {

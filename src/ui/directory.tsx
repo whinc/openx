@@ -37,6 +37,8 @@ export interface DirectoryPageInput {
   query?: string | null;
   crumbs?: Crumb[];
   nonce?: string;
+  /** The daemon's token: the copied link carries it, or a recipient sees 403. */
+  token?: string;
 }
 
 /** The options both the server preload and the client hydration must share. */
@@ -64,10 +66,18 @@ export function treeOptions(
  * URL, so the address bar already is the file's link; the button only makes
  * that fact visible.
  */
-function copyScript(): string {
+function copyScript(token?: string): string {
   return `addEventListener("DOMContentLoaded", function () {
   var button = document.querySelector(".pane-head button.copy");
   if (!button) return;
+  // The page's own address has had its token turned into a cookie, so a link
+  // handed to another browser needs the token put back.
+  var token = ${JSON.stringify(token ?? "")};
+  var address = function () {
+    var link = new URL(location.href);
+    if (token) link.searchParams.set("token", token);
+    return link.toString();
+  };
   var done = function () {
     button.textContent = "Copied";
     setTimeout(function () { button.textContent = "Copy link"; }, 1500);
@@ -79,7 +89,7 @@ function copyScript(): string {
   };
   button.addEventListener("click", function () {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(location.href).then(done, function () { legacy(); });
+      navigator.clipboard.writeText(address()).then(done, function () { legacy(); });
       return;
     }
     legacy();
@@ -88,7 +98,7 @@ function copyScript(): string {
   // old selection trick rather than a button that silently does nothing.
   function legacy() {
     var field = document.createElement("textarea");
-    field.value = location.href;
+    field.value = address();
     field.setAttribute("readonly", "");
     field.style.position = "fixed";
     field.style.opacity = "0";
@@ -181,7 +191,9 @@ function Pane({
             <p className="hint">
               {empty
                 ? "Anything you add appears here on the next refresh."
-                : `${count} ${count === 1 ? "item" : "items"} · folders open in place`}
+                : `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${count - fileCount} ${
+                    count - fileCount === 1 ? "folder" : "folders"
+                  }`}
             </p>
           </>
         )}
@@ -501,6 +513,7 @@ export function directoryPage({
   crumbs = [],
   query = null,
   nonce,
+  token,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -518,7 +531,7 @@ export function directoryPage({
     `window.__openxTree=${scriptSafe(data)};\n` +
     (pane?.script ?? "") +
     "\n" +
-    copyScript() +
+    copyScript(token) +
     "\n" +
     streamScript({ id, path: rel, index: true });
   const body = renderToStaticMarkup(

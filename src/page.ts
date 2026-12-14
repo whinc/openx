@@ -213,7 +213,9 @@ hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
 /* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
 .token.punctuation { color: #24292e; }
-.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: #d73a49; }
+/* #d73a49 on the code block's grey is 4.3:1, under AA for this size; this is
+   the same red one step darker */
+.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: #b31d28; }
 .token.function, .token.class-name { color: #6f42c1; }
 .token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
 .token.string, .token.char, .token.regex, .token.url { color: #032f62; }
@@ -458,7 +460,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 @media (pointer: coarse), (max-width: 900px) {
   section.pane header.pane-head button.copy { padding: 11px 12px; }
   section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
-  nav.crumbs .fold, nav.crumbs .help { padding: 11px 6px; }
+  nav.crumbs .fold, nav.crumbs .help { padding: 11px 12px; }
   aside.tree .tree-handle { padding: 12px; }
   section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
   section.pane .pane-dir { padding-block: 6px; }
@@ -481,6 +483,9 @@ div.code code { background: none; padding: 0; border-radius: 0; font-size: inher
 div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
 div.table table { margin: 0; }
 div.table th { position: sticky; top: 0; z-index: 1; background: #f6f8fa; text-align: left; }
+/* under 900 the shelf's folded bar sits above the document at z 3; a table head
+   pinned to 0 would slide underneath it */
+@media (max-width: 900px) { div.table th { top: 44px; } }
 div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
 p.note { color: #59636e; font-size: 14px; }
 /* "This file is empty" is a state, not a sentence that failed to render: a

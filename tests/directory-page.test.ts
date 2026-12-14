@@ -101,6 +101,12 @@ describe("directoryPage", () => {
     expect(markup).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
     expect(markup).toContain("<h1>hi</h1>");
 
+    // The page's address has lost its token to a cookie; a copied link has to
+    // put it back, or the reader it is handed to lands on a 403.
+    const shared = directoryPage({ id: ID, dir: root, rel: "", token: "tok-123", nonce: "n0nce" })!;
+    expect(shared).toContain('var token = "tok-123"');
+    expect(shared).toContain('link.searchParams.set("token", token)');
+
     const image = directoryPage({
       id: ID,
       dir: root,
