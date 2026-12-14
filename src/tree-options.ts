@@ -65,7 +65,9 @@ export function treeSurface(): {
       '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
       // Arrow keys move a focus the reader has to be able to see; the library
       // only paints the ring for a pointer, so the row gets one of its own.
-      '[role="treeitem"]:focus-visible { outline: 2px solid #0969da; outline-offset: -2px; border-radius: 6px; }',
+      '[role="treeitem"]:focus-visible { outline: 2px solid #0969da; outline-offset: -2px; border-radius: 6px; }' +
+      // the filter is the one tap target the library owns; thumbs need it taller
+      '@media (pointer: coarse) { input { min-height: 40px; } }',
     // It matches folders too, so "files" would be a promise the list cannot keep.
     labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names" },
     sort: comparePaths,

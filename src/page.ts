@@ -303,6 +303,9 @@ section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
 section.pane > * { max-width: 56rem; margin-inline: 0 auto; }
 section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr) {
   max-width: 38rem; }
+/* the header's own padding already holds the space under it */
+section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
+section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 section.pane div.pane-empty { max-width: 460px; margin: 0 auto; text-align: center;
   min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
   justify-content: center; }
@@ -342,13 +345,13 @@ section.pane.frame header.pane-head { margin: 0 0 0 clamp(16px, 3vw, 28px); max-
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin-inline: auto; padding: 24px; min-height: 60vh; background: #f6f8fa;
+  margin-inline: 0 auto; padding: 24px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 /* A player is an artifact like a picture, so it gets the same stage: a bordered
    card on the column's left edge, sized to what it holds. Media is inline by
    default, which is why it used to sit 100px off the page's axis. */
-section.pane figure.pane-media { margin-inline: auto; padding: 16px; border: 1px solid #d1d9e0;
+section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid #d1d9e0;
   border-radius: 6px; background: #f6f8fa; }
 section.pane figure.pane-media video { display: block; width: 100%; }
 /* a tone is five seconds long; stretching its player across the column says
@@ -356,7 +359,7 @@ section.pane figure.pane-media video { display: block; width: 100%; }
 section.pane figure.pane-media audio { display: block; width: 100%; max-width: 30rem; }
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
-  max-width: 38rem; margin: 0 0 18px;
+  max-width: none; margin: 0 0 18px;
   font: 600 15px/1.5 ${PAGE_MONO}; word-break: break-all; }
 /* the file is the loudest thing in this row: the two actions are quiet text */
 section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
@@ -471,7 +474,7 @@ body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 
 #openx-banner button:hover { background: #fffdf0; }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
-figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: auto;
+figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
   padding: 24px; min-height: 60vh; background: #f6f8fa; border: 1px solid #d1d9e0;
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }

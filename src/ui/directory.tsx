@@ -300,6 +300,9 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
   const readme = files.findIndex((path) => /(^|\/)(readme|index)\.[a-z]+$/i.test(path));
   if (readme > 0) files.unshift(files.splice(readme, 1)[0]!);
   const starts = pane === null && notice === null ? files.slice(0, 4) : [];
+  // The folder the reader is in, as a link: with a file open it is the way back
+  // to the listing, and it keeps whatever filter they had.
+  const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   return (
     <div className="split">
       <aside className="tree" aria-label="Directory tree" data-file={pane === null ? undefined : ""}>
@@ -327,11 +330,17 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
             </span>
             {crumbs.map((crumb, index) => (
               <span key={crumb.href}>
-                {index === crumbs.length - 1 ? (
+              {index === crumbs.length - 1 ? (
+                pane === null ? (
                   <span className="here">{crumb.name}</span>
                 ) : (
-                  <a href={crumb.href}>{crumb.name}</a>
-                )}
+                  <a className="here" href={back} title="Back to the folder">
+                    {crumb.name}
+                  </a>
+                )
+              ) : (
+                <a href={crumb.href}>{crumb.name}</a>
+              )}
                 {index === crumbs.length - 1 ? "" : " / "}
               </span>
             ))}
