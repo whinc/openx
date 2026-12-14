@@ -445,7 +445,11 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, query = null, nonc
           </p>
         </div>
         <dialog className="help-sheet" id="tree-help" aria-labelledby="tree-help-title">
-          <h2 id="tree-help-title">Keys and links</h2>
+          <h2 id="tree-help-title">
+            <span className="keys-only">Keys and links</span>
+            {/* a phone has rows, not keys */}
+            <span className="touch-only">Rows and links</span>
+          </h2>
           <dl className="keys-only">
             <dt>↑ ↓</dt>
             <dd>move through the tree</dd>

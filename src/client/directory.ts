@@ -232,6 +232,33 @@ function boot(data: TreeData): void {
     applySearch(data.query);
     if (document.activeElement === host) host.blur();
   }
+  // Filtering then walking is one gesture: Enter opens the first file the
+  // filter found, and the down arrow hands the keyboard to that row. The
+  // listener is on the field itself and in the capture phase, because the
+  // library's own handler keeps the keystroke inside the shadow root.
+  host.shadowRoot?.addEventListener(
+    "keydown",
+    (event: Event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key !== "Enter" && key !== "ArrowDown") return;
+      const source = event.composedPath()[0] as HTMLElement | undefined;
+      if (source?.tagName !== "INPUT") return;
+      const rows = [...(host.shadowRoot?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].filter(
+        (candidate) => candidate.getBoundingClientRect().height > 0,
+      );
+      const row =
+        rows.find((candidate) => !(candidate.getAttribute("data-item-path") ?? "").endsWith("/")) ?? rows[0];
+      if (row === undefined) return;
+      event.preventDefault();
+      // the library also answers these keys; this row is the one the filter
+      // found, so its answer would move the focus a second time
+      event.stopPropagation();
+      if (key === "ArrowDown") row.focus();
+      else row.click();
+    },
+    true,
+  );
+
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
   host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);
