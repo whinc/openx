@@ -10,13 +10,29 @@ import type { FileTreeSortEntry } from "@pierre/trees";
  * so a directory would read in one order and behave in another.
  */
 export function comparePaths(left: FileTreeSortEntry, right: FileTreeSortEntry): number {
-  if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1;
-  // Hidden entries keep a directory's first screen for the things that were
-  // meant to be seen; a repository root is otherwise five dotfolders.
-  const leftHidden = left.basename.startsWith(".");
-  const rightHidden = right.basename.startsWith(".");
-  if (leftHidden !== rightHidden) return leftHidden ? 1 : -1;
-  return left.basename < right.basename ? -1 : left.basename > right.basename ? 1 : 0;
+  // The tree hands this a flat list, not one level at a time, so the comparison
+  // is per path segment: a folder has to sit immediately before its contents,
+  // or sorting by basename alone would pull every subfolder up to the top and
+  // put "tree/data/" above the folder that holds it.
+  const a = left.segments;
+  const b = right.segments;
+  const shared = Math.min(a.length, b.length);
+  for (let index = 0; index < shared; index++) {
+    const aName = a[index]!;
+    const bName = b[index]!;
+    // The last segment is the entry itself; anything before it is a folder.
+    const aDirectory = index < a.length - 1 ? true : left.isDirectory;
+    const bDirectory = index < b.length - 1 ? true : right.isDirectory;
+    if (aDirectory !== bDirectory) return aDirectory ? -1 : 1;
+    // Hidden entries keep a directory's first screen for the things that were
+    // meant to be seen; a repository root is otherwise five dotfolders.
+    const aHidden = aName.startsWith(".");
+    const bHidden = bName.startsWith(".");
+    if (aHidden !== bHidden) return aHidden ? 1 : -1;
+    if (aName !== bName) return aName < bName ? -1 : 1;
+  }
+  // One path ends inside the other: the folder comes before what it holds.
+  return a.length - b.length;
 }
 
 /** What both sides pass: one filter box, one order, readable labels. */
@@ -40,8 +56,10 @@ export function treeSurface(): {
     labels: { searchPlaceholder: "Filter files", searchAriaLabel: "Filter files" },
     sort: comparePaths,
     initialVisibleRowCount: 12,
-    // A deep selection can scroll its parents out of view; the open folder
-    // stays pinned at the top so the row still has a visible address.
-    stickyFolders: true,
+    // Folders stay where the sort put them. Pinning the open ones to the top
+    // (stickyFolders) buys a visible address for a deep file but breaks the
+    // order the reader is scanning: "screenshots" jumps below "tree/" only
+    // because a file inside "tree/" is selected. The reveal scrolls instead.
+    stickyFolders: false,
   };
 }

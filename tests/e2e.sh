@@ -610,7 +610,7 @@ case $got in
   "200 text/html"*) pass "the root index is html" ;;
   *) bad "the root index is html" "$got" ;;
 esac
-grep -q "<title>$real_tree</title>" "$tmp/index.out" && pass "the index title is the absolute path" || bad "the index title is the absolute path" "$(head -c 300 "$tmp/index.out")"
+grep -q "<title>$(basename "$real_tree")</title>" "$tmp/index.out" && pass "the index title names the folder, not the path" || bad "the index title names the folder, not the path" "$(head -c 300 "$tmp/index.out")"
 grep -q 'data-item-path="a.txt"' "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
 grep -q 'data-item-path="sub/"' "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
 grep -q 'data-item-type="folder"' "$tmp/index.out" && pass "a directory row says it is one" || bad "a directory row says it is one"

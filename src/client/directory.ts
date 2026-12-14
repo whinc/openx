@@ -14,6 +14,8 @@ interface TreeData {
   entry: string;
   /** The page's directory, entry-relative and already percent-encoded. */
   dir: string;
+  /** The folder's own name, for the tree's accessible name. */
+  name: string;
   selected: string | null;
 }
 
@@ -77,6 +79,9 @@ function boot(data: TreeData): void {
   const known = new Set(data.paths);
   const noMatch = document.querySelector<HTMLElement>(".tree-nomatch");
   let findTimer: ReturnType<typeof setTimeout> | undefined;
+  // Which query owns the list: a slow answer for an older one must not land on
+  // top of the one the reader typed since.
+  let findSequence = 0;
   const expanded = new Set<string>(data.initialExpandedPaths);
   for (const path of remembered(storageKey)) expanded.add(path);
   const model = new FileTree({
@@ -90,10 +95,17 @@ function boot(data: TreeData): void {
       const query = (value ?? "").trim();
       // A filter that finds nothing would otherwise leave the unfiltered list
       // on screen and contradict its own message, so the list steps aside.
-      const show = (hit: boolean): void => {
+      // `pending` says the daemon is still looking below this level: the line
+      // then reports the search instead of a dead end the reader did not reach.
+      const show = (hit: boolean, pending = false): void => {
         if (noMatch !== null) {
           noMatch.hidden = hit;
-          if (!hit) noMatch.textContent = `No files match “${value}”.`;
+          noMatch.toggleAttribute("data-pending", !hit && pending);
+          if (!hit) {
+            noMatch.textContent = pending
+              ? `Looking further down for “${value}”…`
+              : `No files match “${value}”.`;
+          }
         }
         // Only the rows are hidden: the filter box itself must survive a query
         // that found nothing, or the reader cannot edit or clear it.
@@ -101,6 +113,8 @@ function boot(data: TreeData): void {
         treeHost?.toggleAttribute("data-nomatches", !hit);
       };
       if (query === "") {
+        findSequence++;
+        clearTimeout(findTimer);
         show(true);
         return;
       }
@@ -108,16 +122,24 @@ function boot(data: TreeData): void {
         const name = path.split("/").filter(Boolean).pop() ?? "";
         return name.toLowerCase().includes(query.toLowerCase());
       });
-      show(local);
-      if (query.length < 2) return;
+      // Even one letter asks the daemon: a match in a folder nobody has opened
+      // yet is still a match, and a list that quietly stops at the loaded rows
+      // would be wrong without saying so.
+      const deep = query.length >= 1;
+      show(local, deep);
+      if (!deep) return;
       // The tree only filters what it has loaded; ask the daemon for names
       // further down, then hand it the paths so the filter can find them.
+      const ticket = ++findSequence;
       clearTimeout(findTimer);
       findTimer = setTimeout(() => {
         const trail = data.dir === "" ? "" : data.dir + "/";
         void fetch(`/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}`)
           .then((response) => (response.ok ? (response.json() as Promise<{ paths: string[] }>) : { paths: [] }))
           .then((page) => {
+            // An answer for a query the reader has already replaced is dropped,
+            // or the list would end up showing a search nobody asked for.
+            if (ticket !== findSequence) return;
             for (const path of page.paths) {
               if (known.has(path)) continue;
               known.add(path);
@@ -129,7 +151,9 @@ function boot(data: TreeData): void {
             }
             show(page.paths.length > 0);
           })
-          .catch(() => {});
+          .catch(() => {
+            if (ticket === findSequence) show(false);
+          });
       }, 180);
     },
     onExpandedChange: (path, open) => {
@@ -180,7 +204,21 @@ function boot(data: TreeData): void {
   model.hydrate({ fileTreeContainer: host });
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
-  host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.dir || "this directory"}`);
+  host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);
+
+  // "/" puts the cursor in the filter, the way a mail client does. Typing in a
+  // field of its own keeps the keystroke.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+      return;
+    }
+    const field = host.shadowRoot?.querySelector<HTMLInputElement>("input");
+    if (field == null) return;
+    event.preventDefault();
+    field.focus();
+  });
 
   const rowPath = (event: Event): string | null => {
     for (const node of event.composedPath()) {
@@ -240,8 +278,11 @@ function boot(data: TreeData): void {
       if (chosen !== null && scroller !== null) {
         const box = scroller.getBoundingClientRect();
         const rect = chosen.getBoundingClientRect();
-        if (rect.bottom > box.bottom - 2) scroller.scrollTop += rect.bottom - box.bottom + 8;
-        else if (rect.top < box.top + 2) scroller.scrollTop -= box.top - rect.top + 8;
+        // Rows are one fixed height: leaving a whole row of headroom keeps the
+        // edge from cutting a neighbour in half.
+        const step = Math.max(1, Math.round(rect.height));
+        if (rect.bottom > box.bottom - 2) scroller.scrollTop += rect.bottom - box.bottom + step;
+        else if (rect.top < box.top + 2) scroller.scrollTop -= box.top - rect.top + step;
       }
       if (focus) {
         requestAnimationFrame(() => {

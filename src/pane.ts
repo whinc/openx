@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { markdownView } from "./page.ts";
-import { decide, isMarkdownPath, normalizeType } from "./render-policy.ts";
+import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
 import { codeView, csvView, notebookView, svgView } from "./viewers.ts";
 
 /** The cap every rendered page shares: past it the file is not read. */
@@ -16,6 +16,8 @@ export interface PaneView {
   name: string;
   /** The path the reader sees: relative to the page, never encoded. */
   path: string;
+  /** What the file is and how big, in the reader's words: "Markdown · 2.6 KB". */
+  meta: string;
   /** The file's URL relative to the page: the header links it, media load it. */
   url: string;
   kind: "html" | "image" | "video" | "audio" | "frame" | "note";
@@ -44,6 +46,48 @@ export interface PaneInput {
 
 function text(file: string): string {
   return readFileSync(file, "utf8");
+}
+
+/** Names a reader recognises; a grammar the viewer already names beats a MIME string. */
+const TYPE_NAMES: Record<string, string> = {
+  typescript: "TypeScript", javascript: "JavaScript", tsx: "TSX", jsx: "JSX", python: "Python",
+  ruby: "Ruby", go: "Go", rust: "Rust", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++",
+  csharp: "C#", php: "PHP", json: "JSON", jsonc: "JSON", json5: "JSON5", yaml: "YAML",
+  toml: "TOML", ini: "INI", bash: "Shell", sql: "SQL", log: "Log", diff: "Diff", css: "CSS",
+  scss: "SCSS", less: "Less", markup: "XML", protobuf: "Protobuf", graphql: "GraphQL",
+  makefile: "Makefile",
+};
+
+function bytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * "Markdown · 2.6 KB": what the file is in the reader's words, and how much of
+ * it there is. A code file is named by its language, a picture by its format.
+ */
+export function describe(file: string, type: string, size: number): string {
+  const language = codeLanguage(file);
+  let label: string;
+  if (isMarkdownPath(file)) {
+    label = "Markdown";
+  } else if (rendererFor(file) === "notebook") {
+    label = "Notebook";
+  } else if (language !== null) {
+    label = TYPE_NAMES[language] ?? language.toUpperCase();
+  } else {
+    const bare = normalizeType(type);
+    const [kind = "", rest = ""] = bare.split("/");
+    const sub = rest.replace(/^x-/, "").replace(/\+.*$/, "");
+    if (bare === "application/pdf") label = "PDF";
+    else if (bare === "application/octet-stream") label = "File";
+    else if (sub === "") label = "File";
+    else if (kind === "image" || kind === "audio" || kind === "video" || kind === "text") label = sub.toUpperCase();
+    else label = sub.charAt(0).toUpperCase() + sub.slice(1);
+  }
+  return `${label} · ${bytes(size)}`;
 }
 
 /**
@@ -92,7 +136,7 @@ function relativeTo(html: string, url: string): string {
  */
 export function paneFor({ file, path, url, type, size, sample }: PaneInput): PaneView {
   const name = basename(file);
-  const head = { name, path, url };
+  const head = { name, path, url, meta: describe(file, type, size) };
   if (size > PANE_INPUT_LIMIT) {
     return { ...head, kind: "note", content: `${name} is larger than 4 MiB and is not previewed here.` };
   }

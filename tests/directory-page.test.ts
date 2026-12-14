@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { comparePaths } from "../src/tree-options.ts";
 import { directoryPage } from "../src/ui/directory.tsx";
 
 const ID = "3x7kq9ab";
@@ -47,7 +48,9 @@ describe("directoryPage", () => {
 
     expect(data.paths).toEqual(["sub/", "notes.txt"]);
     expect(data.unloadedDirectories).toEqual(["sub/"]);
-    expect(html).toContain(`<title>${root}</title>`);
+    // The tab names the folder, not the machine path: a bookmark should not
+    // carry the reader's home directory.
+    expect(html).toContain(`<title>${basename(root)}</title>`);
   });
 
   test("the selected file's ancestors are open, and it is selected", () => {
@@ -90,7 +93,7 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "note.md", path: "note.md", url: "note.md", kind: "html", heading: true, content: "<h1>hi</h1>" },
+      pane: { name: "note.md", path: "note.md", url: "note.md", meta: "Markdown · 6 B", kind: "html", heading: true, content: "<h1>hi</h1>" },
     })!;
     // A rendered document brings its own h1, so the pane title is not one.
     expect(markup).toContain('<div class="pane-title" id="pane-title" title="note.md">note.md</div>');
@@ -102,7 +105,7 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.png", path: "a.png", url: "a.png", kind: "image", content: "a.png" },
+      pane: { name: "a.png", path: "a.png", url: "a.png", meta: "PNG · 1.2 KB", kind: "image", content: "a.png" },
     })!;
     expect(image).toContain('<figure class="pane-image"><img src="a.png" alt="a.png"/></figure>');
 
@@ -110,7 +113,7 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.pdf", path: "a.pdf", url: "a.pdf", kind: "frame", content: "a.pdf" },
+      pane: { name: "a.pdf", path: "a.pdf", url: "a.pdf", meta: "PDF · 2.0 MB", kind: "frame", content: "a.pdf" },
     })!;
     expect(frame).toContain('<iframe class="pane-frame" src="a.pdf"');
     expect(frame).toContain('<section class="pane frame"');
@@ -119,7 +122,7 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "a.bin", path: "a.bin", url: "a.bin", kind: "note", content: "No preview." },
+      pane: { name: "a.bin", path: "a.bin", url: "a.bin", meta: "File · 12 B", kind: "note", content: "No preview." },
     })!;
     expect(note).toContain('<p class="note">No preview.</p>');
   });
@@ -161,4 +164,38 @@ describe("directoryPage", () => {
   test("an unreadable directory yields null", () => {
     expect(directoryPage({ id: ID, dir: join(root, "missing"), rel: "missing" })).toBeNull();
   });
+
+  test("the tree's order puts a folder before its contents, not every subfolder first", () => {
+    const entry = (path: string, isDirectory: boolean) => {
+      const segments = path.split("/").filter(Boolean);
+      return {
+        path,
+        basename: segments[segments.length - 1]!,
+        depth: segments.length,
+        isDirectory,
+        segments,
+      };
+    };
+    // A flat list, the way the tree hands its paths to the comparator: sorting
+    // by basename alone would put "tree/data/" above the folder holding it.
+    const paths = [
+      entry("tree/src/main.ts", false),
+      entry("tree/README.md", false),
+      entry("screenshots/", true),
+      entry("notes.md", false),
+      entry("tree/", true),
+      entry("tree/data/", true),
+      entry(".git/", true),
+    ];
+    expect(paths.sort(comparePaths).map((item) => item.path)).toEqual([
+      "screenshots/",
+      "tree/",
+      "tree/data/",
+      "tree/src/main.ts",
+      "tree/README.md",
+      ".git/",
+      "notes.md",
+    ]);
+  });
+
 });
