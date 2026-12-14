@@ -529,6 +529,9 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
   }
   const selected = file === null ? null : relative(dir, file).split(sep).join("/");
   const pane = file === null ? null : paneForFile(dir, file);
+  // The tree's filter is part of the address: a reader who narrowed the list
+  // keeps it when they open a file, and a link can carry it.
+  const filter = (url.searchParams.get("q") ?? "").trim();
 
   const nonce = crypto.randomUUID();
   const html = directoryPage({
@@ -539,6 +542,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): 
     pane,
     notice,
     crumbs: crumbsFor(entry, dir),
+    query: filter === "" ? null : filter,
     nonce,
   });
   if (html === null) return miss(req, "not-found", 404);

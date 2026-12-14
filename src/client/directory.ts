@@ -16,6 +16,8 @@ interface TreeData {
   dir: string;
   /** The folder's own name, for the tree's accessible name. */
   name: string;
+  /** The filter the address carried, restored on the first paint. */
+  query: string | null;
   selected: string | null;
 }
 
@@ -35,7 +37,10 @@ function segment(path: string): string {
 /** The page's own URL for a file, with the slashes left readable. */
 function urlFor(file: string): string {
   const url = new URL(window.location.href);
-  url.search = "?file=" + segment(file);
+  // The filter travels with the reader: opening a file from a narrowed list
+  // must not reopen the whole folder.
+  const query = url.searchParams.get("q");
+  url.search = "?file=" + segment(file) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
   return url.toString();
 }
 
@@ -90,9 +95,15 @@ function boot(data: TreeData): void {
     unloadedDirectories: data.unloadedDirectories,
     initialExpandedPaths: [...expanded],
     initialSelectedPaths: data.initialSelectedPaths,
+    initialSearchQuery: data.query ?? undefined,
     ...treeSurface(),
     onSearchChange: (value) => {
       const query = (value ?? "").trim();
+      // The address carries the filter, so a reload or a copied link keeps it.
+      const address = new URL(window.location.href);
+      if (query === "") address.searchParams.delete("q");
+      else address.searchParams.set("q", query);
+      history.replaceState(null, "", address.toString());
       // A filter that finds nothing would otherwise leave the unfiltered list
       // on screen and contradict its own message, so the list steps aside.
       // `pending` says the daemon is still looking below this level: the line

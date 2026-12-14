@@ -33,18 +33,29 @@ export interface DirectoryPageInput {
   pane?: PaneView | null;
   /** Set when `?file=` named something this page cannot show. */
   notice?: PageNotice | null;
+  /** The filter the address carries, applied to the tree on the first paint. */
+  query?: string | null;
   crumbs?: Crumb[];
   nonce?: string;
 }
 
 /** The options both the server preload and the client hydration must share. */
-export function treeOptions(paths: string[], unloaded: string[], expanded: string[], selected: string | null) {
+export function treeOptions(
+  paths: string[],
+  unloaded: string[],
+  expanded: string[],
+  selected: string | null,
+  query: string | null,
+) {
   return {
     id: "openx-tree",
     paths,
     unloadedDirectories: unloaded,
     initialExpandedPaths: expanded,
     initialSelectedPaths: selected === null ? [] : [selected],
+    // The filter lives in the address too, so opening a file keeps the list
+    // the reader had narrowed it to.
+    initialSearchQuery: query ?? undefined,
   };
 }
 
@@ -61,9 +72,14 @@ function copyScript(): string {
     button.textContent = "Copied";
     setTimeout(function () { button.textContent = "Copy link"; }, 1500);
   };
+  // A refused clipboard must not look like a copy that worked.
+  var failed = function () {
+    button.textContent = "Copy failed";
+    setTimeout(function () { button.textContent = "Copy link"; }, 2500);
+  };
   button.addEventListener("click", function () {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(location.href).then(done, legacy);
+      navigator.clipboard.writeText(location.href).then(done, function () { legacy(); });
       return;
     }
     legacy();
@@ -80,6 +96,9 @@ function copyScript(): string {
     field.select();
     try {
       if (document.execCommand("copy")) done();
+      else failed();
+    } catch {
+      failed();
     } finally {
       document.body.removeChild(field);
     }
@@ -108,6 +127,7 @@ function Pane({
   notice,
   count,
   starts,
+  folder,
 }: {
   pane: PaneView | null;
   empty: boolean;
@@ -115,6 +135,8 @@ function Pane({
   count: number;
   /** The first few files, so the opening screen offers something to open. */
   starts: string[];
+  /** The folder's name: the subject of a page with no file open. */
+  folder: string;
 }): ReactElement {
   if (notice !== null) {
     return (
@@ -130,12 +152,20 @@ function Pane({
   if (pane === null) {
     return (
       <div className="pane-empty">
-        <h1>{empty ? "This directory is empty" : "No file open"}</h1>
-        <p>{empty ? "Nothing here yet." : "Choose a file in the tree and it opens here."}</p>
+        {/* The folder is the subject of the page, so it is the headline; the
+            state is the sentence under it. */}
+        <h1>{folder}</h1>
+        <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
         <p className="hint">
-          {empty
-            ? "Anything you add appears here on the next refresh."
-            : `${count} ${count === 1 ? "item" : "items"} · folders open in place · ↑↓ and ↵ walk the tree`}
+          {empty ? (
+            "Anything you add appears here on the next refresh."
+          ) : (
+            <>
+              {`${count} ${count === 1 ? "item" : "items"} · folders open in place · `}
+              <span className="keys">↑↓ and ↵ walk the tree</span>
+              <span className="touch">tap one above</span>
+            </>
+          )}
         </p>
         {starts.length === 0 ? null : (
           <>
@@ -160,9 +190,13 @@ function Pane({
         <img src={pane.content} alt={pane.name} />
       </figure>
     ) : pane.kind === "video" ? (
-      <video controls src={pane.content} />
+      <figure className="pane-media">
+        <video controls src={pane.content} />
+      </figure>
     ) : pane.kind === "audio" ? (
-      <audio controls src={pane.content} />
+      <figure className="pane-media">
+        <audio controls src={pane.content} />
+      </figure>
     ) : pane.kind === "frame" ? (
       <iframe className="pane-frame" src={pane.content} title={pane.name} />
     ) : (
@@ -188,7 +222,7 @@ function Pane({
           <button type="button" className="copy">
             Copy link
           </button>
-          <a href={pane.url}>Open on its own</a>
+          <a href={pane.url}>Open as a page</a>
         </span>
       </header>
       {body}
@@ -229,7 +263,7 @@ function foldScript(): string {
   var handle = aside && aside.querySelector(".tree-handle");
   if (!aside || !handle) return;
   var hint = handle.querySelector(".handle-hint");
-  var narrow = window.matchMedia("(max-width: 720px)");
+  var narrow = window.matchMedia("(max-width: 900px)");
   var fold = function (collapsed) {
     aside.toggleAttribute("data-collapsed", collapsed);
     handle.setAttribute("aria-expanded", collapsed ? "false" : "true");
@@ -270,7 +304,10 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, nonce }: PageProps
             <span className="handle-icon" aria-hidden="true">
               ☰
             </span>
-            <span className="handle-label">{handleLabel(crumbs)}</span>
+            <span className="handle-label">
+              {handleLabel(crumbs)}
+              {pane === null ? "" : ` / ${pane.name}`}
+            </span>
             <span className="handle-hint">Hide</span>
           </button>
         )}
@@ -292,7 +329,13 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, nonce }: PageProps
             {/* The shelf's other half: on a phone the crumbs row is the header
                 while the tree is open, and this is how it folds again. */}
             {empty ? null : (
-              <button type="button" className="fold" aria-controls="tree-panel">
+              <button
+                type="button"
+                className="fold"
+                aria-controls="tree-panel"
+                aria-expanded="true"
+                aria-label="Hide the file tree"
+              >
                 Hide
               </button>
             )}
@@ -333,7 +376,14 @@ function Page({ treeHtml, empty, crumbs, pane, notice, paths, nonce }: PageProps
         aria-labelledby={pane === null ? undefined : "pane-title"}
         aria-label={notice === null ? undefined : "File not available"}
       >
-        <Pane pane={pane} empty={empty} notice={notice} count={paths.length} starts={starts} />
+        <Pane
+          pane={pane}
+          empty={empty}
+          notice={notice}
+          count={paths.length}
+          starts={starts}
+          folder={handleLabel(crumbs)}
+        />
       </section>
     </div>
   );
@@ -361,6 +411,7 @@ export function directoryPage({
   pane = null,
   notice = null,
   crumbs = [],
+  query = null,
   nonce,
 }: DirectoryPageInput): string | null {
   try {
@@ -369,12 +420,12 @@ export function directoryPage({
     return null;
   }
   const listing = treeListing(dir, selected);
-  const options = treeOptions(listing.paths, listing.unloaded, listing.expanded, selected);
+  const options = treeOptions(listing.paths, listing.unloaded, listing.expanded, selected, query);
   const treeHtml =
     listing.paths.length === 0
       ? ""
       : serializeFileTreeSsrPayload(preloadFileTree({ ...options, ...treeSurface() }));
-  const data = { ...options, entry: id, dir: rel, name: basename(dir), selected };
+  const data = { ...options, entry: id, dir: rel, name: basename(dir), selected, query };
   const script =
     `window.__openxTree=${scriptSafe(data)};\n` +
     (pane?.script ?? "") +

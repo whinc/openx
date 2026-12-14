@@ -97,7 +97,7 @@ describe("directoryPage", () => {
     })!;
     // A rendered document brings its own h1, so the pane title is not one.
     expect(markup).toContain('<div class="pane-title" id="pane-title" title="note.md">note.md</div>');
-    expect(markup).toContain('<a href="note.md">Open on its own</a>');
+    expect(markup).toContain('<a href="note.md">Open as a page</a>');
     expect(markup).toContain('<button type="button" class="copy">Copy link</button>');
     expect(markup).toContain("<h1>hi</h1>");
 
@@ -137,7 +137,7 @@ describe("directoryPage", () => {
 
   test("an empty directory says so instead of drawing a tree", () => {
     const html = directoryPage({ id: ID, dir: root, rel: "" })!;
-    expect(html).toContain("This directory is empty");
+    expect(html).toContain("This folder is empty.");
     expect(html).not.toContain("<file-tree-container");
   });
 

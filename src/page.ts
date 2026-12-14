@@ -312,6 +312,12 @@ section.pane div.pane-empty ul.starts a { display: inline-block; padding: 4px 10
   border: 1px solid #d1d9e0; border-radius: 999px; background: #f6f8fa;
   color: #24292e; font: 12px/1.4 ${PAGE_MONO}; }
 section.pane div.pane-empty ul.starts a:hover { background: #eef1f4; text-decoration: none; }
+/* keys are for keyboards: the same sentence in two voices, one shown */
+section.pane .touch { display: none; }
+@media (max-width: 900px) {
+  section.pane .keys { display: none; }
+  section.pane .touch { display: inline; }
+}
 /* a ?file= value this directory cannot show: say so instead of an empty pane */
 section.pane div.pane-notice { max-width: 560px; margin: 16vh auto 0; padding: 14px 18px;
   border: 1px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
@@ -320,17 +326,21 @@ section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: #
 section.pane.frame { display: flex; flex-direction: column; padding: 0; }
 section.pane.frame > * { max-width: none; }
 section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
-section.pane.frame header.pane-head { margin: 0; max-width: none; padding: 10px 14px; border-bottom: 1px solid #d1d9e0; }
+/* A frame keeps the full width for the document itself, but its header stays on
+   the same column as every other page: switching to a pdf must not shift the
+   file name 120px to the left. */
+section.pane.frame header.pane-head { margin: 0 auto; max-width: 56rem; width: 100%;
+  padding: 20px 0 12px; border-bottom: 1px solid #eaeef2; }
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
   margin: 0; padding: 24px; min-height: 60vh; background: #f6f8fa;
   border: 1px solid #d1d9e0; border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-/* media is inline by default, so the column's centring never reached it: the
-   player sat 100px left of the title above it. */
-section.pane video, section.pane audio { display: block; }
-section.pane video { width: 100%; }
-/* a player is not a picture: it starts at the column's left edge, like text */
-section.pane audio { width: 100%; max-width: 520px; margin-inline: 0 auto; }
+/* A player is an artifact like a picture, so it gets the same stage: a bordered
+   card on the column's left edge, sized to what it holds. Media is inline by
+   default, which is why it used to sit 100px off the page's axis. */
+section.pane figure.pane-media { margin: 0; padding: 16px; border: 1px solid #d1d9e0;
+  border-radius: 6px; background: #f6f8fa; }
+section.pane figure.pane-media video, section.pane figure.pane-media audio { display: block; width: 100%; }
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
   max-width: 56rem; margin: 0 auto 18px;
@@ -351,10 +361,13 @@ section.pane header.pane-head button.copy { font: inherit; padding: 2px 8px;
   border: 1px solid #d1d9e0; border-radius: 6px; background: #f6f8fa; color: #24292e;
   cursor: pointer; }
 section.pane header.pane-head button.copy:hover { background: #eef1f4; }
-@media (max-width: 720px) {
-  /* A phone stacks the two: the tree becomes a shelf above the file. The shelf
-     folds to its bar while a file is open (the script does it before the first
-     paint), so the file gets the screen and one tap brings the tree back. */
+/* 900, not 720: below that a fixed 280px column leaves the document under 400px
+   and the file header wraps into two rows, so the shelf is the better layout
+   earlier than the phone breakpoint. */
+@media (max-width: 900px) {
+  /* The tree becomes a shelf above the file. The shelf folds to its bar while a
+     file is open (the script does it before the first paint), so the file gets
+     the screen and one tap brings the tree back. */
   div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   aside.tree { border-right: 0; border-bottom: 1px solid #d1d9e0; }
   aside.tree p.tree-note { display: none; }
@@ -373,7 +386,7 @@ section.pane header.pane-head button.copy:hover { background: #eef1f4; }
 }
 /* A thumb is not a mouse: the controls a phone shows get targets a thumb can
    hit, without changing what they look like. */
-@media (pointer: coarse), (max-width: 720px) {
+@media (pointer: coarse), (max-width: 900px) {
   section.pane header.pane-head button.copy { padding: 11px 12px; }
   section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
   nav.crumbs .fold { padding: 11px 6px; }
@@ -399,22 +412,33 @@ div.table table { margin: 0; }
 div.table th { position: sticky; top: 0; z-index: 1; background: #f6f8fa; text-align: left; }
 div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
 p.note { color: #59636e; font-size: 14px; }
+/* "This file is empty" is a state, not a sentence that failed to render: a
+   dashed placeholder says the emptiness is the answer. */
+section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed #d1d9e0;
+  border-radius: 8px; background: #f6f8fa; color: #59636e; font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
   padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
   color: #24292e; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 #openx-banner.show { display: flex; }
-/* inside the pane the banner sticks to the top of the scroll, so a change is
-   visible while reading without moving the tree or covering the breadcrumb */
-body.split #openx-banner { position: sticky; top: 0; z-index: 3; max-width: none;
-  margin: 0 0 18px; border: 1px solid #d4a72c; border-radius: 6px; box-shadow: none; }
-body.split section.pane.frame #openx-banner { display: none; }
+/* On the split page the banner is a row of the layout, above the tree and the
+   pane, so it can never cover the sticky file header and it shows for a pdf
+   like it does for anything else. */
+body.split #openx-banner { position: static; z-index: auto; flex: none;
+  border: 0; border-bottom: 1px solid #d4a72c; border-radius: 0; box-shadow: none; }
 /* The file's name travels with the reader: a long document scrolled halfway
-   still says which file it is, and a code file loses no heading to hide it. */
-body.split section.pane:not(.frame) > header.pane-head {   position: sticky; top: 0; z-index: 2;
-  padding: 24px 0 10px; background: #fff;
-  box-shadow: 0 12px 12px -14px rgba(0, 0, 0, .4); }
+   still says which file it is. The hairline is what the content sliding under
+   it needs; a shadow there reads as a smudge across the page. */
+body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
+  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeef2; }
+@media (max-width: 720px) {
+  /* On a phone a 100px sticky header is a tenth of the screen bought for one
+     line of text: the shelf bar names the file instead, and the header scrolls
+     away with the document. */
+  body.split section.pane:not(.frame) > header.pane-head { position: static; }
+  section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
+}
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
   border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
 #openx-banner button:hover { background: #fffdf0; }
@@ -427,13 +451,15 @@ figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 p.svg-note { margin: 12px 0 0; color: #59636e; font-size: 13px; }
 /* notebook: one block per cell, its outputs framed so a long one stays bounded.
    The cell classes are prefixed so they cannot collide with the code viewer. */
-div.cell { margin: 0 0 18px; }
-div.cell.cell-code pre.source { margin: 0; }
-/* What a cell ran and what it printed are two things: the input keeps the code
-   block's box, the output hangs from a rule so a result is never mistaken for
-   the next cell. */
-div.cell pre.output { margin: 0 0 0 14px; padding: 4px 0 4px 12px; border: 0;
-  border-left: 2px solid #d1d9e0; border-radius: 0; background: #fff; }
+div.cell { margin: 0 0 20px; }
+/* One cell is one box: the code it ran on top, what it printed below, under a
+   hairline. Two identical boxes made a result look like another cell. */
+div.cell.cell-code { border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden; }
+div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: #f6f8fa; }
+div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid #eaeef2;
+  border-radius: 0; background: #fff; }
+div.cell details { border-top: 1px solid #eaeef2; padding: 6px 14px; background: #fff; }
+div.cell details > summary { cursor: pointer; }
 div.cell pre.output.stream.stderr, div.cell pre.output.error { color: #a40e26; }
 div.cell pre.output.error { background: #fff5f5; border-color: #f0c0c4; }
 div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid #d1d9e0;
@@ -540,10 +566,14 @@ const CLIENT_CODE = String.raw`(function () {
     bar.appendChild(message);
     bar.appendChild(reload);
     bar.appendChild(dismiss);
-    // The directory page puts the banner inside the pane: there it can stick to
-    // the top of the scrolling content without moving or covering the chrome.
+    // The directory page puts the banner above the split, as a row of its own:
+    // there it cannot cover the sticky file header and it pushes nothing.
     var landing = document.querySelector("section.pane") || document.body;
-    landing.insertBefore(bar, landing.firstChild);
+    if (document.body.classList.contains("split")) {
+      document.body.insertBefore(bar, document.body.firstChild);
+    } else {
+      landing.insertBefore(bar, landing.firstChild);
+    }
     // A reload keeps the reader where they were: the position was saved on the
     // way into the reload, and is restored here on the way out.
     try {

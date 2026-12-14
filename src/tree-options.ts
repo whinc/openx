@@ -38,6 +38,7 @@ export function comparePaths(left: FileTreeSortEntry, right: FileTreeSortEntry):
 /** What both sides pass: one filter box, one order, readable labels. */
 export function treeSurface(): {
   search: boolean;
+  searchBlurBehavior: "keep";
   fileTreeSearchMode: "hide-non-matches";
   labels: { searchPlaceholder: string; searchAriaLabel: string };
   sort: typeof comparePaths;
@@ -47,12 +48,21 @@ export function treeSurface(): {
 } {
   return {
     search: true,
+    // Clicking a file used to blur the filter and close it, which emptied the
+    // query the address had just recorded: opening a file from a narrowed list
+    // reopened the whole folder. The filter stays active until it is cleared.
+    searchBlurBehavior: "keep",
     fileTreeSearchMode: "hide-non-matches",
     // The library keeps every row when a query matches nothing, which reads as
     // "the filter is broken". The page knows better and marks the host.
     // Rows only: the filter box lives in the same tree, and a reader with no
     // matches still has to be able to edit or clear the query.
-    unsafeCSS: ':host([data-nomatches]) [role="treeitem"] { display: none; }',
+    unsafeCSS:
+      ':host([data-nomatches]) [role="treeitem"] { display: none; }' +
+      // Six saturated file colours per screen competed with the one row that
+      // matters (the selected one). The column's job is names, so the types
+      // keep their shape and lose their hue.
+      '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }',
     labels: { searchPlaceholder: "Filter files", searchAriaLabel: "Filter files" },
     sort: comparePaths,
     initialVisibleRowCount: 12,
