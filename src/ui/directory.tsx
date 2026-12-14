@@ -251,8 +251,15 @@ function Pane({
           <span className="pane-meta">{pane.meta}</span>
         </div>
         <span className="pane-tools">
+          <button type="button" className="copy" aria-live="polite">
+            Copy link
+          </button>
+          <a href={pane.url} target="_blank" rel="noopener">
+            Open without the tree
+          </a>
           {/* the shelf's help button folds away with the shelf, so the header
-              carries a second one for the narrow layout */}
+              carries a second one for the narrow layout; it trails the two
+              actions rather than leading them with a bare question mark */}
           <button
             type="button"
             className="help help-inline"
@@ -262,12 +269,6 @@ function Pane({
           >
             ?
           </button>
-          <button type="button" className="copy" aria-live="polite">
-            Copy link
-          </button>
-          <a href={pane.url} target="_blank" rel="noopener">
-            Open without the tree
-          </a>
         </span>
       </header>
       {body}

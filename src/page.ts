@@ -338,6 +338,8 @@ section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-d
 section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: #59636e; font-size: 13px; line-height: 1.6; }
+/* the only way out of an empty filter: a plain link is 15px tall */
+section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
 /* the opening screen's offer: the first files, as a plain row of links */
 section.pane div.pane-empty ul.starts { list-style: none; margin: 12px 0 0; padding: 0;
   display: flex; flex-wrap: wrap; gap: 6px 10px; }
@@ -460,6 +462,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 @media (pointer: coarse), (max-width: 900px) {
   section.pane header.pane-head button.copy { padding: 11px 12px; }
   section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
+  section.pane header.pane-head .help-inline { padding: 11px 12px; }
   nav.crumbs .fold, nav.crumbs .help { padding: 11px 12px; }
   aside.tree .tree-handle { padding: 12px; }
   section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
@@ -483,9 +486,6 @@ div.code code { background: none; padding: 0; border-radius: 0; font-size: inher
 div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
 div.table table { margin: 0; }
 div.table th { position: sticky; top: 0; z-index: 1; background: #f6f8fa; text-align: left; }
-/* under 900 the shelf's folded bar sits above the document at z 3; a table head
-   pinned to 0 would slide underneath it */
-@media (max-width: 900px) { div.table th { top: 44px; } }
 div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
 p.note { color: #59636e; font-size: 14px; }
 /* "This file is empty" is a state, not a sentence that failed to render: a

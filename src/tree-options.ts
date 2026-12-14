@@ -65,7 +65,9 @@ export function treeSurface(): {
       '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
       // Arrow keys move a focus the reader has to be able to see; the library
       // only paints the ring for a pointer, so the row gets one of its own.
-      '[role="treeitem"]:focus-visible { outline: 2px solid #0969da; outline-offset: -2px; border-radius: 6px; }' +
+      // Blue is the chosen row's colour: a blue focus ring read as a second
+      // selection on a page where nothing was open yet.
+      '[role="treeitem"]:focus-visible { outline: 2px solid #6e7781; outline-offset: -2px; border-radius: 6px; }' +
       // the library's placeholder is #9b9b9e, 2.6:1 on the field's own grey:
       // the one hint the filter has was nearly invisible
       'input::placeholder { color: #656d76; opacity: 1; }' +

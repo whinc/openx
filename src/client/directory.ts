@@ -251,6 +251,9 @@ function boot(data: TreeData): void {
   // the footer promises work again without another Tab.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    // A dialog has its own Escape: it closes the sheet and hands focus back to
+    // the button that opened it, so this handler must stay out of the way.
+    if (document.querySelector("dialog[open]") !== null) return;
     requestAnimationFrame(() => {
       const row = host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]');
       if (row !== null && row !== undefined) row.focus();
