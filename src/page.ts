@@ -326,10 +326,14 @@ aside.tree .tree-fallback a { color: #171717; }
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
 .tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light;
-  --trees-selected-bg: #d5e3fa; --trees-selected-fg: #0b1f33;
-  --trees-bg-muted: #edf0f3; --trees-focus-ring-color-override: #171717;
-  --trees-selected-focused-border-color-override: #171717;
-  --trees-focus-ring-width-override: 2px; --trees-scrollbar-thumb: #c3cbd4; }
+  /* the selected row is a quiet neutral fill, not a black box: the focus ring
+     is only for a row the reader has moved onto without choosing it (1px grey),
+     and an open file never wears a second outline around its selection */
+  --trees-selected-bg: #eaeaea; --trees-selected-fg: #171717;
+  --trees-bg-muted: #f5f5f5; --trees-focus-ring-color-override: #a3a3a3;
+  --trees-selected-focused-border-color-override: transparent;
+  --trees-focus-ring-width-override: 1px; --trees-focus-ring-offset-override: -1px;
+  --trees-scrollbar-thumb: #d4d4d4; }
 /* No top padding: it would become the sticky header's ceiling (a scrollport's
    sticky offset starts inside its padding), leaving a band of scrolling text
    above the header. The header carries the top space itself. */
