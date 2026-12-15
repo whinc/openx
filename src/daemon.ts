@@ -17,6 +17,7 @@ import {
 import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
+import type { Theme } from "./config.ts";
 import {
   baseHeaders,
   contentDisposition,
@@ -83,6 +84,7 @@ export interface DaemonOptions {
   port: number;
   host: string;
   idle: number;
+  theme: Theme;
 }
 
 interface RegistryEntry extends Entry {
@@ -122,6 +124,7 @@ interface State {
   /** Held attach connections (ticket 09); they keep the daemon alive. */
   held: number;
   idleSeconds: number;
+  theme: Theme;
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
@@ -169,6 +172,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     streams: new Set(),
     held: 0,
     idleSeconds: options.idle,
+    theme: options.theme,
     lastActivity: Date.now(),
     server: null,
     listener: null,
@@ -299,9 +303,9 @@ function handleRequest(req: Request, state: State): Response {
     }
     // The port's own root is public: it says what this daemon is instead of
     // answering a bare 403 the visitor cannot act on.
-    if (url.pathname === "/") return landing(req, "home", 200);
+    if (url.pathname === "/") return landing(req, "home", 200, undefined, state.theme);
     const byToken = url.searchParams.get("token") === state.token;
-    if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403);
+    if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403, undefined, state.theme);
     state.lastActivity = Date.now();
     log(state, requestLine(req.method, url.pathname));
 
@@ -319,14 +323,14 @@ function handleRequest(req: Request, state: State): Response {
     }
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
-    if (!match) return miss(req, "not-found", 404, url.pathname);
+    if (!match) return miss(req, "not-found", 404, url.pathname, state.theme);
     const [, prefix, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
-    if (!entry) return miss(req, "revoked", 404);
+    if (!entry) return miss(req, "revoked", 404, undefined, state.theme);
     // The prefix names the kind of entry, and the kind is what decides which
     // prefix an entry answers under: the other one is a miss, never a
     // second route to the same tree.
-    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return miss(req, "not-found", 404, url.pathname);
+    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return miss(req, "not-found", 404, url.pathname, state.theme);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -345,9 +349,9 @@ function handleRequest(req: Request, state: State): Response {
 
     if (rest === undefined) {
       const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
-      return serveResource(req, headers, entry, target, navigation, state.token);
+      return serveResource(req, headers, entry, target, navigation, state.token, state.theme);
     }
-    return serveResource(req, headers, entry, rest, navigation, state.token);
+    return serveResource(req, headers, entry, rest, navigation, state.token, state.theme);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
     return plain("Internal Error", 500);
@@ -426,25 +430,26 @@ function serveResource(
   rawRest: string,
   navigation: boolean,
   token: string,
+  theme: Theme,
 ): Response {
   const file = resolvePath(entry.root, rawRest);
-  if (!file) return miss(req, "not-found", 404);
+  if (!file) return miss(req, "not-found", 404, undefined, theme);
   let stat: Stats;
   try {
     stat = statSync(file);
   } catch {
-    return miss(req, "not-found", 404);
+    return miss(req, "not-found", 404, undefined, theme);
   }
-  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token);
+  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token, theme);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
-  if (!stat.isFile()) return miss(req, "not-found", 404);
+  if (!stat.isFile()) return miss(req, "not-found", 404, undefined, theme);
 
   const name = basename(file);
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name);
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, theme);
 
   const reported = Bun.file(file).type || "";
   const decision: Decision = navigation
@@ -461,14 +466,14 @@ function serveResource(
   // expect; one case per renderer is the whole routing seam.
   switch (decision.renderer) {
     case "code":
-      return serveCode(req, headers, entry, file, name);
+      return serveCode(req, headers, entry, file, name, theme);
     case "csv":
-      return serveCsv(req, headers, entry, file, name);
+      return serveCsv(req, headers, entry, file, name, theme);
     case "svg":
       // The wrapper reads nothing: the browser fetches the image itself.
-      return serveSvg(req, headers, entry, file, name);
+      return serveSvg(req, headers, entry, file, name, theme);
     case "notebook":
-      return serveNotebook(req, headers, entry, file, name);
+      return serveNotebook(req, headers, entry, file, name, theme);
   }
 
   headers.set("Content-Type", decision.type);
@@ -490,8 +495,8 @@ function serveResource(
  * A file entry's served root is its parent directory; the directory itself is
  * there only so relative subresources resolve. It stays unlistable.
  */
-function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, token: string): Response {
-  if (entry.kind !== "dir") return miss(req, "not-found", 404);
+function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, token: string, theme: Theme): Response {
+  if (entry.kind !== "dir") return miss(req, "not-found", 404, undefined, theme);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
   // reports the index's headers without a redirect (a 302 cannot carry them).
@@ -534,8 +539,9 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, t
     query: filter === "" ? null : filter,
     nonce,
     token,
+    theme,
   });
-  if (html === null) return miss(req, "not-found", 404);
+  if (html === null) return miss(req, "not-found", 404, undefined, theme);
   const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
   if (pane?.stream === undefined) return serveGenerated(req, headers, page, html);
   const marker = html.indexOf(PANE_STREAM_MARKER);
@@ -686,13 +692,14 @@ function serveMarkdown(
   entry: Entry,
   file: string,
   name: string,
+  theme: Theme,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name, images: true },
-    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
+    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
   );
 }
 
@@ -703,13 +710,14 @@ function serveCode(
   entry: Entry,
   file: string,
   name: string,
+  theme: Theme,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name },
-    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
+    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
   );
 }
 
@@ -720,6 +728,7 @@ function serveCsv(
   entry: Entry,
   file: string,
   name: string,
+  theme: Theme,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
@@ -733,6 +742,7 @@ function serveCsv(
       delimiter: /\.tsv$/i.test(file) ? "\t" : ",",
       id: entry.id,
       path: documentPath(entry, file),
+      theme,
     }),
   );
 }
@@ -748,9 +758,10 @@ function serveSvg(
   entry: Entry,
   file: string,
   name: string,
+  theme: Theme,
 ): Response {
   const nonce = crypto.randomUUID();
-  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file) });
+  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file), theme });
   return serveGenerated(req, headers, { nonce, name }, html);
 }
 
@@ -764,13 +775,14 @@ function serveNotebook(
   entry: Entry,
   file: string,
   name: string,
+  theme: Theme,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name },
-    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
+    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
   );
 }
 // --- change streams -------------------------------------------------------
@@ -952,9 +964,9 @@ export function resolvePath(root: string, rawRest: string): string | null {
 }
 
 /** The landing page as a response, for the root and for any navigation. */
-function landing(req: Request, kind: LandingKind, status: number, path?: string): Response {
+function landing(req: Request, kind: LandingKind, status: number, path: string | undefined, theme: Theme): Response {
   const nonce = crypto.randomUUID();
-  const html = landingPage({ kind, nonce, path });
+  const html = landingPage({ kind, nonce, path, theme });
   const headers = baseHeaders();
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce }));
@@ -966,8 +978,8 @@ function landing(req: Request, kind: LandingKind, status: number, path?: string)
  * A miss a browser can act on: the landing page when the request navigates,
  * the short plain line when it does not, so scripts keep a body they can parse.
  */
-function miss(req: Request, kind: LandingKind, status: number, path?: string): Response {
-  if (isNavigation(req)) return landing(req, kind, status, path);
+function miss(req: Request, kind: LandingKind, status: number, path: string | undefined, theme: Theme): Response {
+  if (isNavigation(req)) return landing(req, kind, status, path, theme);
   return plain(status === 403 ? FORBIDDEN_LINE : "Not Found", status);
 }
 

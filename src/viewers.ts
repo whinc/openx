@@ -5,6 +5,7 @@
 
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
+import type { Theme } from "./config.ts";
 import { generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
@@ -27,6 +28,8 @@ export interface CodePageInput {
   id?: string;
   /** The document's path relative to the served root, percent-encoded. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /**
@@ -34,10 +37,10 @@ export interface CodePageInput {
  * code rather than client script: both columns are `white-space: pre`, so a
  * wrapped or scrolled line cannot move the numbering out of step.
  */
-export function codePage({ source, name, nonce, id, path }: CodePageInput): string {
+export function codePage({ source, name, nonce, id, path, theme }: CodePageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeView(source, name).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script });
+  return generatedPage({ title: name, body, nonce, script, theme });
 }
 
 /** The viewer's markup alone: the page adds its heading, the pane does not. */
@@ -146,15 +149,17 @@ export async function* codePageStream({
   nonce,
   id,
   path,
+  theme,
 }: {
   file: string;
   name: string;
   nonce: string;
   id?: string;
   path?: string;
+  theme?: Theme;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script });
+  const parts = generatedPageParts({ title: name, nonce, script, theme });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* codeViewStream(file, name);
@@ -173,6 +178,8 @@ export interface CsvPageInput {
   id?: string;
   /** The document's path relative to the served root, percent-encoded. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /**
@@ -180,10 +187,10 @@ export interface CsvPageInput {
  * body row, and a cell's own markup is escaped rather than parsed. The row cap
  * is stated in the page instead of being silent.
  */
-export function csvPage({ source, name, nonce, delimiter, id, path }: CsvPageInput): string {
+export function csvPage({ source, name, nonce, delimiter, id, path, theme }: CsvPageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + csvView(source, delimiter).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script });
+  return generatedPage({ title: name, body, nonce, script, theme });
 }
 
 /** The table and its row note, without the page around them. */
@@ -427,6 +434,7 @@ export async function* csvPageStream({
   delimiter,
   id,
   path,
+  theme,
 }: {
   file: string;
   name: string;
@@ -434,9 +442,10 @@ export async function* csvPageStream({
   delimiter: string;
   id?: string;
   path?: string;
+  theme?: Theme;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script });
+  const parts = generatedPageParts({ title: name, nonce, script, theme });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* csvViewStream(file, delimiter);
@@ -451,6 +460,8 @@ export interface SvgPageInput {
   id?: string;
   /** The document's path relative to the served root, percent-encoded. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /**
@@ -458,13 +469,13 @@ export interface SvgPageInput {
  * script does not run, so the file is neither rewritten nor sanitised and a
  * navigation cannot execute what it carries.
  */
-export function svgPage({ name, nonce, id, path }: SvgPageInput): string {
+export function svgPage({ name, nonce, id, path, theme }: SvgPageInput): string {
   const reference = escapeHtml(lastSegment(path === undefined || path === "" ? encodePath(name) : path));
   const body =
     `<h1 class="path">${escapeHtml(name)}</h1>` +
     svgView(reference, name).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script });
+  return generatedPage({ title: name, body, nonce, script, theme });
 }
 
 /**
@@ -496,6 +507,8 @@ export interface NotebookPageInput {
   nonce: string;
   id?: string;
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 interface NotebookCell {
@@ -531,10 +544,10 @@ function parseNotebook(source: string): Notebook | null {
  * its own form. Nothing is executed here - the file's stored outputs are all
  * this page ever shows.
  */
-export function notebookPage({ source, name, nonce, id, path }: NotebookPageInput): string {
+export function notebookPage({ source, name, nonce, id, path, theme }: NotebookPageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + notebookView(source).html;
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script });
+  return generatedPage({ title: name, body, nonce, script, theme });
 }
 
 /** The cells and their stored outputs, without the page around them. */
@@ -1145,15 +1158,17 @@ export async function* notebookPageStream({
   nonce,
   id,
   path,
+  theme,
 }: {
   file: string;
   name: string;
   nonce: string;
   id?: string;
   path?: string;
+  theme?: Theme;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script });
+  const parts = generatedPageParts({ title: name, nonce, script, theme });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* notebookViewStream(file);

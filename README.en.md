@@ -82,10 +82,26 @@ stdout carries nothing but URLs, one per line, so it feeds a script directly; wa
 
 `openx --help` lists every flag.
 
+## Configuration
+
+The optional TOML config file lives at `~/.openx/config.toml`; when it is absent every setting uses its default. Run `openx restart` after editing it.
+
+```toml
+idle = 600
+theme = "auto"
+```
+
+| Key | Description | Default |
+| --- | --- | --- |
+| `idle` | Seconds without activity before the daemon exits and retires its links; `0` disables idle exit | `600` |
+| `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
+
+`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default.
+
 ## Worth knowing
 
 One background daemon serves every path on the fixed port 8087, and it exits after 10 idle
-minutes by default, which retires the links handed out so far; pass `--idle 0` to keep one alive.
+minutes by default, which retires the links handed out so far; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to keep one alive.
 A link carries a token, so it can go to someone on the same network, not somewhere public.
 `openx ~/notes/x.md` is served through `~/notes`, so do not open a directory that holds keys.
 

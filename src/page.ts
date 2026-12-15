@@ -4,6 +4,7 @@
 // directory page itself is a React component in ui/directory.tsx.
 
 import { assetUrl } from "./assets.ts";
+import type { Theme } from "./config.ts";
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { textChunks, textLines } from "./stream.ts";
@@ -203,7 +204,7 @@ const PAGE_CSS = `
   --pele-bg: #fff; --pele-fg: #1f1f1f; --pele-muted: #6e6e6e; --pele-line: #1f1f1f;
   --pele-surface: #f3f3f3; --pele-surface-alt: #e6e6e6; --pele-border: #8a8a8a; --pele-accent: #5b7bd5;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
-/* An explicit dark choice overrides the OS; without it the page follows it. */
+/* An explicit dark theme from config overrides the OS; auto follows it. */
 :root[data-theme="dark"] { color-scheme: dark;
   --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
   --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
@@ -346,8 +347,8 @@ nav.crumbs .prompt { margin-right: 5px; }
 nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: var(--muted); }
 nav.crumbs .prompt { color: var(--text); font-weight: 600; }
-aside.tree .tree-theme { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
-  display: flex; align-items: center; }
+aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
+  color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--hover);
@@ -380,7 +381,7 @@ aside.tree .tree-fallback a { color: var(--text); }
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
 .tree-host file-tree-container { flex: 1; min-height: 0;
   /* the tree's own stylesheet uses light-dark(), which reads the host's
-     color-scheme; inherit so an explicit page theme pins it too */
+     color-scheme; inherit so the configured page theme pins it too */
   color-scheme: inherit;
   /* the selected row is a quiet neutral fill, not a black box: the focus ring
      is only for a row the reader has moved onto without choosing it (1px grey),
@@ -505,14 +506,6 @@ section.pane > div > h2 { font-size: 20px; line-height: 1.3; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
   flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
-aside.tree .theme-switch { display: inline-flex; align-items: center;
-  border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-aside.tree .theme-switch button { font: 12px/1.5 ${PAGE_FONT}; padding: 4px 8px;
-  border: 0; background: none; color: var(--muted); cursor: pointer; }
-aside.tree .theme-switch button + button { border-left: 1px solid var(--line); }
-aside.tree .theme-switch button[aria-pressed="true"] { background: var(--selection);
-  color: var(--text); }
-aside.tree .theme-switch button:hover { color: var(--text); }
 /* the tools are text, but a mouse still needs a box it can hit: a link's
    line box is 18px, so the padding carries it to 24 */
 section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
@@ -537,6 +530,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   /* the pane keeps its own horizontal padding at 0 for the frame, so the header
      takes the inset instead of sitting flush with the screen edge */
   section.pane.frame header.pane-head { padding-inline: 16px; }
+  aside.tree p.tree-note { display: none; }
   /* the folded bar above names the file; repeating it as an h1 44px lower costs
      a row of screen for nothing. It stays in the document, so the pane keeps
      its accessible name. */
@@ -578,7 +572,6 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane header.pane-head button.copy,
   section.pane header.pane-head .pane-tools a,
   section.pane header.pane-head .help-inline,
-  aside.tree .theme-switch button,
   nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
   aside.tree .tree-handle,
   section.pane .pane-dir,
@@ -1039,6 +1032,8 @@ export interface GeneratedPageInput {
   bodyClass?: string;
   /** The document's language, so a Chinese page is not spoken as English. */
   lang?: string;
+  /** The configured page theme; auto follows the system colour scheme. */
+  theme?: Theme;
 }
 
 /**
@@ -1046,15 +1041,6 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
-/**
- * Reads the saved Light/Auto/Dark choice before the body paints, so the first
- * frame already has the right colors; with no script the CSS media query
- * still follows the system.
- */
-function themeBoot(): string {
-  return `(function(){var K="openx-theme",R=document.documentElement;function read(){try{var v=localStorage.getItem(K);return v==="light"||v==="dark"?v:"auto";}catch(e){return "auto";}}window.__openxReadTheme=read;R.setAttribute("data-theme",read());addEventListener("storage",function(e){if(e.key!==K)return;R.setAttribute("data-theme",read());if(window.__openxThemeChange)window.__openxThemeChange();});})();`;
-}
-
 export function generatedPageParts({
   title,
   nonce,
@@ -1062,9 +1048,10 @@ export function generatedPageParts({
   assets = [],
   bodyClass = "",
   lang = "en",
+  theme = "auto",
 }: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
   const head = [
-    `<!doctype html><html lang="${escapeHtml(lang)}"><head><meta charset="utf-8">`,
+    `<!doctype html><html lang="${escapeHtml(lang)}" data-theme="${theme}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     // A tab bar holding several openx pages is otherwise a row of identical
     // default icons; this one is drawn inline, so the page still asks for nothing.
@@ -1073,7 +1060,7 @@ export function generatedPageParts({
     // The inline script comes before the deferred bundles: the nonce and the
     // durable 'self' in script-src authorise this order. The change-stream and
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
-    nonce ? `<script nonce="${escapeHtml(nonce)}">${themeBoot()}${script}</script>` : "",
+    nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
     `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>`,
   ].join("");
@@ -1193,6 +1180,8 @@ export interface MarkdownPageInput {
   id?: string;
   /** The document's path relative to the served root, percent-encoded. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /**
@@ -1253,7 +1242,7 @@ export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput,
   return { title, html: body, script: boot, assets: ["pele.js"] };
 }
 
-export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
+export function markdownPage({ source, name, nonce, id, path, theme }: MarkdownPageInput): string {
   const view = markdownView({ source, name, id, path });
   return generatedPage({
     title: view.title,
@@ -1261,6 +1250,7 @@ export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInpu
     nonce,
     script: view.script,
     assets: view.assets,
+    theme,
   });
 }
 
@@ -1491,16 +1481,18 @@ export async function* markdownPageStream({
   nonce,
   id,
   path,
+  theme,
 }: {
   file: string;
   name: string;
   nonce: string;
   id?: string;
   path?: string;
+  theme?: Theme;
 }): AsyncGenerator<string> {
   const title = await markdownTitle(file, name);
   const script = id ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false }) : mermaidBoot();
-  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"] });
+  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"], theme });
   yield parts.head;
   yield* markdownChunks(file);
   yield parts.tail;
@@ -1538,6 +1530,8 @@ export interface LandingPageInput {
   nonce?: string;
   /** The path that missed, shown back so a reader can see what was asked for. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 export const REPO_URL = "https://github.com/whinc/openx";
@@ -1548,7 +1542,7 @@ export const REPO_URL = "https://github.com/whinc/openx";
  * tool has no crawler to answer, so this is always 200-shaped in content; the
  * status the caller pairs it with still tells the truth.
  */
-export function landingPage({ kind, nonce, path }: LandingPageInput): string {
+export function landingPage({ kind, nonce, path, theme }: LandingPageInput): string {
   // The page answers a question first: a reason that fits the case, in a
   // banner, before anything about the tool. Only then does it introduce itself
   // and hand out the ways in.
@@ -1593,5 +1587,5 @@ export function landingPage({ kind, nonce, path }: LandingPageInput): string {
     "<pre><code>openx README.md\nopenx ./docs</code></pre>",
     `<p>Each command prints a link. Source and releases: <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
   ].join("");
-  return generatedPage({ title: "openx", body, nonce });
+  return generatedPage({ title: "openx", body, nonce, theme });
 }

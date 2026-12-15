@@ -7,6 +7,7 @@ import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr"
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { hasCjk } from "../html.ts";
+import type { Theme } from "../config.ts";
 import { generatedPage, streamScript } from "../page.ts";
 import { formatBytes, type PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
@@ -37,6 +38,8 @@ export interface DirectoryPageInput {
   nonce?: string;
   /** The daemon's token: the copied link carries it, or a recipient sees 403. */
   token?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /** The options both the server preload and the client hydration must share. */
@@ -130,38 +133,6 @@ function copyScript(token?: string): string {
     }
     return copied;
   }
-});`;
-}
-
-/** Wires the Light/Auto/Dark buttons to localStorage; the head script already applied it. */
-function themeScript(): string {
-  return `addEventListener("DOMContentLoaded", function () {
-  var KEY = "openx-theme";
-  var options = Array.prototype.slice.call(document.querySelectorAll(".theme-switch [data-theme-mode]"));
-  if (!options.length) return;
-  var read = window.__openxReadTheme || function () {
-    try {
-      var value = localStorage.getItem(KEY);
-      return value === "light" || value === "dark" ? value : "auto";
-    } catch (error) { return "auto"; }
-  };
-  var paint = function (mode) {
-    document.documentElement.setAttribute("data-theme", mode);
-    options.forEach(function (button) {
-      var on = button.getAttribute("data-theme-mode") === mode;
-      button.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-  };
-  options.forEach(function (button) {
-    button.addEventListener("click", function () {
-      var mode = button.getAttribute("data-theme-mode");
-      if (mode !== "light" && mode !== "dark") mode = "auto";
-      try { localStorage.setItem(KEY, mode); } catch (error) {}
-      paint(mode);
-    });
-  });
-  window.__openxThemeChange = function () { paint(read()); };
-  paint(read());
 });`;
 }
 
@@ -457,6 +428,7 @@ export function directoryPage({
   query = null,
   nonce,
   token,
+  theme,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -495,8 +467,6 @@ export function directoryPage({
     "\n" +
     copyScript(token) +
     "\n" +
-    themeScript() +
-    "\n" +
     streamScript({ id, path: rel, index: true });
   const entries = rootListing(dir, listing.paths);
   const body = renderToStaticMarkup(
@@ -522,5 +492,6 @@ export function directoryPage({
     script,
     assets: ["directory.js", ...(pane?.assets ?? [])],
     bodyClass: "split",
+    theme,
   });
 }

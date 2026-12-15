@@ -172,7 +172,7 @@ describe("directoryPage", () => {
     expect(table).not.toContain("f100.txt");
   });
 
-  test("the three-way theme switch sits at the foot of the tree and boots saved mode", () => {
+  test("the configured theme lands on the root without a switcher or storage", () => {
     put("a.txt");
     const html = directoryPage({
       id: ID,
@@ -180,26 +180,19 @@ describe("directoryPage", () => {
       rel: "",
       pane: { name: "a.txt", path: "a.txt", url: "a.txt", meta: "File · 0 B", kind: "note", content: "No preview." },
       nonce: "n1",
+      theme: "dark",
     })!;
+    expect(html).toContain('<html lang="en" data-theme="dark">');
+    expect(html).not.toContain("theme-switch");
+    expect(html).not.toContain("localStorage");
     const aside = html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
-    const pane = html.slice(html.indexOf('<section class="pane'), html.indexOf("</section>"));
-    expect(aside).toContain('class="theme-switch" role="group" aria-label="Theme"');
-    expect(aside).toContain('data-theme-mode="auto" aria-pressed="true"');
-    expect(aside).toContain('data-theme-mode="light" aria-pressed="false"');
-    expect(aside).toContain('data-theme-mode="dark" aria-pressed="false"');
-    expect(aside).not.toContain('class="tree-note"');
-    expect(pane).not.toContain('class="theme-switch"');
-    expect(html).toContain('openx-theme');
-    expect(html).toContain('data-theme');
+    expect(aside).toContain('class="tree-note"');
   });
 
-  test("the opening screen leaves the theme switch to the tree footer", () => {
+  test("the default theme is auto", () => {
     put("a.txt");
     const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
-    const aside = html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
-    const pane = html.slice(html.indexOf('<section class="pane'), html.indexOf("</section>"));
-    expect(aside).toContain('class="theme-switch"');
-    expect(pane).not.toContain('class="theme-switch"');
+    expect(html).toContain('data-theme="auto"');
   });
 
   test("the tree's shadow colors come from the page theme variables", () => {

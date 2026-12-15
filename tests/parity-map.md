@@ -126,7 +126,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `listing shows dir mode` | the tree view drops the `ls -al` columns; a directory is a row of its own — see `a directory row says it is one` |
 | `listing shows file mode` | same reason; the row type is what survives — see `the index lists files` |
 | `github light token css` | the palette now carries light and dark variables — see `light and dark token variables` |
-| `light only, no dark mode` | generated pages follow `prefers-color-scheme` with a manual Auto/Light/Dark switch — see `implicit dark mode follows the system` |
+| `light only, no dark mode` | generated pages follow `prefers-color-scheme` unless `config.toml` pins light or dark — see `implicit dark mode follows the system` |
 
 ## Port-level rules the suite now follows
 

@@ -1,7 +1,7 @@
 // The left shelf: crumbs, the tree, and the help sheet's mount point. It is a
 // React island because folding it on a phone is ui-sdk's Collapsible to own.
 
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { HelpSheet } from "../client/help.tsx";
 
@@ -25,23 +25,6 @@ export interface TreeAsideProps {
 /** A tree path as a URL: segments encoded, slashes kept. */
 function linkPath(path: string): string {
   return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
-}
-
-/** The three-way theme control at the foot of the tree. */
-function ThemeSwitch(): ReactElement {
-  return (
-    <span className="theme-switch" role="group" aria-label="Theme">
-      <button type="button" data-theme-mode="auto" aria-pressed="true">
-        Auto
-      </button>
-      <button type="button" data-theme-mode="light" aria-pressed="false">
-        Light
-      </button>
-      <button type="button" data-theme-mode="dark" aria-pressed="false">
-        Dark
-      </button>
-    </span>
-  );
 }
 
 export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, query }: TreeAsideProps) {
@@ -148,9 +131,11 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               </ul>
             </div>
           </noscript>
-          <div className="tree-theme">
-            <ThemeSwitch />
-          </div>
+          <p className="tree-note">
+            ↑↓ move · ↵ open
+            <br />
+            / filter · ? help
+          </p>
         </CollapsiblePanel>
       </Collapsible>
       <HelpSheet />

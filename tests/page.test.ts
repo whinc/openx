@@ -189,6 +189,13 @@ describe("markdownPage", () => {
     expect(pageCsp({ nonce: scriptNonce!, images: true })).toContain(`'nonce-${scriptNonce}'`);
   });
 
+  test("the configured theme is written on the html element", () => {
+    expect(page("# hi\n")).toContain('<html lang="en" data-theme="auto">');
+    expect(
+      markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", theme: "dark" }),
+    ).toContain('<html lang="en" data-theme="dark">');
+  });
+
   test("a page with an entry boots the change stream for its own document", () => {
     const html = markdownPage({
       source: "# hi\n",

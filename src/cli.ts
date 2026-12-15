@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import {
-  DEFAULT_IDLE,
   DEFAULT_PORT,
   LOCK_WAIT_MS,
   PROTOCOL_VERSION,
@@ -55,6 +54,7 @@ import {
   writePersistedState,
   type PersistedState,
 } from "./state.ts";
+import { loadConfig } from "./config.ts";
 import { installChannel, isNewer, tagFromLocation } from "./upgrade.ts";
 
 export interface Parsed {
@@ -192,12 +192,14 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const runtimeEnv = process.env;
+  const preferences = loadConfig(runtimeEnv);
+  for (const warning of preferences.warnings) note(warning);
   const paths = runtimePaths(runtimeEnv);
   prepareRuntimeDir(paths);
 
   const port = parsed.port ?? envPort(runtimeEnv) ?? DEFAULT_PORT;
   const host = parsed.host ?? (parsed.lan ? "0.0.0.0" : envHost(runtimeEnv) ?? "127.0.0.1");
-  const idle = parsed.idle ?? envIdle(runtimeEnv) ?? DEFAULT_IDLE;
+  const idle = parsed.idle ?? envIdle(runtimeEnv) ?? preferences.config.idle;
   // Only an explicit flag may conflict with a reachable daemon; the environment
   // supplies defaults, which yield to whatever is already listening.
   const explicit: ExplicitStart = {};
@@ -1141,6 +1143,8 @@ async function fetchStatus(): Promise<StatusLookup> {
  * The old URLs keep working because ids, token and origin all survive.
  */
 async function restartCommand(): Promise<number> {
+  const preferences = loadConfig(process.env);
+  for (const warning of preferences.warnings) note(warning);
   const paths = runtimePaths(process.env);
   const record = readServerRecord(paths);
   if (!record || !recordAlive(record)) {
@@ -1188,7 +1192,7 @@ async function restartCommand(): Promise<number> {
   const deadline = new Deadline(START_BUDGET_MS);
   const started = await ensureDaemon(
     paths,
-    { port: data.port, host: data.bind, idle: data.idle, explicit: {}, restore: target },
+    { port: data.port, host: data.bind, idle: preferences.config.idle, explicit: {}, restore: target },
     deadline,
   );
   if (!started) {

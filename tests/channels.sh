@@ -136,7 +136,7 @@ Mermaid render failed
 --pele-font:
 --token-keyword: #b31d28
 prefers-color-scheme: dark
-openx-theme'
+data-theme="'
 printf '%s\n' "$markers" >"$tmp/markers"
 while IFS= read -r marker; do
   [ -n "$marker" ] || continue

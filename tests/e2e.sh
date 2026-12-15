@@ -2027,7 +2027,7 @@ esac
 p_md_headers=$(req -D - -o "$tmp/p-md.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md" | tr -d '\r')
 grep -q -- '--token-keyword: #b31d28' "$tmp/p-md.html" && pass "light and dark token variables" || bad "light and dark token variables"
 grep -q 'prefers-color-scheme: dark' "$tmp/p-md.html" && pass "implicit dark mode follows the system" || bad "implicit dark mode follows the system"
-grep -q 'openx-theme' "$tmp/p-md.html" && pass "generated pages boot the saved theme" || bad "generated pages boot the saved theme"
+grep -q 'data-theme=' "$tmp/p-md.html" && pass "generated pages carry the configured theme" || bad "generated pages carry the configured theme"
 grep -q 'pre > code.language-mermaid' "$tmp/p-md.html" && pass "md mermaid mount selector" || bad "md mermaid mount selector"
 printf '%s' "$p_md_headers" | grep -qi "img-src 'self' data: https: http:" && pass "md diagram icon csp" || bad "md diagram icon csp" "$(printf '%s' "$p_md_headers" | grep -i content-security-policy)"
 printf '%s' "$p_md_headers" | grep -qi '^content-disposition: inline' && pass "md inline" || bad "md inline"
@@ -2121,13 +2121,12 @@ printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice"
 p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
 printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
 printf '%s' "$p_chosen" | grep -q '<h2>Parity</h2>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
-printf '%s' "$p_chosen" | grep -q 'class="theme-switch" role="group" aria-label="Theme"' && pass "the tree carries the three-way theme switch" || bad "the tree carries the three-way theme switch"
-if printf '%s' "$p_chosen" | grep -q 'class="tree-note"'; then
-  bad "the theme switch replaced the shortcut note" "tree-note still present"
+if printf '%s' "$p_chosen" | grep -q 'theme-switch'; then
+  bad "no in-page theme switch remains" "theme-switch still present"
 else
-  pass "the theme switch replaced the shortcut note"
+  pass "no in-page theme switch remains"
 fi
-printf '%s' "$p_chosen" | grep -q 'data-theme-mode="dark"' && pass "the theme switch offers auto, light and dark" || bad "the theme switch offers auto, light and dark"
+printf '%s' "$p_chosen" | grep -q 'class="tree-note"' && pass "the tree footer keeps the shortcut note" || bad "the tree footer keeps the shortcut note"
 p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
 printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"
 printf '%s' "$p_nested" | grep -q 'aria-expanded="true"' && pass "the chosen file directory is open" || bad "the chosen file directory is open"
@@ -2263,6 +2262,41 @@ HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" stop >/dev/nul
 # a version without a daemon says so on the second line
 p_version=$(OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --version 2>/dev/null)
 [ "$(printf '%s\n' "$p_version" | sed -n '2p')" = "daemon not running" ] && pass "version says when no daemon runs" || bad "version says when no daemon runs" "$p_version"
+
+# --- configuration file ---------------------------------------------------
+mkdir -p "$tmp/cfg-home/.openx" "$tmp/rt-cfg"
+chmod 700 "$tmp/rt-cfg"
+cfg_port=$(free_port)
+printf 'idle = 37\ntheme = "dark"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli() {
+  HOME="$tmp/cfg-home" OPENX_RUNTIME_DIR="$tmp/rt-cfg" "$cli_bin" "$@"
+}
+cfg_url=$(cfg_cli --no-open --port "$cfg_port" notes.txt 2>"$tmp/cfg-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$cfg_url" ] && pass "config: a configured start exits 0" || bad "config: a configured start exits 0" "rc=$rc $(cat "$tmp/cfg-start.err")"
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 37s' && pass "config: idle is read from config.toml" || bad "config: idle is read from config.toml" "$cfg_status"
+cfg_page=$(req -L -c "$tmp/cfg.jar" -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q 'data-theme="dark"' && pass "config: theme is read from config.toml" || bad "config: theme is read from config.toml"
+cfg_cli --idle 41 >/dev/null 2>&1
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 41s' && pass "config: --idle overrides the configured idle" || bad "config: --idle overrides the configured idle" "$cfg_status"
+printf 'idle = 19\ntheme = "light"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli restart >/dev/null 2>"$tmp/cfg-restart.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "config: restart exits 0" || bad "config: restart exits 0" "rc=$rc $(cat "$tmp/cfg-restart.err")"
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 19s' && pass "config: restart picks up the changed idle" || bad "config: restart picks up the changed idle" "$cfg_status"
+cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q 'data-theme="light"' && pass "config: restart picks up the changed theme" || bad "config: restart picks up the changed theme"
+printf 'theme = "blue"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli stop >/dev/null 2>&1
+cfg_warn=$(cfg_cli --no-open --port "$cfg_port" notes.txt 2>"$tmp/cfg-warn.err" >/dev/null; cat "$tmp/cfg-warn.err")
+case "$cfg_warn" in
+  *"ignoring theme"*) pass "config: a bad value warns and falls back" ;;
+  *) bad "config: a bad value warns and falls back" "$cfg_warn" ;;
+esac
+cfg_cli stop >/dev/null 2>&1
 
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]
