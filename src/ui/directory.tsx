@@ -1,14 +1,14 @@
 // The directory page: a React tree on the left, the selected file on the right.
 // Rendered to HTML on the server; the client bundle only hydrates the tree.
 
-import { readdirSync } from "node:fs";
-import { basename } from "node:path";
+import { readdirSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { hasCjk } from "../html.ts";
 import { generatedPage, streamScript } from "../page.ts";
-import type { PaneView } from "../pane.ts";
+import { formatBytes, type PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
 import { treeSurface } from "../tree-options.ts";
 import { TreeAside, type Crumb } from "./tree-aside.tsx";
@@ -133,23 +133,115 @@ function copyScript(token?: string): string {
 });`;
 }
 
-/**
- * A path as place plus name: the folders it lives under are context, the file
- * itself is what the reader opened, and only the second one is emphasised.
- */
-function SplitPath({ path, back }: { path: string; back: string }): ReactElement {
-  const cut = path.lastIndexOf("/");
-  if (cut === -1) return <>{path}</>;
+/** The three-way theme control, shared by the pane header and the opening screen. */
+function ThemeSwitch(): ReactElement {
   return (
-    <>
-      {/* The folder half is a way back to the folder: closing the file needs no
-          third control next to the two that are already here. */}
-      <a className="pane-dir" href={back} title="Back to the folder">
-        {path.slice(0, cut + 1)}
-      </a>
-      {path.slice(cut + 1)}
-    </>
+    <span className="theme-switch" role="group" aria-label="Theme">
+      <button type="button" data-theme-mode="auto" aria-pressed="true">
+        Auto
+      </button>
+      <button type="button" data-theme-mode="light" aria-pressed="false">
+        Light
+      </button>
+      <button type="button" data-theme-mode="dark" aria-pressed="false">
+        Dark
+      </button>
+    </span>
   );
+}
+
+/** Wires the Light/Auto/Dark buttons to localStorage; the head script already applied it. */
+function themeScript(): string {
+  return `addEventListener("DOMContentLoaded", function () {
+  var KEY = "openx-theme";
+  var options = Array.prototype.slice.call(document.querySelectorAll(".theme-switch [data-theme-mode]"));
+  if (!options.length) return;
+  var read = window.__openxReadTheme || function () {
+    try {
+      var value = localStorage.getItem(KEY);
+      return value === "light" || value === "dark" ? value : "auto";
+    } catch (error) { return "auto"; }
+  };
+  var paint = function (mode) {
+    document.documentElement.setAttribute("data-theme", mode);
+    options.forEach(function (button) {
+      var on = button.getAttribute("data-theme-mode") === mode;
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  };
+  options.forEach(function (button) {
+    button.addEventListener("click", function () {
+      var mode = button.getAttribute("data-theme-mode");
+      if (mode !== "light" && mode !== "dark") mode = "auto";
+      try { localStorage.setItem(KEY, mode); } catch (error) {}
+      paint(mode);
+    });
+  });
+  window.__openxThemeChange = function () { paint(read()); };
+  paint(read());
+});`;
+}
+
+/** The folders a path lives under: context above the file name, and the way back. */
+function ParentPath({ path, back }: { path: string; back: string }): ReactElement | null {
+  const cut = path.lastIndexOf("/");
+  if (cut === -1) return null;
+  return (
+    <a className="pane-dir" href={back} title="Back to the folder">
+      {path.slice(0, cut + 1)}
+    </a>
+  );
+}
+
+export interface ListingEntry {
+  /** The entry's path relative to the folder: folders end in "/". */
+  path: string;
+  name: string;
+  dir: boolean;
+  type: string;
+  size: string;
+  modified: string;
+  iso: string;
+}
+
+/** Entries shown on the opening screen before the count takes over. */
+const LISTING_LIMIT = 100;
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** The page's own level with the facts `ls -l` would print, one stat each. */
+function rootListing(dir: string, paths: string[]): ListingEntry[] {
+  const entries: ListingEntry[] = [];
+  for (const rel of paths) {
+    const bare = rel.endsWith("/") ? rel.slice(0, -1) : rel;
+    if (bare.includes("/")) continue;
+    const directory = rel.endsWith("/");
+    let modified = "";
+    let iso = "";
+    let size = "—";
+    try {
+      const stat = statSync(join(dir, bare));
+      const when = stat.mtime;
+      iso = when.toISOString();
+      modified = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+      if (!directory) size = formatBytes(stat.size);
+    } catch {
+      // an entry that vanished between readdir and stat still has a row
+    }
+    const extension = directory ? "" : extname(bare).slice(1).toLowerCase();
+    entries.push({
+      path: rel,
+      name: bare,
+      dir: directory,
+      type: directory ? "folder" : extension || "file",
+      size,
+      modified,
+      iso,
+    });
+  }
+  return entries;
 }
 
 function Pane({
@@ -157,7 +249,7 @@ function Pane({
   empty,
   notice,
   count,
-  starts,
+  entries,
   fileCount,
   folder,
   query,
@@ -166,8 +258,8 @@ function Pane({
   empty: boolean;
   notice: PageNotice | null;
   count: number;
-  /** The first few files, so the opening screen offers something to open. */
-  starts: string[];
+  /** The page's own level, for the opening listing. */
+  entries: ListingEntry[];
   /** How many files the folder holds: the offer names what it leaves out. */
   fileCount: number;
   /** The folder's name: the subject of a page with no file open. */
@@ -190,9 +282,12 @@ function Pane({
   if (pane === null) {
     return (
       <div className="pane-empty">
-        {/* The folder is the subject of the page, so it is the headline; the
-            state is the sentence under it. */}
-        <h1>{folder}</h1>
+        <div className="pane-empty-head">
+          {/* The folder is the subject of the page, so it is the headline; the
+              state is the sentence under it. */}
+          <h1>{folder}</h1>
+          <ThemeSwitch />
+        </div>
         {/* Both states are rendered, and the filter box switches between them:
             the pane used to keep the sentence the server painted, so a live
             query left it counting files the tree no longer showed. */}
@@ -213,18 +308,39 @@ function Pane({
                   count - fileCount === 1 ? "folder" : "folders"
                 }`}
           </p>
-          {starts.length === 0 ? null : (
+          {entries.length === 0 ? null : (
             <>
-              <p className="hint">
-                {fileCount > starts.length ? `A few of the ${fileCount} files here:` : "Files in this folder:"}
-              </p>
-              <ul className="starts">
-                {starts.map((path) => (
-                  <li key={path}>
-                    <a href={`?file=${linkPath(path)}`}>{path}</a>
-                  </li>
-                ))}
-              </ul>
+              <table className="listing">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th className="size">Size</th>
+                    <th>Modified</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.slice(0, LISTING_LIMIT).map((entry) => (
+                    <tr key={entry.path}>
+                      <td className="name">
+                        {entry.dir ? (
+                          <span className="folder">{entry.name}/</span>
+                        ) : (
+                          <a href={`?file=${linkPath(entry.path)}`}>{entry.name}</a>
+                        )}
+                      </td>
+                      <td className="type">{entry.type}</td>
+                      <td className="size">{entry.size}</td>
+                      <td className="modified">
+                        {entry.iso === "" ? "—" : <time dateTime={entry.iso}>{entry.modified}</time>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {entries.length > LISTING_LIMIT ? (
+                <p className="hint">Showing {LISTING_LIMIT} of {entries.length} entries</p>
+              ) : null}
             </>
           )}
         </div>
@@ -255,19 +371,16 @@ function Pane({
     <>
       <header className="pane-head">
         <div className="pane-file">
-          {/* A rendered document brings its own h1; the other panes need one. */}
-          {pane.heading === true ? (
-            <div className="pane-title" id="pane-title" title={pane.path}>
-              <SplitPath path={pane.path} back={back} />
-            </div>
-          ) : (
+          <ParentPath path={pane.path} back={back} />
+          <div className="pane-heading">
             <h1 className="pane-title" id="pane-title" title={pane.path}>
-              <SplitPath path={pane.path} back={back} />
+              {pane.name}
             </h1>
-          )}
-          <span className="pane-meta">{pane.meta}</span>
+            <span className="pane-meta">{pane.meta}</span>
+          </div>
         </div>
         <span className="pane-tools">
+          <ThemeSwitch />
           <button type="button" className="copy" aria-live="polite">
             Copy link
           </button>
@@ -300,6 +413,8 @@ interface PageProps {
   notice: PageNotice | null;
   /** The current level, for a reader whose browser runs no script. */
   paths: string[];
+  /** The page's own level with size and mtime, for the opening listing. */
+  entries: ListingEntry[];
   /** The filter the address carries, kept by the links back to the folder. */
   query?: string | null;
 }
@@ -314,14 +429,9 @@ function handleLabel(crumbs: Crumb[]): string {
   return crumbs.length === 0 ? "Files" : crumbs[crumbs.length - 1]!.name;
 }
 
-function Page({ asideHtml, empty, crumbs, pane, notice, paths, query = null }: PageProps): ReactElement {
-  // The opening screen offers the first few files: a pane that is only a
-  // sentence leaves the one useful action inside a 280px column.
+function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = null }: PageProps): ReactElement {
+  // Counts describe the folder even when the opening listing is hidden.
   const files = paths.filter((path) => !path.endsWith("/"));
-  // A README is the file a stranger wants first; the rest keep the tree's order.
-  const readme = files.findIndex((path) => /(^|\/)(readme|index)\.[a-z]+$/i.test(path));
-  if (readme > 0) files.unshift(files.splice(readme, 1)[0]!);
-  const starts = pane === null && notice === null ? files.slice(0, 4) : [];
   // The folder the reader is in, as a link: with a file open it is the way back
   // to the listing, and it keeps whatever filter they had.
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
@@ -338,7 +448,7 @@ function Page({ asideHtml, empty, crumbs, pane, notice, paths, query = null }: P
           empty={empty}
           notice={notice}
           count={paths.length}
-          starts={starts}
+          entries={pane === null && notice === null ? entries : []}
           fileCount={files.length}
           folder={handleLabel(crumbs)}
           query={query}
@@ -406,7 +516,10 @@ export function directoryPage({
     "\n" +
     copyScript(token) +
     "\n" +
+    themeScript() +
+    "\n" +
     streamScript({ id, path: rel, index: true });
+  const entries = rootListing(dir, listing.paths);
   const body = renderToStaticMarkup(
     <Page
       asideHtml={asideHtml}
@@ -415,6 +528,7 @@ export function directoryPage({
       pane={pane}
       notice={notice}
       paths={listing.paths}
+      entries={entries}
       query={query}
     />,
   );

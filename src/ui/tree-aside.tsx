@@ -36,6 +36,13 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
   // collapses a frame later.
   const [open, setOpen] = useState(true);
   const [mounted, setMounted] = useState(false);
+  // The client boots the tree after this commit, so it never touches nodes
+  // React is still hydrating.
+  useEffect(() => {
+    const bridge = window as unknown as { __openxAsideReady?: boolean };
+    bridge.__openxAsideReady = true;
+    window.dispatchEvent(new Event("openx-aside-ready"));
+  }, []);
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 900px)");
     const sync = (event: MediaQueryListEvent) => {
@@ -110,9 +117,6 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
           {/* the client reads this markup back from the DOM, whose serializer
               normalizes attributes the server wrote as-is */}
           {empty ? null : <div className="tree-host" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: treeHtml }} />}
-          <p className="tree-nomatch" role="status" hidden>
-            No files match.
-          </p>
           {/* Without a script the tree cannot expand, so the same level is a list
               of plain links: a folder becomes its own page, a file its own pane. */}
           <noscript>

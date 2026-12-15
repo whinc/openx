@@ -45,7 +45,7 @@ describe("paneFor", () => {
   test("markdown is the document's own markup, with its diagram boot", async () => {
     const view = pane("note.md", "text/plain");
     expect(view.kind).toBe("html");
-    expect(await content(view)).toContain("<h1>Title</h1>");
+    expect(await content(view)).toContain("<h2>Title</h2>");
     expect(view.script).toContain("pele");
     expect(view.assets).toEqual(["pele.js"]);
   });
@@ -123,7 +123,7 @@ describe("paneFor", () => {
     const markdown = pane("note.md", "text/markdown", huge);
     expect(markdown.kind).toBe("html");
     expect(markdown.stream?.kind).toBe("markdown");
-    expect(await content(markdown)).toContain("<h1>Title</h1>");
+    expect(await content(markdown)).toContain("<h2>Title</h2>");
   });
 });
 

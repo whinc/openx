@@ -93,10 +93,10 @@ describe("directoryPage", () => {
       id: ID,
       dir: root,
       rel: "",
-      pane: { name: "note.md", path: "note.md", url: "note.md", meta: "Markdown · 6 B", kind: "html", heading: true, content: "<h1>hi</h1>" },
+      pane: { name: "note.md", path: "note.md", url: "note.md", meta: "Markdown · 6 B", kind: "html", content: "<h1>hi</h1>" },
     })!;
-    // A rendered document brings its own h1, so the pane title is not one.
-    expect(markup).toContain('<div class="pane-title" id="pane-title" title="note.md">note.md</div>');
+    // The file name is the pane's h1; a rendered document's first heading steps down.
+    expect(markup).toContain('<h1 class="pane-title" id="pane-title" title="note.md">note.md</h1>');
     expect(markup).toContain('<a href="note.md" target="_blank" rel="noopener">Open without the tree</a>');
     expect(markup).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
     expect(markup).toContain("<h1>hi</h1>");
@@ -145,6 +145,48 @@ describe("directoryPage", () => {
     const html = directoryPage({ id: ID, dir: root, rel: "" })!;
     expect(html).toContain("This folder is empty.");
     expect(html).not.toContain("<file-tree-container");
+  });
+
+  test("the opening listing shows names, types, sizes and mtimes like ls", () => {
+    put("notes.txt", "hello");
+    mkdirSync(join(root, "sub"));
+    const html = directoryPage({ id: ID, dir: root, rel: "" })!;
+    expect(html).toContain('<table class="listing">');
+    expect(html).toContain("<th>Name</th>");
+    expect(html).toContain("<th>Modified</th>");
+    expect(html).toContain('<span class="folder">sub/</span>');
+    expect(html).toContain('<a href="?file=notes.txt">notes.txt</a>');
+    expect(html).toContain('<td class="type">txt</td>');
+    expect(html).toContain('<td class="size">5 B</td>');
+    expect(html).toContain("<time dateTime=");
+    // folders sort before files and stay unlinked
+    expect(html.indexOf("sub/")).toBeLessThan(html.indexOf("notes.txt"));
+  });
+
+  test("a big folder's opening listing stops at 100 rows and says how many", () => {
+    for (let index = 0; index < 105; index++) put(`f${String(index).padStart(3, "0")}.txt`);
+    const html = directoryPage({ id: ID, dir: root, rel: "" })!;
+    expect(html).toContain("Showing 100 of 105 entries");
+    const table = html.slice(html.indexOf('<table class="listing">'), html.indexOf("</table>"));
+    expect(table).toContain("f099.txt");
+    expect(table).not.toContain("f100.txt");
+  });
+
+  test("the pane carries the three-way theme switch and the page boots saved mode", () => {
+    put("a.txt");
+    const html = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      pane: { name: "a.txt", path: "a.txt", url: "a.txt", meta: "File · 0 B", kind: "note", content: "No preview." },
+      nonce: "n1",
+    })!;
+    expect(html).toContain('class="theme-switch" role="group" aria-label="Theme"');
+    expect(html).toContain('data-theme-mode="auto" aria-pressed="true"');
+    expect(html).toContain('data-theme-mode="light" aria-pressed="false"');
+    expect(html).toContain('data-theme-mode="dark" aria-pressed="false"');
+    expect(html).toContain('openx-theme');
+    expect(html).toContain('data-theme');
   });
 
   test("the page boots the change stream for the whole subtree", () => {

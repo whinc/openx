@@ -37,8 +37,6 @@ export interface PaneView {
   stream?: PaneStream;
   /** True when the file opens with Chinese text; a streamed pane has no body to sniff. */
   cjk?: boolean;
-  /** True when the markup brings its own heading, so the pane adds none. */
-  heading?: boolean;
   /** The inline boot the markup needs; the page adds the change stream to it. */
   script?: string;
   assets?: string[];
@@ -68,7 +66,7 @@ const TYPE_NAMES: Record<string, string> = {
   makefile: "Makefile",
 };
 
-function bytes(size: number): string {
+export function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
@@ -101,7 +99,7 @@ export function describe(file: string, type: string, size: number): string {
     else if (kind === "image" || kind === "text") label = sub.toUpperCase();
     else label = sub.charAt(0).toUpperCase() + sub.slice(1);
   }
-  return `${label} · ${bytes(size)}`;
+  return `${label} · ${formatBytes(size)}`;
 }
 
 /**
@@ -142,7 +140,7 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
   if (isMarkdownPath(file)) {
     return streamed(
       { kind: "markdown", file, name, url },
-      { heading: true, script: markdownBoot(), assets: ["pele.js"] },
+      { script: markdownBoot(), assets: ["pele.js"] },
     );
   }
   const decision = decide({ type, navigation: true, path: file, sample });
@@ -172,9 +170,20 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
 /** The pane body streamed from disk, with relative Markdown links resolved. */
 export async function* paneStreamChunks(stream: PaneStream): AsyncGenerator<string> {
   switch (stream.kind) {
-    case "markdown":
-      yield* markdownChunks(stream.file, (html) => relativeTo(html, stream.url));
+    case "markdown": {
+      // The pane header already carries the page's h1, so the document's first
+      // heading steps down one level instead of competing with the file name.
+      let demoted = false;
+      yield* markdownChunks(stream.file, (html) => {
+        const linked = relativeTo(html, stream.url);
+        if (demoted) return linked;
+        return linked.replace(/<h1(\s[^>]*)?>([\s\S]*?)<\/h1>/, (_match: string, attrs = "", body: string) => {
+          demoted = true;
+          return `<h2${attrs}>${body}</h2>`;
+        });
+      });
       break;
+    }
     case "code":
       yield* codeViewStream(stream.file, stream.name);
       break;

@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **65 carried, 10 reworded, 18 retired** — 93 in total.
+Accounting: **63 carried, 10 reworded, 20 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (65)
+## Carried unchanged (63)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -47,8 +47,6 @@ it.
 | `md mermaid mount selector` | `md mermaid mount selector` | `pre > code.language-mermaid` |
 | `md nonce matches csp` | `the csp nonce matches the inline script` |  |
 | `md diagram icon csp` | `md diagram icon csp` | `img-src 'self' data: https: http:` — the only outbound request a page may make |
-| `github light token css` | `github light token css` | `#d73a49` |
-| `light only, no dark mode` | `light only, no dark mode` | `color-scheme: light` |
 | `uppercase .MD 200` | `the extension match ignores case` | extension-first, case-insensitive |
 | `uppercase .MD renders` | `the extension match ignores case` | same case statement reads code and heading |
 | `.markdown renders` | `.markdown renders` | the second markdown extension |
@@ -105,7 +103,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
 
-## Retired (18)
+## Retired (20)
 
 | Baseline assertion | Why it is retired |
 | --- | --- |
@@ -127,6 +125,8 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `port holder starts` | the fake holder is harness set-up, not an assertion; the failure it drives is `a foreign port fails the start` |
 | `listing shows dir mode` | the tree view drops the `ls -al` columns; a directory is a row of its own — see `a directory row says it is one` |
 | `listing shows file mode` | same reason; the row type is what survives — see `the index lists files` |
+| `github light token css` | the palette now carries light and dark variables — see `light and dark token variables` |
+| `light only, no dark mode` | generated pages follow `prefers-color-scheme` with a manual Auto/Light/Dark switch — see `implicit dark mode follows the system` |
 
 ## Port-level rules the suite now follows
 

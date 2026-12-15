@@ -70,6 +70,8 @@ default. Activity is an open event stream, a held attach connection, or an autho
 response still being written; read-only subcommands do not reset it. `--idle 0` disables
 the exit, and `status` shows the remaining budget (`-` while no window is running).
 
+**Opening listing** — The table the directory page shows in its pane before a file is chosen: the folder's own entries with name, type, size and modification time, folders first. It is not the retired `ls -al` index ADR 0004 removed; that was the whole page for every directory URL and carried permissions and ownership.
+
 **Poll** — The fallback for a page that cannot hold a stream, either because four streams
 are already open or because the daemon declined the fifth. The page receives `event:
 poll`, closes its stream and asks `/__events/<id>?last=<n>` every 5 s instead. A poll is a

@@ -130,14 +130,13 @@ cmp -s "$tmp/bin-pele.js" "$tmp/npm-pele.js" && pass "mermaid bytes are identica
 # A marker set, not the whole page: ids, URLs and nonces differ per run.
 markers='script src="/__assets/
 pele.js" defer></script>
-prism.js" defer></script>
-Prism.manual = true
 class="language-js"
 class="language-mermaid"
 Mermaid render failed
 --pele-font:
-color-scheme: light
-#d73a49'
+--token-keyword: #b31d28
+prefers-color-scheme: dark
+openx-theme'
 printf '%s\n' "$markers" >"$tmp/markers"
 while IFS= read -r marker; do
   [ -n "$marker" ] || continue

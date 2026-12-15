@@ -40,13 +40,19 @@ export function treeSurface(): {
   search: boolean;
   searchBlurBehavior: "keep";
   fileTreeSearchMode: "hide-non-matches";
-  labels: { searchPlaceholder: string; searchAriaLabel: string };
+  labels: { searchPlaceholder: string; searchAriaLabel: string; folderLoadError: string };
   sort: typeof comparePaths;
   itemHeight: number;
   initialVisibleRowCount: number;
   stickyFolders: boolean;
   unsafeCSS: string;
 } {
+  // A thumb on a phone needs 44px rows; a mouse keeps the denser desktop list.
+  // The server preloads 34 and hydration raises it on coarse pointers.
+  const coarse =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
   return {
     search: true,
     // Clicking a file used to blur the filter and close it, which emptied the
@@ -68,15 +74,13 @@ export function treeSurface(): {
       // the one hint the filter has was nearly invisible
       'input::placeholder { color: #656d76; opacity: 1; }' +
       // the filter is the one tap target the library owns; thumbs need it taller
-      '@media (pointer: coarse) { input { min-height: 40px; } }',
+      '@media (pointer: coarse) { input { min-height: 44px; } }',
     // It matches folders too, so "files" would be a promise the list cannot keep.
-    labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names" },
+    labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names", folderLoadError: "Couldn't open" },
     sort: comparePaths,
-    // 30 (the library's default) is a mouse-sized row; a thumb on a phone
-    // lands on the neighbour. 34 keeps the list dense on a desk and usable in
-    // the hand, and the server preload carries the same number, so the first
-    // paint does not jump when the tree takes over.
-    itemHeight: 34,
+    // 34 keeps the list dense on a desk; a coarse pointer gets 44px rows so a
+    // thumb does not land on the neighbour.
+    itemHeight: coarse ? 44 : 34,
     initialVisibleRowCount: 12,
     // Folders stay where the sort put them. Pinning the open ones to the top
     // (stickyFolders) buys a visible address for a deep file but breaks the

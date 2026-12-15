@@ -185,57 +185,100 @@ const PAGE_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, 
 
 // One stylesheet for every generated page, inlined: a page must not fetch a
 // stylesheet, and style-src therefore allows only inline rules. The Markdown
-// rules are GitHub light (highlight.js github.css token values carried under
-// Prism class names); the directory rules only touch their own class names.
+// rules are GitHub light/dark tokens carried under Prism class names; the
+// directory rules only touch their own class names.
 const PAGE_CSS = `
 :root { color-scheme: light;
+  --bg: #fff; --surface: #fafafa; --surface-2: #f5f5f5; --hover: #eef1f4;
+  --text: #171717; --muted: #4d4d4d; --line: #eaeaea; --line-strong: #d4d4d4;
+  --selection: #eaeaea; --focus: #a3a3a3; --card: #fff;
+  --backdrop: rgba(23, 23, 23, .28);
+  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .45);
+  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .12);
+  --notice-bg: #fff8c5; --notice-line: #d4a72c; --notice-text: #4d3c05;
+  --notice-hover: #fffdf0; --notice-code: #ffffffb3;
+  --error-bg: #fff5f5; --error-line: #f0c0c4; --error-text: #a40e26;
+  --token-comment: #6a737d; --token-keyword: #b31d28; --token-function: #6f42c1;
+  --token-number: #005cc5; --token-string: #032f62; --token-builtin: #e36209; --token-tag: #22863a;
+  --pele-bg: #fff; --pele-fg: #1f1f1f; --pele-muted: #6e6e6e; --pele-line: #1f1f1f;
+  --pele-surface: #f3f3f3; --pele-surface-alt: #e6e6e6; --pele-border: #8a8a8a; --pele-accent: #5b7bd5;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
+/* An explicit dark choice overrides the OS; without it the page follows it. */
+:root[data-theme="dark"] { color-scheme: dark;
+  --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
+  --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
+  --selection: #262626; --focus: #8a8a8a; --card: #111;
+  --backdrop: rgba(0, 0, 0, .6);
+  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
+  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
+  --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
+  --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
+  --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+  --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
+  --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
+  --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
+  --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark;
+    --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
+    --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
+    --selection: #262626; --focus: #8a8a8a; --card: #111;
+    --backdrop: rgba(0, 0, 0, .6);
+    --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
+    --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
+    --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
+    --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
+    --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+    --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
+    --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
+    --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
+    --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: #fff; color: #171717;
+body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.6 ${PAGE_FONT}; }
 main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
 /* hierarchy comes from type, not from a rule under every heading */
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
-a { color: #171717; text-decoration: underline; text-decoration-color: #d4d4d4;
+a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong);
   text-underline-offset: 2px; }
 a:hover { text-decoration-color: currentColor; }
 code, pre { font-family: ${PAGE_MONO}; }
-code { background: #fafafa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
-pre { background: #fafafa; border: 1px solid #eaeaea; border-radius: 6px; padding: 16px; overflow: auto; }
+code { background: var(--surface); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+pre { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; overflow: auto; }
 pre code { background: none; padding: 0; font-size: 85%; }
 table { border-collapse: collapse; margin: 1em 0; }
-th, td { border: 1px solid #eaeaea; padding: 6px 13px; }
+th, td { border: 1px solid var(--line); padding: 6px 13px; }
 /* a heading over left-aligned cells reads as a misalignment, and the csv table
    already aligns both to the start */
 th { text-align: left; }
-tr:nth-child(2n) { background: #fafafa; }
-blockquote { margin: 0 0 1em; padding: 0 1em; color: #4d4d4d; border-left: .25em solid #eaeaea; }
+tr:nth-child(2n) { background: var(--surface); }
+blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--line); }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
 section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
   margin-inline: 0; overflow-x: auto; }
-hr { border: 0; border-top: 1px solid #eaeaea; margin: 24px 0; }
-/* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
-.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
-.token.punctuation { color: #171717; }
-/* #d73a49 on the code block's grey is 4.3:1, under AA for this size; this is
-   the same red one step darker */
-.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: #b31d28; }
-.token.function, .token.class-name { color: #6f42c1; }
-.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
-.token.string, .token.char, .token.regex, .token.url { color: #032f62; }
-.token.builtin { color: #e36209; }
-.token.tag, .token.selector, .token.inserted { color: #22863a; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+/* Prism class names, GitHub light tokens and their dark counterparts */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--token-comment); }
+.token.punctuation { color: var(--text); }
+/* keyword red: the stock #d73a49 was 4.3:1 on the code block grey, under AA */
+.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: var(--token-keyword); }
+.token.function, .token.class-name { color: var(--token-function); }
+.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: var(--token-number); }
+.token.string, .token.char, .token.regex, .token.url { color: var(--token-string); }
+.token.builtin { color: var(--token-builtin); }
+.token.tag, .token.selector, .token.inserted { color: var(--token-tag); }
 /* mermaid (pele) diagrams */
 .diagram { margin: 1em 0; }
-p.diagram-error { margin: 0 0 1em; color: #4d4d4d; font: 85%/1.6 ${PAGE_MONO}; }
+p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MONO}; }
 /* landing page: the reason comes first, the guidance after */
-.notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid #d4a72c;
-  border-left: 4px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
+.notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid var(--notice-line);
+  border-left: 4px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
 .notice p { margin: 0; }
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
-.notice code { background: #ffffffb3; word-break: break-all; }
+.notice code { background: var(--notice-code); word-break: break-all; }
 /* directory page: the tree on the left, the selected file on the right */
 /* The document scrolls, not the pane: PageDown, Home and End work wherever the
    reader's focus is, and the scrollbar is the one the browser draws. The tree
@@ -243,8 +286,8 @@ p.diagram-error { margin: 0 0 1em; color: #4d4d4d; font: 85%/1.6 ${PAGE_MONO}; }
 body.split { min-height: 100dvh; display: flex; flex-direction: column; }
 body.split main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; }
 div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
-aside.tree { display: flex; flex-direction: column; min-height: 0; background: #fafafa;
-  border-right: 1px solid #eaeaea; position: sticky; top: 0; height: 100dvh; }
+aside.tree { display: flex; flex-direction: column; min-height: 0; background: var(--surface);
+  border-right: 1px solid var(--line); position: sticky; top: 0; height: 100dvh; }
 /* The panel is everything but the handle; on a phone the handle folds it away
    so the file can have the screen, and the bar still says whose tree it is. */
 /* the shelf is a React island inside a grid slot: the wrapper and ui-sdk's
@@ -254,38 +297,38 @@ aside.tree { display: flex; flex-direction: column; min-height: 0; background: #
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 aside.tree .tree-panel[hidden] { display: none; }
 aside.tree .tree-handle { display: none; align-items: baseline; gap: 8px; width: 100%;
-  padding: 10px 12px; border: 0; background: none; color: #171717; cursor: pointer;
+  padding: 10px 12px; border: 0; background: none; color: var(--text); cursor: pointer;
   text-align: left; font: 12px/1.6 ${PAGE_MONO}; }
-aside.tree .tree-handle:hover { background: #eef1f4; }
-aside.tree .tree-handle .handle-icon { color: #171717; font-weight: 600; }
+aside.tree .tree-handle:hover { background: var(--hover); }
+aside.tree .tree-handle .handle-icon { color: var(--text); font-weight: 600; }
 aside.tree .tree-handle .handle-label { font-weight: 600; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 aside.tree .tree-handle .handle-hint { margin-left: auto; padding-left: 8px;
-  color: #4d4d4d; font-weight: 400; white-space: nowrap; }
+  color: var(--muted); font-weight: 400; white-space: nowrap; }
 nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
-  padding: 10px 12px; border-bottom: 1px solid #eaeaea;
+  padding: 10px 12px; border-bottom: 1px solid var(--line);
   font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
 /* the fold control rides at the end of the trail, and only a folded-capable
    (narrow) header ever shows it */
 nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
-  border: 0; background: none; color: #4d4d4d; cursor: pointer; font: inherit; }
-nav.crumbs .fold:hover, nav.crumbs .help:hover { color: #171717; }
+  border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+nav.crumbs .fold:hover, nav.crumbs .help:hover { color: var(--text); }
 /* the help sheet: every shortcut in one place, at any width */
 nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
-  color: #4d4d4d; cursor: pointer; font: inherit; }
+  color: var(--muted); cursor: pointer; font: inherit; }
 /* ui-sdk's Dialog ships no styles: the backdrop and the sheet are placed here */
-[data-slot="dialog-backdrop"] { position: fixed; inset: 0; z-index: 20; background: rgba(23, 23, 23, .28); }
+[data-slot="dialog-backdrop"] { position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
 [data-slot="dialog-content"].help-sheet { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
-  border: 1px solid #eaeaea; border-radius: 8px; padding: 20px 22px;
-  background: #fff; color: #171717; font: 13px/1.6 ${PAGE_FONT};
-  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); }
+  border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
+  background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
+  box-shadow: var(--shadow-sheet); }
 [data-slot="dialog-content"].help-sheet:focus { outline: none; }
 .help-sheet [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
-.help-sheet dd { margin: 0; color: #4d4d4d; }
-.help-sheet p { margin: 0 0 14px; color: #4d4d4d; }
+.help-sheet dd { margin: 0; color: var(--muted); }
+.help-sheet p { margin: 0 0 14px; color: var(--muted); }
 .help-sheet .touch-only { display: none; }
 /* a phone has no keyboard, so the sheet tells it what a thumb can do */
 @media (pointer: coarse), (max-width: 900px) {
@@ -293,48 +336,57 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   .help-sheet .touch-only { display: block; }
 }
 .help-sheet .help-actions { margin: 0; text-align: right; }
-.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid #eaeaea; border-radius: 6px;
-  background: #fafafa; cursor: pointer; }
-nav.crumbs a { color: #171717; }
+.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); cursor: pointer; }
+nav.crumbs a { color: var(--text); }
 /* the prompt's trailing space is trimmed inside a flex item */
 nav.crumbs .prompt { margin-right: 5px; }
 /* crumbs are 14px of text in a flex row: padding is the only thing that gives
    a mouse a box worth clicking */
 nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
-nav.crumbs .here { color: #4d4d4d; }
-nav.crumbs .prompt { color: #171717; font-weight: 600; }
-aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid #eaeaea;
-  color: #4d4d4d; font: 12px/1.5 ${PAGE_MONO}; }
+nav.crumbs .here { color: var(--muted); }
+nav.crumbs .prompt { color: var(--text); font-weight: 600; }
+aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
+  color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
-aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: #4d4d4d;
-  border-bottom: 1px solid #eaeaea; background: #eef1f4;
+aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: var(--muted);
+  border-bottom: 1px solid var(--line); background: var(--hover);
   font: 12px/1.5 ${PAGE_FONT}; }
 /* still looking: the same line, without the alarm a dead end would earn */
-aside.tree p.tree-nomatch[data-pending] { background: #fafafa; }
+aside.tree p.tree-nomatch[data-pending] { background: var(--surface); }
 aside.tree p.tree-nomatch[hidden] { display: none; }
+/* a failed request is a state the reader can recover from, not a dead end */
+aside.tree p.tree-retry { margin: 0; padding: 8px 12px; display: flex; gap: 8px; align-items: center;
+  justify-content: space-between; color: var(--notice-text); background: var(--notice-bg);
+  border-bottom: 1px solid var(--line); font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-retry[hidden] { display: none; }
+aside.tree p.tree-nomatch, aside.tree p.tree-retry { flex-wrap: wrap; }
+aside.tree p.tree-nomatch button, aside.tree p.tree-retry button {
+  font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line); border-radius: 6px;
+  background: var(--bg); color: var(--text); cursor: pointer; }
+aside.tree p.tree-nomatch button[hidden] { display: none; }
 /* nothing to list: the filter keeps its place and the list stops filling the column */
 .tree-host[data-nomatches] { flex: none; }
 aside.tree .tree-fallback { padding: 8px 12px; font: 12px/1.6 ${PAGE_MONO}; }
-aside.tree .tree-fallback p { margin: 0 0 6px; color: #4d4d4d; }
+aside.tree .tree-fallback p { margin: 0 0 6px; color: var(--muted); }
 aside.tree .tree-fallback ul { margin: 0; padding-left: 16px; word-break: break-all; }
-aside.tree .tree-fallback a { color: #171717; }
-/* the tree's stylesheet offers light and dark and follows the OS; this page is
-   light-only, so its host pins the scheme instead of inheriting the choice, and
-   leans the selected row far enough from hover that the reading row is obvious */
+aside.tree .tree-fallback a { color: var(--text); }
+/* the tree's stylesheet follows the page's color-scheme, so the host inherits it;
+   the selected row stays a quiet neutral fill far enough from hover to be obvious */
 /* A row cut in half by the column's edge reads as a rendering fault, not as
    "more below": the last 14px of the scroll box fade out instead. */
 .tree-host { display: flex; flex: 1; min-height: 0;
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
-.tree-host file-tree-container { flex: 1; min-height: 0; color-scheme: light;
+.tree-host file-tree-container { flex: 1; min-height: 0;
   /* the selected row is a quiet neutral fill, not a black box: the focus ring
      is only for a row the reader has moved onto without choosing it (1px grey),
      and an open file never wears a second outline around its selection */
-  --trees-selected-bg: #eaeaea; --trees-selected-fg: #171717;
-  --trees-bg-muted: #f5f5f5; --trees-focus-ring-color-override: #a3a3a3;
+  --trees-selected-bg: var(--selection); --trees-selected-fg: var(--text);
+  --trees-bg-muted: var(--surface-2); --trees-focus-ring-color-override: var(--focus);
   --trees-selected-focused-border-color-override: transparent;
   --trees-focus-ring-width-override: 1px; --trees-focus-ring-offset-override: -1px;
-  --trees-scrollbar-thumb: #d4d4d4; }
+  --trees-scrollbar-thumb: var(--line-strong); }
 /* No top padding: it would become the sticky header's ceiling (a scrollport's
    sticky offset starts inside its padding), leaving a band of scrolling text
    above the header. The header carries the top space itself. */
@@ -354,19 +406,35 @@ section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
    centring it in a wide empty pane pulled the eye off the tree */
 section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
   align-items: flex-start; padding-top: 20px; }
-section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
+section.pane div.pane-empty .pane-empty-head { display: flex; gap: 8px 16px; align-items: baseline;
+  justify-content: space-between; flex-wrap: wrap; width: 100%; margin: 0 0 6px; }
+section.pane div.pane-empty h1 { margin: 0; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
-section.pane div.pane-empty p.hint { margin-top: 8px; color: #4d4d4d; font-size: 13px; line-height: 1.6; }
+section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 /* the only way out of an empty filter: a plain link is 15px tall */
 section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
-/* the opening screen's offer: the first files, as a plain row of links */
-section.pane div.pane-empty ul.starts { list-style: none; margin: 12px 0 0; padding: 0;
-  display: flex; flex-wrap: wrap; gap: 6px 10px; }
-section.pane div.pane-empty ul.starts li { margin: 0; }
-section.pane div.pane-empty ul.starts a { display: inline-block; padding: 4px 10px;
-  border: 1px solid #eaeaea; border-radius: 999px; background: #fafafa;
-  color: #171717; font: 12px/1.4 ${PAGE_MONO}; }
-section.pane div.pane-empty ul.starts a:hover { background: #eef1f4; text-decoration: none; }
+/* the opening screen lists this level like ls -l: name, type, size, modified */
+section.pane table.listing { margin: 16px 0 0; width: 100%; max-width: 56rem;
+  border-collapse: collapse; font: 14px/1.4 ${PAGE_FONT}; }
+section.pane table.listing th, section.pane table.listing td
+  { border: 0; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0;
+    text-align: left; vertical-align: baseline; }
+section.pane table.listing th { color: var(--muted); font: 500 12px/1.5 ${PAGE_FONT};
+  border-bottom: 1px solid var(--line-strong); }
+section.pane table.listing tr, section.pane table.listing tr:nth-child(2n) { background: none; }
+section.pane table.listing td.name { overflow-wrap: anywhere; min-width: 0; }
+section.pane table.listing td.name a { font-weight: 500; text-decoration: none; }
+section.pane table.listing td.name a:hover { text-decoration: underline; }
+section.pane table.listing td.name .folder { font-weight: 500; }
+section.pane table.listing td.type, section.pane table.listing td.size,
+section.pane table.listing td.modified { color: var(--muted); font: 12px/1.5 ${PAGE_MONO};
+  white-space: nowrap; font-variant-numeric: tabular-nums; }
+section.pane table.listing th.size, section.pane table.listing td.size { text-align: right; }
+@media (max-width: 640px) {
+  section.pane table.listing { font-size: 13px; }
+  section.pane table.listing th:nth-child(2), section.pane table.listing td.type { display: none; }
+  section.pane table.listing th, section.pane table.listing td { padding-right: 6px; }
+}
 /* keys are for keyboards: the same sentence in two voices, one shown */
 section.pane .touch { display: none; }
 @media (max-width: 900px) {
@@ -375,9 +443,9 @@ section.pane .touch { display: none; }
 }
 /* a ?file= value this directory cannot show: say so instead of an empty pane */
 section.pane div.pane-notice { max-width: 560px; margin: 24px 0 0; padding: 14px 18px;
-  border: 1px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
+  border: 1px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
 section.pane div.pane-notice p { margin: 0; font-size: 15px; }
-section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: #4d3c05; }
+section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: var(--notice-text); }
 section.pane.frame { display: flex; flex-direction: column; padding: 0; height: 100dvh; }
 section.pane.frame > * { max-width: none; }
 section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
@@ -386,20 +454,20 @@ section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; w
    file name 120px to the left. */
 /* the document inside keeps the whole width, the rule under the header spans it
    too, and only the heading text sits on the column */
-section.pane.frame { border-bottom: 1px solid #eaeaea; }
+section.pane.frame { border-bottom: 1px solid var(--line); }
 section.pane.frame header.pane-head { margin: 0; max-width: none;
   padding: 20px clamp(16px, 3vw, 28px) 12px; }
 /* margin auto, not 0: the block's centring must apply here too, or pictures and
    players sit 100px left of every heading on a wide screen */
 section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: #fafafa;
-  border: 1px solid #eaeaea; border-radius: 6px; }
+  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; }
 section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 /* A player is an artifact like a picture, so it gets the same stage: a bordered
    card on the column's left edge, sized to what it holds. Media is inline by
    default, which is why it used to sit 100px off the page's axis. */
-section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid #eaeaea;
-  border-radius: 6px; background: #fafafa; }
+section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface); }
 /* a sound is a player, not a stage: the card stops at the player's width
    instead of stretching across the column (fit-content collapses, because the
    player inside asks for 100% of it) */
@@ -411,34 +479,45 @@ section.pane figure.pane-media audio { display: block; width: 100%; max-width: 3
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
   max-width: none; margin: 0 0 18px;
-  font: 600 15px/1.5 ${PAGE_MONO}; word-break: break-all; }
-/* the file is the loudest thing in this row: the two actions are quiet text */
+  font: 400 13px/1.5 ${PAGE_FONT}; word-break: break-word; }
+/* the file is the loudest thing in this row: the actions are quiet text */
 section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
-/* The path reads as a location plus a name, so a deep file still says where it
-   is without every segment shouting at the same weight. */
-section.pane .pane-file { display: flex; gap: 4px 10px; align-items: baseline;
-  flex-wrap: wrap; min-width: 0; }
-section.pane .pane-dir { color: #4d4d4d; font-weight: 400; }
-section.pane .pane-meta { color: #4d4d4d; font-weight: 400; font-size: 12px;
+/* The path is context above the filename, set in the mono face a path belongs to. */
+section.pane .pane-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+section.pane .pane-dir { color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; overflow-wrap: anywhere; }
+section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px;
   white-space: nowrap; }
 /* a document's h1 sits inside the 38rem prose column while its tables use the
    56rem one: an underline under the h1 alone reads as a line that stopped
    halfway across the page, so the heading keeps only its weight. Scoped to the
    document body, so a pane's own headings keep whatever rule they are given. */
 section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
-section.pane .pane-title { margin: 0; padding: 0; border: 0; font: inherit; color: #171717;
+section.pane .pane-heading { display: flex; gap: 4px 10px; align-items: baseline;
+  flex-wrap: wrap; min-width: 0; }
+section.pane .pane-title { margin: 0; padding: 0; border: 0;
+  font: 450 24px/32px ${PAGE_FONT}; letter-spacing: -0.04em; color: var(--text);
   word-break: normal; overflow-wrap: anywhere; }
+/* the document's own first heading stepped down from h1: keep it below the title */
+section.pane > div > h2 { font-size: 20px; line-height: 1.3; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
-section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: baseline;
-  font-weight: 400; white-space: nowrap; }
+section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
+  flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
+section.pane .theme-switch { display: inline-flex; align-items: center;
+  border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+section.pane .theme-switch button { font: inherit; padding: 4px 8px;
+  border: 0; background: none; color: var(--muted); cursor: pointer; }
+section.pane .theme-switch button + button { border-left: 1px solid var(--line); }
+section.pane .theme-switch button[aria-pressed="true"] { background: var(--selection);
+  color: var(--text); }
+section.pane .theme-switch button:hover { color: var(--text); }
 /* the tools are text, but a mouse still needs a box it can hit: a link's
    line box is 18px, so the padding carries it to 24 */
 section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
-  border: 0; background: none; color: #171717; cursor: pointer; }
+  border: 0; background: none; color: var(--text); cursor: pointer; }
 section.pane header.pane-head .pane-tools a { padding-block: 4px; }
 /* the shelf's own help button folds with the shelf; this one is for a phone */
 section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
-  color: #171717; font: inherit; padding: 5px 10px; cursor: pointer; }
+  color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
 @media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
 section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 /* 900, not 720: below that a fixed 280px column leaves the document under 400px
@@ -449,7 +528,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
      file is open (the script does it before the first paint), so the file gets
      the screen and one tap brings the tree back. */
   div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  aside.tree { border-right: 0; border-bottom: 1px solid #eaeaea; position: static; }
+  aside.tree { border-right: 0; border-bottom: 1px solid var(--line); position: static; }
   section.pane.frame { height: auto; }
   section.pane.frame iframe.pane-frame { min-height: 70vh; }
   /* the pane keeps its own horizontal padding at 0 for the frame, so the header
@@ -491,26 +570,44 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane div.pane-empty { min-height: 0; padding-block: 28px 0; justify-content: flex-start; }
 }
 /* A thumb is not a mouse: the controls a phone shows get targets a thumb can
-   hit, without changing what they look like. */
+   hit without changing what they look like. Every control is at least 44px in
+   both directions; inline prose links keep their line box. */
 @media (pointer: coarse), (max-width: 900px) {
-  section.pane header.pane-head button.copy { padding: 11px 12px; }
-  section.pane header.pane-head .pane-tools a { padding: 11px 4px; }
-  section.pane header.pane-head .help-inline { padding: 11px 12px; }
-  nav.crumbs .fold, nav.crumbs .help { padding: 11px 12px; }
-  aside.tree .tree-handle { padding: 12px; }
-  section.pane div.pane-empty ul.starts a { padding: 9px 12px; }
-  section.pane .pane-dir { padding-block: 6px; }
+  section.pane header.pane-head button.copy,
+  section.pane header.pane-head .pane-tools a,
+  section.pane header.pane-head .help-inline,
+  section.pane .theme-switch button,
+  nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
+  aside.tree .tree-handle,
+  section.pane .pane-dir,
+  section.pane table.listing td.name a,
+  section.pane table.listing td.name .folder,
+  section.pane div.pane-empty p.hint a,
+  section.pane div.pane-notice p.hint a,
+  aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
+  .help-sheet button {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; min-width: 44px;
+  }
+  section.pane header.pane-head button.copy { padding: 0 12px; }
+  section.pane header.pane-head .pane-tools a { padding: 0 6px; }
+  section.pane header.pane-head .help-inline { padding: 0 12px; }
+  nav.crumbs .fold, nav.crumbs .help { padding: 0 12px; }
+  aside.tree .tree-handle { padding: 0 12px; }
+  section.pane table.listing td { padding-block: 0; }
+  aside.tree p.tree-nomatch button, aside.tree p.tree-retry button { padding: 0 12px; }
+  section.pane details > summary { min-height: 44px; display: flex; align-items: center; }
 }
-p.empty { color: #4d4d4d; }
+p.empty { color: var(--muted); }
 /* code and text viewer: two pre columns, both never wrapping, so a number
    stays beside its line however far the code scrolls */
 div.code { display: grid; grid-template-columns: max-content max-content;
-  align-items: start; overflow: auto; border: 1px solid #eaeaea;
-  border-radius: 6px; background: #fafafa; }
+  align-items: start; overflow: auto; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface); }
 div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
   padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
 div.code pre.gutter { position: sticky; left: 0; z-index: 1; order: -1; padding: 12px 10px 12px 14px;
-  text-align: right; color: #6a737d; background: #fafafa; border-right: 1px solid #eaeaea;
+  text-align: right; color: var(--token-comment); background: var(--surface); border-right: 1px solid var(--line);
   user-select: none; }
 div.code pre.source { padding: 12px 16px 12px 14px; }
 div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
@@ -518,30 +615,30 @@ div.code code { background: none; padding: 0; border-radius: 0; font-size: inher
    scrolls inside the table instead of pushing the page sideways */
 div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
 div.table table { margin: 0; }
-div.table th { position: sticky; top: 0; z-index: 1; background: #fafafa; text-align: left; }
+div.table th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; }
 div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
-p.note { color: #4d4d4d; font-size: 14px; }
+p.note { color: var(--muted); font-size: 14px; }
 /* "This file is empty" is a state, not a sentence that failed to render: a
    dashed placeholder says the emptiness is the answer. */
-section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed #eaeaea;
-  border-radius: 8px; background: #fafafa; color: #4d4d4d; font-size: 14px; }
+section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
-  padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
-  color: #171717; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
+  color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
 /* On the split page the banner is a row of the layout, above the tree and the
    pane, so it can never cover the sticky file header and it shows for a pdf
    like it does for anything else. */
 body.split #openx-banner { position: static; z-index: auto; flex: none;
-  border: 0; border-bottom: 1px solid #d4a72c; border-radius: 0; box-shadow: none; }
+  border: 0; border-bottom: 1px solid var(--notice-line); border-radius: 0; box-shadow: none; }
 /* The file's name travels with the reader: a long document scrolled halfway
    still says which file it is. The hairline is what the content sliding under
    it needs; a shadow there reads as a smudge across the page. */
 /* The file name sits on the column's left margin, over the paragraph it names. */
 body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
-  padding: 22px 0 12px; background: #fff; border-bottom: 1px solid #eaeaea; }
+  padding: 22px 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
 @media (max-width: 900px) {
   /* With the shelf above it, a sticky header either collides with the folded
      bar or eats a tenth of a phone screen for one line: the bar carries the
@@ -549,37 +646,37 @@ body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 
   body.split section.pane:not(.frame) > header.pane-head { position: static; }
   section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
 }
-#openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
-  border-radius: 6px; background: #fff; color: #171717; cursor: pointer; }
-#openx-banner button:hover { background: #fffdf0; }
+#openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
+  border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+#openx-banner button:hover { background: var(--notice-hover); }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
 figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
-  padding: 24px; min-height: 60vh; background: #fafafa; border: 1px solid #eaeaea;
+  padding: 24px; min-height: 60vh; background: var(--surface); border: 1px solid var(--line);
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-p.svg-note { margin: 12px 0 0; color: #4d4d4d; font-size: 13px; }
+p.svg-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
 /* notebook: one block per cell, its outputs framed so a long one stays bounded.
    The cell classes are prefixed so they cannot collide with the code viewer. */
 div.cell { margin: 0 0 20px; }
 /* One cell is one box: the code it ran on top, what it printed below, under a
    hairline. Two identical boxes made a result look like another cell. */
-div.cell.cell-code { border: 1px solid #eaeaea; border-radius: 6px; overflow: hidden; }
-div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: #fafafa; }
-div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid #eaeaea;
-  border-radius: 0; background: #fff; }
-div.cell details { border-top: 1px solid #eaeaea; padding: 6px 14px; background: #fff;
+div.cell.cell-code { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: var(--surface); }
+div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid var(--line);
+  border-radius: 0; background: var(--bg); }
+div.cell details { border-top: 1px solid var(--line); padding: 6px 14px; background: var(--bg);
   max-width: none; }
 div.cell details > summary { cursor: pointer; }
-div.cell pre.output.stream.stderr, div.cell pre.output.error { color: #a40e26; }
-div.cell pre.output.error { background: #fff5f5; border-color: #f0c0c4; }
-div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid #eaeaea;
+div.cell pre.output.stream.stderr, div.cell pre.output.error { color: var(--error-text); }
+div.cell pre.output.error { background: var(--error-bg); border-color: var(--error-line); }
+div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid var(--line);
   border-radius: 6px; overflow: auto; }
-div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid #eaeaea;
+div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid var(--line);
   border-radius: 6px; }
 div.cell details.fold { margin: 8px 0 0; }
-div.cell details.fold > summary { color: #4d4d4d; font-size: 13px; cursor: pointer; }
-div.cell details.fold > summary:hover { color: #171717; }
+div.cell details.fold > summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+div.cell details.fold > summary:hover { color: var(--text); }
 `;
 
 export interface PageCspOptions {
@@ -947,6 +1044,15 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
+/**
+ * Reads the saved Light/Auto/Dark choice before the body paints, so the first
+ * frame already has the right colors; with no script the CSS media query
+ * still follows the system.
+ */
+function themeBoot(): string {
+  return `(function(){var K="openx-theme",R=document.documentElement;function read(){try{var v=localStorage.getItem(K);return v==="light"||v==="dark"?v:"auto";}catch(e){return "auto";}}window.__openxReadTheme=read;R.setAttribute("data-theme",read());addEventListener("storage",function(e){if(e.key!==K)return;R.setAttribute("data-theme",read());if(window.__openxThemeChange)window.__openxThemeChange();});})();`;
+}
+
 export function generatedPageParts({
   title,
   nonce,
@@ -965,7 +1071,7 @@ export function generatedPageParts({
     // The inline script comes before the deferred bundles: the nonce and the
     // durable 'self' in script-src authorise this order. The change-stream and
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
-    nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
+    nonce ? `<script nonce="${escapeHtml(nonce)}">${themeBoot()}${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
     `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>`,
   ].join("");

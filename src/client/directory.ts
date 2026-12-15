@@ -85,7 +85,34 @@ function boot(data: TreeData): void {
   // What the tree knows about, for the "no matches" line: the first paint's
   // paths plus every folder the reader has opened.
   const known = new Set(data.paths);
-  const noMatch = document.querySelector<HTMLElement>(".tree-nomatch");
+  // Status lines live outside the React island: created here so hydration and
+  // later shelf re-renders never overwrite them.
+  const makeStatus = (className: string, textClassName: string, retryClassName: string, text: string) => {
+    const line = document.createElement("p");
+    line.className = className;
+    line.setAttribute("role", "status");
+    line.hidden = true;
+    const span = document.createElement("span");
+    span.className = textClassName;
+    span.textContent = text;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = retryClassName;
+    button.textContent = "Retry";
+    button.hidden = true;
+    line.append(span, button);
+    return { line, span, button };
+  };
+  const noMatchStatus = makeStatus("tree-nomatch", "tree-nomatch-text", "tree-nomatch-retry", "No files match.");
+  const retryStatus = makeStatus("tree-retry", "tree-retry-text", "tree-retry-button", "Couldn't open the folder.");
+  retryStatus.button.hidden = false;
+  if (treeHost !== null) {
+    treeHost.insertAdjacentElement("afterend", retryStatus.line);
+    treeHost.insertAdjacentElement("afterend", noMatchStatus.line);
+  }
+  const { line: folderRetry, span: folderRetryText, button: folderRetryButton } = retryStatus;
+  const { line: noMatch, span: noMatchText, button: noMatchRetry } = noMatchStatus;
+  let failedDirectory: string | null = null;
   let findTimer: ReturnType<typeof setTimeout> | undefined;
   // Which query owns the list: a slow answer for an older one must not land on
   // top of the one the reader typed since.
@@ -131,15 +158,18 @@ function boot(data: TreeData): void {
     // on screen and contradict its own message, so the list steps aside.
     // `pending` says the daemon is still looking below this level: the line
     // then reports the search instead of a dead end the reader did not reach.
-    const show = (hit: boolean, pending = false): void => {
-      if (noMatch !== null) {
-        noMatch.hidden = hit;
-        noMatch.toggleAttribute("data-pending", !hit && pending);
-        if (!hit) {
-          noMatch.textContent = pending
-            ? `Looking further down for “${value}”…`
+    const show = (hit: boolean, pending = false, failed = false): void => {
+      noMatch.hidden = hit;
+      noMatch.toggleAttribute("data-pending", !hit && pending);
+      if (!hit) {
+        noMatchText.textContent = pending
+          ? `Looking further down for “${value}”…`
+          : failed
+            ? `Couldn't search further for “${value}”.`
             : `No files match “${value}”.`;
-        }
+        noMatchRetry.hidden = !failed;
+      } else {
+        noMatchRetry.hidden = true;
       }
       // Only the rows are hidden: the filter box itself must survive a query
       // that found nothing, or the reader cannot edit or clear it.
@@ -186,7 +216,7 @@ function boot(data: TreeData): void {
           show(page.paths.length > 0);
         })
         .catch(() => {
-          if (ticket === findSequence) show(false);
+          if (ticket === findSequence) show(false, false, true);
         });
     }, 180);
   };
@@ -235,23 +265,50 @@ function boot(data: TreeData): void {
       window.location.assign(urlFor(file));
     },
   });
-  model.loadOnExpand(async (directory, { signal }) => {
+  const loader = model.loadOnExpand(async (directory, { signal }) => {
     const trail = data.dir === "" ? "" : data.dir + "/";
-    const response = await fetch(`/__tree/${data.entry}/${trail}${segment(directory)}`, { signal });
-    if (!response.ok) throw new Error(`listing failed with ${response.status}`);
-    // The daemon answers with the directory's own children; the model wants
-    // every path from the tree's root down.
-    const page = (await response.json()) as ChildPage;
-    for (const path of page.paths) known.add(directory + path);
-    // Restored folders arrive after the first paint; the chosen row only
-    // exists once they are in, so the reveal runs again after each load.
-    if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
-    return {
-      paths: page.paths.map((path) => directory + path),
-      unloadedDirectories: page.unloadedDirectories.map((path) => directory + path),
-    };
+    try {
+      const response = await fetch(`/__tree/${data.entry}/${trail}${segment(directory)}`, { signal });
+      if (!response.ok) throw new Error(`listing failed with ${response.status}`);
+      // The daemon answers with the directory's own children; the model wants
+      // every path from the tree's root down.
+      const page = (await response.json()) as ChildPage;
+      for (const path of page.paths) known.add(directory + path);
+      // Restored folders arrive after the first paint; the chosen row only
+      // exists once they are in, so the reveal runs again after each load.
+      if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
+      failedDirectory = null;
+      folderRetry.hidden = true;
+      return {
+        paths: page.paths.map((path) => directory + path),
+        unloadedDirectories: page.unloadedDirectories.map((path) => directory + path),
+      };
+    } catch (error) {
+      if (!signal.aborted) {
+        failedDirectory = directory;
+        folderRetryText.textContent = `Couldn't open ${directory.replace(/\/$/, "")}.`;
+        folderRetry.hidden = false;
+      }
+      throw error;
+    }
   });
-  model.hydrate({ fileTreeContainer: host });
+  folderRetryButton.addEventListener("click", () => {
+    if (failedDirectory === null) return;
+    const target = failedDirectory;
+    failedDirectory = null;
+    folderRetry.hidden = true;
+    loader.retry(target);
+  });
+  noMatchRetry.addEventListener("click", () => {
+    if (activeQuery !== "") applySearch(activeQuery);
+  });
+  // Preact hydration keeps the SSR row height; on a coarse pointer the model
+  // asks for 44px rows, so mount fresh to apply the larger touch target.
+  if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) {
+    model.render({ fileTreeContainer: host });
+  } else {
+    model.hydrate({ fileTreeContainer: host });
+  }
   // A link can carry a filter: apply the state the server already rendered, so
   // a query that matched nothing is not left looking like a broken filter. The
   // field keeps the query but not the focus: a page that opens into a text box
@@ -307,8 +364,8 @@ function boot(data: TreeData): void {
     });
   }
 
-  // Escape ends the filter; the cursor goes back to the tree, so the arrow keys
-  // the footer promises work again without another Tab.
+  // Escape ends the filter wherever the focus is; the cursor goes back to the
+  // tree, so the arrow keys the footer promises work again without another Tab.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     // Escape during a composition cancels the candidate, not the filter.
@@ -320,8 +377,15 @@ function boot(data: TreeData): void {
       return (node as HTMLElement)?.getAttribute?.("data-slot") === "dialog-content";
     });
     if (inDialog) return;
+    const hasQuery = activeQuery !== "" || new URL(window.location.href).searchParams.has("q");
+    if (hasQuery) {
+      if (model.isSearchOpen()) model.closeSearch();
+      applySearch("");
+    }
     requestAnimationFrame(() => {
-      const row = host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]');
+      const row =
+        host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ??
+        host.shadowRoot?.querySelector<HTMLElement>('[role="treeitem"]');
       if (row !== null && row !== undefined) row.focus();
     });
   });
@@ -438,5 +502,14 @@ function boot(data: TreeData): void {
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) {
   mountAside(data.aside, data.paths, data.query);
-  boot(data);
+  // Boot after the shelf has hydrated, so the tree starts from the committed
+  // DOM and the status lines it adds are ours alone.
+  let booted = false;
+  const start = (): void => {
+    if (booted) return;
+    booted = true;
+    boot(data);
+  };
+  window.addEventListener("openx-aside-ready", start, { once: true });
+  if ((window as unknown as { __openxAsideReady?: boolean }).__openxAsideReady === true) start();
 }

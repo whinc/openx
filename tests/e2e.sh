@@ -2025,8 +2025,9 @@ esac
 
 # markdown: the trim, the token styles and the two head bits the page owns
 p_md_headers=$(req -D - -o "$tmp/p-md.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md" | tr -d '\r')
-grep -q '#d73a49' "$tmp/p-md.html" && pass "github light token css" || bad "github light token css"
-grep -q 'color-scheme: light' "$tmp/p-md.html" && pass "light only, no dark mode" || bad "light only, no dark mode"
+grep -q -- '--token-keyword: #b31d28' "$tmp/p-md.html" && pass "light and dark token variables" || bad "light and dark token variables"
+grep -q 'prefers-color-scheme: dark' "$tmp/p-md.html" && pass "implicit dark mode follows the system" || bad "implicit dark mode follows the system"
+grep -q 'openx-theme' "$tmp/p-md.html" && pass "generated pages boot the saved theme" || bad "generated pages boot the saved theme"
 grep -q 'pre > code.language-mermaid' "$tmp/p-md.html" && pass "md mermaid mount selector" || bad "md mermaid mount selector"
 printf '%s' "$p_md_headers" | grep -qi "img-src 'self' data: https: http:" && pass "md diagram icon csp" || bad "md diagram icon csp" "$(printf '%s' "$p_md_headers" | grep -i content-security-policy)"
 printf '%s' "$p_md_headers" | grep -qi '^content-disposition: inline' && pass "md inline" || bad "md inline"
@@ -2106,6 +2107,9 @@ for p_name in notes.md index.html doc.pdf; do
   printf '%s' "$p_list" | grep -qF "data-item-path=\"$p_name\"" && pass "listing has $p_name" || bad "listing has $p_name"
 done
 printf '%s' "$p_list" | grep -qF 'data-item-path="sub/"' && pass "listing has sub/" || bad "listing has sub/"
+printf '%s' "$p_list" | grep -q '<table class="listing">' && pass "the opening listing is an ls-style table" || bad "the opening listing is an ls-style table"
+printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing has name, type, size and modified columns" || bad "the opening listing has name, type, size and modified columns"
+printf '%s' "$p_list" | grep -q '<span class="folder">sub/</span>' && pass "folders in the opening listing are unlinked" || bad "folders in the opening listing are unlinked"
 p_id=$(printf '%s' "$p_dir_path" | sed -n 's|.*/d/\([0-9a-z]*\)/|\1|p')
 p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
 printf '%s' "$p_pane" | grep -q 'href="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
@@ -2116,7 +2120,9 @@ printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice"
 # deciding the element; and the lazy listing the tree expands with
 p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
 printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
-printf '%s' "$p_chosen" | grep -q '<h1>Parity</h1>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
+printf '%s' "$p_chosen" | grep -q '<h2>Parity</h2>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
+printf '%s' "$p_chosen" | grep -q 'class="theme-switch" role="group" aria-label="Theme"' && pass "the pane carries the three-way theme switch" || bad "the pane carries the three-way theme switch"
+printf '%s' "$p_chosen" | grep -q 'data-theme-mode="dark"' && pass "the theme switch offers auto, light and dark" || bad "the theme switch offers auto, light and dark"
 p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
 printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"
 printf '%s' "$p_nested" | grep -q 'aria-expanded="true"' && pass "the chosen file directory is open" || bad "the chosen file directory is open"
