@@ -19,3 +19,22 @@ Every page is built on ui-sdk (`@ui-sdk/core`, `@ui-sdk/react`): use its parts f
 Exception: a complex file tree stays on `@pierre/trees` (the directory page's left tree). ui-sdk has no virtualized lazy-loading tree for that job.
 
 How it looks follows `DESIGN.md` (the Vercel brand guidelines): Geist type, monochrome palette, one 4px rhythm, radius 6 for controls and 8 for surfaces.
+
+## Bun
+
+Default to Bun instead of Node.js:
+
+- `bun <file>` over `node <file>` / `ts-node <file>`; `bun test` over jest/vitest; `bun check` over `tsc --noEmit`; `bun build` over webpack/esbuild; `bun install` / `bun run <script>` over npm/yarn/pnpm; `bunx <package>` over `npx`.
+- Bun loads `.env` itself, so no dotenv.
+
+Built-ins over packages: `Bun.serve()` (WebSockets, HTTPS, routes) over express; `bun:sqlite` over better-sqlite3; `Bun.redis` over ioredis; `Bun.sql` over pg/postgres.js; `WebSocket` over ws; `Bun.file` over `node:fs` readFile/writeFile; `Bun.$` over execa.
+
+### Testing and type checking
+
+`bun test` runs tests. `bun check` type checks the project: it reads `tsconfig.json` and reports the same errors as `tsc`; `bun check src/index.ts` checks one file and what it imports. `bun --check src/index.ts`, `bun test --check` and `bun build --check` type check first and do nothing else on error.
+
+### Frontend
+
+Use HTML imports with `Bun.serve()`, not vite. HTML files can import `.tsx`, `.jsx`, `.js` directly (bundler transpiles/bundles them) and `<link>` tags can point to stylesheets (CSS bundler bundles them). React, CSS and Tailwind work out of the box. Dev server: `bun --hot ./index.ts`.
+
+Bun API docs live in `node_modules/bun-types/docs/**.mdx`.
