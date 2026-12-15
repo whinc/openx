@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { markdownChunks, markdownTitle } from "../src/page.ts";
-import { collect } from "../src/stream.ts";
+import { collect, textLines } from "../src/stream.ts";
 import { codeViewStream, csvViewStream, notebookViewStream } from "../src/viewers.ts";
 
 let root = "";
@@ -55,6 +55,30 @@ describe("codeViewStream", () => {
     expect(html).toContain('<span class="token keyword">const</span>');
     expect(html).toContain('<pre class="gutter" aria-hidden="true">1</pre>');
     expect(html.length).toBeGreaterThan(long.length);
+  });
+
+  test("a chunk boundary never splits a surrogate pair", async () => {
+    const line = "a".repeat(2047) + "😀" + "b".repeat(10);
+    const file = put("emoji.txt", line + "\n");
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    let decoded = "";
+    for await (const chunk of codeViewStream(file, "emoji.txt")) {
+      decoded += decoder.decode(encoder.encode(chunk));
+    }
+    expect(decoded).toContain("😀");
+    expect(decoded).not.toContain("\uFFFD");
+  });
+});
+
+describe("textLines", () => {
+  test("a limited line is split into bounded pieces", async () => {
+    const chunks = (async function* () {
+      yield "a".repeat(25);
+    })();
+    const lines: string[] = [];
+    for await (const line of textLines(chunks, 10)) lines.push(line);
+    expect(lines).toEqual(["aaaaaaaaaa", "aaaaaaaaaa", "aaaaa"]);
   });
 });
 
@@ -119,6 +143,20 @@ describe("notebookViewStream", () => {
       "This notebook has no cells.",
     );
   });
+
+  test("an empty cells array with whitespace is still an empty notebook", async () => {
+    expect(await collect(notebookViewStream(put("pretty.ipynb", '{\n  "cells": []\n}')))).toContain(
+      "This notebook has no cells.",
+    );
+  });
+
+  test("a notebook with only a blank cell is not called empty", async () => {
+    const html = await collect(
+      notebookViewStream(put("blank-cell.ipynb", '{"cells":[{"cell_type":"markdown","source":""}]}')),
+    );
+    expect(html).not.toContain("This notebook has no cells.");
+    expect(html).not.toContain("This notebook could not be read.");
+  });
 });
 
 describe("markdownChunks", () => {
@@ -163,5 +201,15 @@ describe("markdownChunks", () => {
     expect(html).toContain("<li>a</li>");
     expect(html.replace(/<[^>]+>/g, "")).toContain("let y = 2");
     expect(html).toContain("<th>a</th>");
+  });
+
+  test("an unclosed frontmatter marker leaves the heading as the title", async () => {
+    const file = put("unclosed.md", "---\n# Heading\n");
+    expect(await markdownTitle(file, "unclosed.md")).toBe("Heading");
+  });
+
+  test("a heading past the title scan limit falls back to the file name", async () => {
+    const file = put("late.md", ("word ".repeat(2000) + "\n").repeat(30) + "# Late Heading\n");
+    expect(await markdownTitle(file, "late.md")).toBe("late.md");
   });
 });

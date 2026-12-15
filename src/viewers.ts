@@ -8,7 +8,7 @@ import { escapeHtml } from "./html.ts";
 import { generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
-import { textChunks, textLines } from "./stream.ts";
+import { safeCut, textChunks } from "./stream.ts";
 
 /**
  * Bytes of source one Prism call sees. Prism's TypeScript grammar goes
@@ -72,30 +72,57 @@ function codeBody(source: string, name: string): string {
 export async function* codeViewStream(file: string, name: string): AsyncGenerator<string> {
   const language = codeLanguage(name);
   const className = language ? ` class="language-${escapeHtml(language)}"` : "";
-  let lineCount = 0;
+  let newlines = 0;
+  let hasText = false;
   let buffer = "";
+  let delayed = "";
+  let pendingCR = false;
   let opened = false;
-  for await (const line of textLines(textChunks(file))) {
-    lineCount++;
-    const piece = (lineCount === 1 ? "" : "\n") + line;
-    buffer += piece;
-    if (buffer.length >= STREAM_CHUNK) {
-      while (buffer.length >= STREAM_CHUNK) {
-        const newline = buffer.lastIndexOf("\n", STREAM_CHUNK);
-        const cut = newline > STREAM_CHUNK / 2 ? newline + 1 : STREAM_CHUNK;
-        if (!opened) {
-          opened = true;
-          yield '<div class="code"><pre class="source"><code' + className + ">";
-        }
-        yield highlight(buffer.slice(0, cut), language);
-        buffer = buffer.slice(cut);
+  const output: string[] = [];
+  const pushChunks = (): void => {
+    while (buffer.length >= STREAM_CHUNK) {
+      const newline = buffer.lastIndexOf("\n", STREAM_CHUNK);
+      const cut = safeCut(buffer, newline > STREAM_CHUNK / 2 ? newline + 1 : STREAM_CHUNK);
+      if (!opened) {
+        opened = true;
+        output.push('<div class="code"><pre class="source"><code' + className + ">");
       }
+      output.push(highlight(buffer.slice(0, cut), language));
+      buffer = buffer.slice(cut);
     }
+  };
+  const feed = (text: string): void => {
+    if (text === "") return;
+    hasText = true;
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+      newlines++;
+    }
+    // Keep one character back so a trailing newline is not emitted before EOF.
+    const combined = delayed + text;
+    delayed = combined.slice(-1);
+    buffer += combined.slice(0, -1);
+    pushChunks();
+  };
+  for await (const chunk of textChunks(file)) {
+    let text = (pendingCR ? "\r" : "") + chunk;
+    pendingCR = false;
+    if (text.endsWith("\r")) {
+      pendingCR = true;
+      text = text.slice(0, -1);
+    }
+    feed(text.replace(/\r\n?/g, "\n"));
+    for (const piece of output.splice(0)) yield piece;
   }
-  if (lineCount === 0) {
+  if (pendingCR) feed("\n");
+  for (const piece of output.splice(0)) yield piece;
+  if (!hasText) {
     yield '<p class="empty">This file is empty.</p>';
     return;
   }
+  if (delayed !== "\n" && delayed !== "") buffer += delayed;
+  pushChunks();
+  for (const piece of output.splice(0)) yield piece;
+  const lineCount = delayed === "\n" ? newlines : newlines + 1;
   if (!opened) {
     opened = true;
     yield '<div class="code"><pre class="source"><code' + className + ">";
@@ -724,6 +751,14 @@ class JsonReader {
     this.chunks = chunks;
   }
 
+  async close(): Promise<void> {
+    try {
+      await this.chunks.return(undefined);
+    } catch {
+      // the stream may already be finished or errored
+    }
+  }
+
   private async refill(): Promise<boolean> {
     if (this.pos > 0) {
       this.buffer = this.buffer.slice(this.pos);
@@ -1038,42 +1073,47 @@ async function scanNotebook(file: string): Promise<NotebookScan> {
     return { valid: true, metadata, cells };
   } catch {
     return { valid: false, metadata: undefined, cells: "none" };
+  } finally {
+    await reader.close();
   }
 }
 
 /** Second pass: emit each cell as soon as its JSON value is complete. */
 async function* notebookCells(file: string, language: string): AsyncGenerator<string> {
   const reader = new JsonReader(textChunks(file));
-  await reader.skipWs();
-  await reader.expect("{");
-  await reader.skipWs();
-  if ((await reader.peek()) === "}") return;
-  while (true) {
-    const key = await reader.readString();
-    await reader.expect(":");
-    if (key === "cells") {
-      await reader.expect("[");
-      await reader.skipWs();
-      if ((await reader.peek()) === "]") {
-        reader.advance();
-      } else {
-        while (true) {
-          const cell = (await reader.readValue()) as NotebookCell;
-          const html = renderCell(cell, language);
-          if (html !== "") yield html;
-          await reader.skipWs();
-          const next = await reader.advance();
-          if (next === "]") break;
-          if (next !== ",") throw new Error("invalid json");
-        }
-      }
-    } else {
-      await reader.skipValue();
-    }
+  try {
     await reader.skipWs();
-    const next = await reader.advance();
-    if (next === "}") return;
-    if (next !== ",") throw new Error("invalid json");
+    await reader.expect("{");
+    await reader.skipWs();
+    if ((await reader.peek()) === "}") return;
+    while (true) {
+      const key = await reader.readString();
+      await reader.expect(":");
+      if (key === "cells") {
+        await reader.expect("[");
+        await reader.skipWs();
+        if ((await reader.peek()) === "]") {
+          await reader.advance();
+        } else {
+          while (true) {
+            const cell = (await reader.readValue()) as NotebookCell;
+            yield renderCell(cell, language);
+            await reader.skipWs();
+            const next = await reader.advance();
+            if (next === "]") break;
+            if (next !== ",") throw new Error("invalid json");
+          }
+        }
+      } else {
+        await reader.skipValue();
+      }
+      await reader.skipWs();
+      const next = await reader.advance();
+      if (next === "}") return;
+      if (next !== ",") throw new Error("invalid json");
+    }
+  } finally {
+    await reader.close();
   }
 }
 
@@ -1089,7 +1129,7 @@ export async function* notebookViewStream(file: string): AsyncGenerator<string> 
   try {
     for await (const cell of notebookCells(file, language)) {
       count++;
-      yield cell;
+      if (cell !== "") yield cell;
     }
   } catch {
     yield '<p class="empty">This notebook could not be read.</p>';

@@ -5,28 +5,70 @@
 /** Where a streamed pane's chunks go inside the directory page's markup. */
 export const PANE_STREAM_MARKER = "<!--openx:pane-stream-->";
 
+/** Move a slice boundary past a low surrogate so a split never orphans a pair. */
+export function safeCut(text: string, cut: number): number {
+  if (cut <= 0 || cut >= text.length) return cut;
+  const before = text.charCodeAt(cut - 1);
+  const after = text.charCodeAt(cut);
+  const high = before >= 0xd800 && before <= 0xdbff;
+  const low = after >= 0xdc00 && after <= 0xdfff;
+  return high && low ? cut + 1 : cut;
+}
+
 /** Readable chunks of a file's decoded text, never more than one read ahead. */
 export async function* textChunks(file: string): AsyncGenerator<string> {
   const reader = Bun.file(file).stream().getReader();
   const decoder = new TextDecoder();
+  let finished = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        finished = true;
+        break;
+      }
       const text = decoder.decode(value, { stream: true });
       if (text !== "") yield text;
     }
     const tail = decoder.decode();
     if (tail !== "") yield tail;
   } finally {
+    if (!finished) {
+      try {
+        await reader.cancel();
+      } catch {
+        // the stream may already be errored or closed
+      }
+    }
     reader.releaseLock();
   }
 }
 
-/** Lines from text chunks: CRLF becomes LF, the last line needs no newline. */
-export async function* textLines(chunks: AsyncIterable<string>): AsyncGenerator<string> {
+/**
+ * Lines from text chunks: CRLF becomes LF, the last line needs no newline.
+ * With a limit, a longer line is split into bounded pieces instead of being
+ * buffered whole (a split may land mid-token; see safeCut for surrogate pairs).
+ */
+export async function* textLines(chunks: AsyncIterable<string>, limit = Infinity): AsyncGenerator<string> {
   let buffer = "";
   let pendingCR = false;
+  function* drain(): Generator<string> {
+    while (true) {
+      const cut = buffer.indexOf("\n");
+      if (cut !== -1) {
+        yield buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 1);
+        continue;
+      }
+      if (buffer.length > limit) {
+        const at = safeCut(buffer, limit);
+        yield buffer.slice(0, at);
+        buffer = buffer.slice(at);
+        continue;
+      }
+      return;
+    }
+  }
   for await (const chunk of chunks) {
     let text = (pendingCR ? "\r" : "") + chunk;
     pendingCR = false;
@@ -36,23 +78,11 @@ export async function* textLines(chunks: AsyncIterable<string>): AsyncGenerator<
     }
     text = text.replace(/\r\n?/g, "\n");
     buffer += text;
-    let cut = buffer.indexOf("\n");
-    while (cut !== -1) {
-      yield buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 1);
-      cut = buffer.indexOf("\n");
-    }
+    yield* drain();
   }
   if (pendingCR) buffer += "\n";
-  if (buffer !== "") {
-    let cut = buffer.indexOf("\n");
-    while (cut !== -1) {
-      yield buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 1);
-      cut = buffer.indexOf("\n");
-    }
-    if (buffer !== "") yield buffer;
-  }
+  yield* drain();
+  if (buffer !== "") yield buffer;
 }
 
 /** A chunked HTML response. The stream pulls on demand, so a slow client

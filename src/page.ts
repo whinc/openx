@@ -1162,12 +1162,15 @@ export function markdownBoot(): string {
 }
 
 /** A line reader with push-back, shared by the Markdown title and body passes. */
+const STREAM_LIMIT = 256 * 1024;
+const FRONTMATTER_LIMIT = 64 * 1024;
+
 class LineReader {
   private readonly lines: AsyncGenerator<string>;
   private readonly queue: string[] = [];
 
   constructor(chunks: AsyncIterable<string>) {
-    this.lines = textLines(chunks);
+    this.lines = textLines(chunks, STREAM_LIMIT);
   }
 
   push(lines: string[]): void {
@@ -1179,6 +1182,14 @@ class LineReader {
     const next = await this.lines.next();
     return next.done ? null : next.value;
   }
+
+  async close(): Promise<void> {
+    try {
+      await this.lines.return(undefined);
+    } catch {
+      // the stream may already be finished or errored
+    }
+  }
 }
 
 function frontmatterOpen(line: string): boolean {
@@ -1189,36 +1200,66 @@ function frontmatterMarker(line: string): string {
   return line.replace(/[ \t]+$/, "");
 }
 
+function headingIn(line: string): string | null {
+  const heading = /^ {0,3}#[ \t]+(.+)$/.exec(line);
+  return heading ? heading[1]!.trim() : null;
+}
+
 /**
- * The page title still comes from the first heading, but only through a
- * bounded line scan: the body is read a second time and streamed.
+ * The page title comes from the first ATX heading, scanned within a bounded
+ * prefix of the document; the body is read a second time and streamed.
  */
 export async function markdownTitle(file: string, fallback: string): Promise<string> {
   const reader = new LineReader(textChunks(file));
-  const first = await reader.next();
-  if (first === null) return fallback;
-  let start = first;
-  if (frontmatterOpen(first)) {
-    const marker = frontmatterMarker(first);
-    while (true) {
-      const line = await reader.next();
-      if (line === null) break;
-      if (frontmatterMarker(line) === marker) {
-        const after = await reader.next();
-        start = after ?? "";
-        break;
+  try {
+    let scanned = 0;
+    const first = await reader.next();
+    if (first === null) return fallback;
+    let start = first;
+    if (frontmatterOpen(first)) {
+      const marker = frontmatterMarker(first);
+      const collected = [first];
+      let size = first.length;
+      let found = false;
+      while (size < FRONTMATTER_LIMIT) {
+        const line = await reader.next();
+        if (line === null) break;
+        collected.push(line);
+        size += line.length + 1;
+        if (frontmatterMarker(line) === marker) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        scanned = size;
+        start = (await reader.next()) ?? "";
+      } else {
+        // An unclosed marker is body text, not frontmatter.
+        for (const line of collected) {
+          scanned += line.length + 1;
+          if (scanned > STREAM_LIMIT) return fallback;
+          const heading = headingIn(line);
+          if (heading !== null) return heading;
+        }
+        start = "";
       }
     }
-  }
-  if (start !== "") {
-    const heading = /^ {0,3}#[ \t]+(.+)$/.exec(start);
-    if (heading) return heading[1]!.trim();
-  }
-  while (true) {
-    const line = await reader.next();
-    if (line === null) return fallback;
-    const heading = /^ {0,3}#[ \t]+(.+)$/.exec(line);
-    if (heading) return heading[1]!.trim();
+    if (start !== "") {
+      scanned += start.length + 1;
+      const heading = headingIn(start);
+      if (heading !== null) return heading;
+    }
+    while (true) {
+      if (scanned > STREAM_LIMIT) return fallback;
+      const line = await reader.next();
+      if (line === null) return fallback;
+      scanned += line.length + 1;
+      const heading = headingIn(line);
+      if (heading !== null) return heading;
+    }
+  } finally {
+    await reader.close();
   }
 }
 
@@ -1234,101 +1275,105 @@ export async function* markdownChunks(
   transform?: (html: string) => string,
 ): AsyncGenerator<string> {
   const reader = new LineReader(textChunks(file));
-  const first = await reader.next();
-  if (first === null) return;
-  if (frontmatterOpen(first)) {
-    const marker = frontmatterMarker(first);
-    const collected = [first];
-    let size = first.length;
-    let found = false;
-    while (size < 64 * 1024) {
-      const line = await reader.next();
-      if (line === null) break;
-      collected.push(line);
-      size += line.length + 1;
-      if (frontmatterMarker(line) === marker) {
-        found = true;
-        break;
-      }
-    }
-    if (found) {
-      const language = marker === "+++" ? "toml" : "yaml";
-      const block = collected.join("\n");
-      const pre = `<pre><code class="language-${language}">${highlight(block, language)}</code></pre>`;
-      yield transform ? transform(pre) : pre;
-    } else {
-      reader.push(collected);
-    }
-  } else {
-    reader.push([first]);
-  }
-
-  const render = (lines: string[]): string => {
-    const html = highlightFences(
-      sanitizeHtml(Bun.markdown.html(lines.join("\n"), { noHtmlBlocks: true, noHtmlSpans: true })),
-    );
-    return transform ? transform(html) : html;
-  };
-  let block: string[] = [];
-  let blockSize = 0;
-  // A block is flushed at 256 KiB even without a blank line, and an open fence
-  // is closed and reopened so a huge paragraph or code block cannot sit in memory
-  // until EOF.
-  const BLOCK_LIMIT = 256 * 1024;
-  const take = (): string => {
-    const html = render(block);
-    block = [];
-    blockSize = 0;
-    return html;
-  };
-  let fence: { char: string; length: number; opening: string } | null = null;
-  while (true) {
-    const line = await reader.next();
-    if (line === null) break;
-    const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence !== null) {
-      const open = fence;
-      if (block.length === 0) {
-        block.push(open.opening);
-        blockSize = open.opening.length + 1;
-      }
-      block.push(line);
-      blockSize += line.length + 1;
-      const closed =
-        fenceLine !== null &&
-        fenceLine[1]![0] === open.char &&
-        fenceLine[1]!.length >= open.length &&
-        fenceLine[2]!.trim() === "";
-      if (closed) fence = null;
-      if (blockSize >= BLOCK_LIMIT) {
-        if (closed) {
-          yield take();
-        } else {
-          yield render([...block, open.char.repeat(open.length)]);
-          block = [];
-          blockSize = 0;
+  try {
+    const first = await reader.next();
+    if (first === null) return;
+    if (frontmatterOpen(first)) {
+      const marker = frontmatterMarker(first);
+      const collected = [first];
+      let size = first.length;
+      let found = false;
+      while (size < FRONTMATTER_LIMIT) {
+        const line = await reader.next();
+        if (line === null) break;
+        collected.push(line);
+        size += line.length + 1;
+        if (frontmatterMarker(line) === marker) {
+          found = true;
+          break;
         }
       }
-      continue;
+      if (found) {
+        const language = marker === "+++" ? "toml" : "yaml";
+        const block = collected.join("\n");
+        const pre = `<pre><code class="language-${language}">${highlight(block, language)}</code></pre>`;
+        yield transform ? transform(pre) : pre;
+      } else {
+        reader.push(collected);
+      }
+    } else {
+      reader.push([first]);
     }
-    if (fenceLine !== null) {
-      fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
+
+    const render = (lines: string[]): string => {
+      const html = highlightFences(
+        sanitizeHtml(Bun.markdown.html(lines.join("\n"), { noHtmlBlocks: true, noHtmlSpans: true })),
+      );
+      return transform ? transform(html) : html;
+    };
+    let block: string[] = [];
+    let blockSize = 0;
+    // A block is flushed at 256 KiB even without a blank line, and an open fence
+    // is closed and reopened so a huge paragraph or code block cannot sit in memory
+    // until EOF.
+    const BLOCK_LIMIT = STREAM_LIMIT;
+    const take = (): string => {
+      const html = render(block);
+      block = [];
+      blockSize = 0;
+      return html;
+    };
+    let fence: { char: string; length: number; opening: string } | null = null;
+    while (true) {
+      const line = await reader.next();
+      if (line === null) break;
+      const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence !== null) {
+        const open = fence;
+        if (block.length === 0) {
+          block.push(open.opening);
+          blockSize = open.opening.length + 1;
+        }
+        block.push(line);
+        blockSize += line.length + 1;
+        const closed =
+          fenceLine !== null &&
+          fenceLine[1]![0] === open.char &&
+          fenceLine[1]!.length >= open.length &&
+          fenceLine[2]!.trim() === "";
+        if (closed) fence = null;
+        if (blockSize >= BLOCK_LIMIT) {
+          if (closed) {
+            yield take();
+          } else {
+            yield render([...block, open.char.repeat(open.length)]);
+            block = [];
+            blockSize = 0;
+          }
+        }
+        continue;
+      }
+      if (fenceLine !== null) {
+        fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
+        block.push(line);
+        blockSize += line.length + 1;
+        continue;
+      }
+      if (line.trim() === "") {
+        if (block.length > 0) yield take();
+        continue;
+      }
+      if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
+        yield take();
+      }
       block.push(line);
       blockSize += line.length + 1;
-      continue;
+      if (blockSize >= BLOCK_LIMIT) yield take();
     }
-    if (line.trim() === "") {
-      if (block.length > 0) yield take();
-      continue;
-    }
-    if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
-      yield take();
-    }
-    block.push(line);
-    blockSize += line.length + 1;
-    if (blockSize >= BLOCK_LIMIT) yield take();
+    if (block.length > 0) yield take();
+  } finally {
+    await reader.close();
   }
-  if (block.length > 0) yield take();
 }
 
 /** The standalone Markdown page, with its body streamed from disk. */
