@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { comparePaths } from "../src/tree-options.ts";
+import { comparePaths, treeSurface } from "../src/tree-options.ts";
 import { directoryPage } from "../src/ui/directory.tsx";
 
 const ID = "3x7kq9ab";
@@ -172,7 +172,7 @@ describe("directoryPage", () => {
     expect(table).not.toContain("f100.txt");
   });
 
-  test("the pane carries the three-way theme switch and the page boots saved mode", () => {
+  test("the three-way theme switch sits at the foot of the tree and boots saved mode", () => {
     put("a.txt");
     const html = directoryPage({
       id: ID,
@@ -181,12 +181,40 @@ describe("directoryPage", () => {
       pane: { name: "a.txt", path: "a.txt", url: "a.txt", meta: "File · 0 B", kind: "note", content: "No preview." },
       nonce: "n1",
     })!;
-    expect(html).toContain('class="theme-switch" role="group" aria-label="Theme"');
-    expect(html).toContain('data-theme-mode="auto" aria-pressed="true"');
-    expect(html).toContain('data-theme-mode="light" aria-pressed="false"');
-    expect(html).toContain('data-theme-mode="dark" aria-pressed="false"');
+    const aside = html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
+    const pane = html.slice(html.indexOf('<section class="pane'), html.indexOf("</section>"));
+    expect(aside).toContain('class="theme-switch" role="group" aria-label="Theme"');
+    expect(aside).toContain('data-theme-mode="auto" aria-pressed="true"');
+    expect(aside).toContain('data-theme-mode="light" aria-pressed="false"');
+    expect(aside).toContain('data-theme-mode="dark" aria-pressed="false"');
+    expect(aside).not.toContain('class="tree-note"');
+    expect(pane).not.toContain('class="theme-switch"');
     expect(html).toContain('openx-theme');
     expect(html).toContain('data-theme');
+  });
+
+  test("the opening screen leaves the theme switch to the tree footer", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    const aside = html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
+    const pane = html.slice(html.indexOf('<section class="pane'), html.indexOf("</section>"));
+    expect(aside).toContain('class="theme-switch"');
+    expect(pane).not.toContain('class="theme-switch"');
+  });
+
+  test("the tree's shadow colors come from the page theme variables", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    const start = html.indexOf(".tree-host file-tree-container {");
+    expect(start).toBeGreaterThan(-1);
+    const rule = html.slice(start, html.indexOf("}", start));
+    expect(rule).toContain("color-scheme: inherit");
+    expect(rule).toContain("--trees-bg: var(--surface)");
+    expect(rule).toContain("--trees-fg: var(--text)");
+    expect(rule).toContain("--trees-fg-muted: var(--muted)");
+    expect(rule).toContain("--trees-input-bg: var(--bg)");
+    expect(rule).toContain("--trees-border-color: var(--line)");
+    expect(treeSurface().unsafeCSS).toContain("input::placeholder { color: var(--muted); opacity: 1; }");
   });
 
   test("the page boots the change stream for the whole subtree", () => {

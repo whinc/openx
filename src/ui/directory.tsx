@@ -133,23 +133,6 @@ function copyScript(token?: string): string {
 });`;
 }
 
-/** The three-way theme control, shared by the pane header and the opening screen. */
-function ThemeSwitch(): ReactElement {
-  return (
-    <span className="theme-switch" role="group" aria-label="Theme">
-      <button type="button" data-theme-mode="auto" aria-pressed="true">
-        Auto
-      </button>
-      <button type="button" data-theme-mode="light" aria-pressed="false">
-        Light
-      </button>
-      <button type="button" data-theme-mode="dark" aria-pressed="false">
-        Dark
-      </button>
-    </span>
-  );
-}
-
 /** Wires the Light/Auto/Dark buttons to localStorage; the head script already applied it. */
 function themeScript(): string {
   return `addEventListener("DOMContentLoaded", function () {
@@ -282,12 +265,9 @@ function Pane({
   if (pane === null) {
     return (
       <div className="pane-empty">
-        <div className="pane-empty-head">
-          {/* The folder is the subject of the page, so it is the headline; the
-              state is the sentence under it. */}
-          <h1>{folder}</h1>
-          <ThemeSwitch />
-        </div>
+        {/* The folder is the subject of the page, so it is the headline; the
+            state is the sentence under it. */}
+        <h1>{folder}</h1>
         {/* Both states are rendered, and the filter box switches between them:
             the pane used to keep the sentence the server painted, so a live
             query left it counting files the tree no longer showed. */}
@@ -380,7 +360,6 @@ function Pane({
           </div>
         </div>
         <span className="pane-tools">
-          <ThemeSwitch />
           <button type="button" className="copy" aria-live="polite">
             Copy link
           </button>

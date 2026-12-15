@@ -346,8 +346,8 @@ nav.crumbs .prompt { margin-right: 5px; }
 nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: var(--muted); }
 nav.crumbs .prompt { color: var(--text); font-weight: 600; }
-aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
-  color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
+aside.tree .tree-theme { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--hover);
@@ -379,9 +379,14 @@ aside.tree .tree-fallback a { color: var(--text); }
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
 .tree-host file-tree-container { flex: 1; min-height: 0;
+  /* the tree's own stylesheet uses light-dark(), which reads the host's
+     color-scheme; inherit so an explicit page theme pins it too */
+  color-scheme: inherit;
   /* the selected row is a quiet neutral fill, not a black box: the focus ring
      is only for a row the reader has moved onto without choosing it (1px grey),
      and an open file never wears a second outline around its selection */
+  --trees-bg: var(--surface); --trees-fg: var(--text); --trees-fg-muted: var(--muted);
+  --trees-input-bg: var(--bg); --trees-border-color: var(--line);
   --trees-selected-bg: var(--selection); --trees-selected-fg: var(--text);
   --trees-bg-muted: var(--surface-2); --trees-focus-ring-color-override: var(--focus);
   --trees-selected-focused-border-color-override: transparent;
@@ -406,9 +411,7 @@ section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
    centring it in a wide empty pane pulled the eye off the tree */
 section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
   align-items: flex-start; padding-top: 20px; }
-section.pane div.pane-empty .pane-empty-head { display: flex; gap: 8px 16px; align-items: baseline;
-  justify-content: space-between; flex-wrap: wrap; width: 100%; margin: 0 0 6px; }
-section.pane div.pane-empty h1 { margin: 0; font-size: 21px; border: 0; padding: 0; }
+section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 /* the only way out of an empty filter: a plain link is 15px tall */
@@ -502,14 +505,14 @@ section.pane > div > h2 { font-size: 20px; line-height: 1.3; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
   flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
-section.pane .theme-switch { display: inline-flex; align-items: center;
+aside.tree .theme-switch { display: inline-flex; align-items: center;
   border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-section.pane .theme-switch button { font: inherit; padding: 4px 8px;
+aside.tree .theme-switch button { font: 12px/1.5 ${PAGE_FONT}; padding: 4px 8px;
   border: 0; background: none; color: var(--muted); cursor: pointer; }
-section.pane .theme-switch button + button { border-left: 1px solid var(--line); }
-section.pane .theme-switch button[aria-pressed="true"] { background: var(--selection);
+aside.tree .theme-switch button + button { border-left: 1px solid var(--line); }
+aside.tree .theme-switch button[aria-pressed="true"] { background: var(--selection);
   color: var(--text); }
-section.pane .theme-switch button:hover { color: var(--text); }
+aside.tree .theme-switch button:hover { color: var(--text); }
 /* the tools are text, but a mouse still needs a box it can hit: a link's
    line box is 18px, so the padding carries it to 24 */
 section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
@@ -534,7 +537,6 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   /* the pane keeps its own horizontal padding at 0 for the frame, so the header
      takes the inset instead of sitting flush with the screen edge */
   section.pane.frame header.pane-head { padding-inline: 16px; }
-  aside.tree p.tree-note { display: none; }
   /* the folded bar above names the file; repeating it as an h1 44px lower costs
      a row of screen for nothing. It stays in the document, so the pane keeps
      its accessible name. */
@@ -576,7 +578,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane header.pane-head button.copy,
   section.pane header.pane-head .pane-tools a,
   section.pane header.pane-head .help-inline,
-  section.pane .theme-switch button,
+  aside.tree .theme-switch button,
   nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
   aside.tree .tree-handle,
   section.pane .pane-dir,

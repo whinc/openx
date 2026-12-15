@@ -2121,7 +2121,12 @@ printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice"
 p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
 printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
 printf '%s' "$p_chosen" | grep -q '<h2>Parity</h2>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
-printf '%s' "$p_chosen" | grep -q 'class="theme-switch" role="group" aria-label="Theme"' && pass "the pane carries the three-way theme switch" || bad "the pane carries the three-way theme switch"
+printf '%s' "$p_chosen" | grep -q 'class="theme-switch" role="group" aria-label="Theme"' && pass "the tree carries the three-way theme switch" || bad "the tree carries the three-way theme switch"
+if printf '%s' "$p_chosen" | grep -q 'class="tree-note"'; then
+  bad "the theme switch replaced the shortcut note" "tree-note still present"
+else
+  pass "the theme switch replaced the shortcut note"
+fi
 printf '%s' "$p_chosen" | grep -q 'data-theme-mode="dark"' && pass "the theme switch offers auto, light and dark" || bad "the theme switch offers auto, light and dark"
 p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
 printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"

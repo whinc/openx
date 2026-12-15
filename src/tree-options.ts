@@ -71,8 +71,8 @@ export function treeSurface(): {
       // keep their shape and lose their hue.
       '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
       // the library's placeholder is #9b9b9e, 2.6:1 on the field's own grey:
-      // the one hint the filter has was nearly invisible
-      'input::placeholder { color: #656d76; opacity: 1; }' +
+      // the one hint the filter has was nearly invisible, and it must follow the theme
+      'input::placeholder { color: var(--muted); opacity: 1; }' +
       // the filter is the one tap target the library owns; thumbs need it taller
       '@media (pointer: coarse) { input { min-height: 44px; } }',
     // It matches folders too, so "files" would be a promise the list cannot keep.
