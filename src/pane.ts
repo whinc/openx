@@ -2,14 +2,24 @@
 // pages already use, or the file itself where only the browser can draw it
 // (an image, a video, a pdf, a served html).
 
-import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { markdownView } from "./page.ts";
+import { hasCjk } from "./html.ts";
+import { markdownBoot, markdownChunks } from "./page.ts";
 import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
-import { codeView, csvView, notebookView, svgView } from "./viewers.ts";
+import { PANE_STREAM_MARKER } from "./stream.ts";
+import { codeViewStream, csvViewStream, notebookViewStream, svgView } from "./viewers.ts";
 
-/** The cap every rendered page shares: past it the file is not read. */
-export const PANE_INPUT_LIMIT = 4 * 1024 * 1024;
+export { PANE_STREAM_MARKER } from "./stream.ts";
+
+/** A server-rendered pane whose body is streamed from the file at response time. */
+export interface PaneStream {
+  kind: "markdown" | "code" | "csv" | "notebook";
+  file: string;
+  name: string;
+  /** The file's URL relative to the page, for resolving relative links. */
+  url: string;
+  delimiter?: string;
+}
 
 export interface PaneView {
   /** The basename, for alt text and the frame's title. */
@@ -21,8 +31,12 @@ export interface PaneView {
   /** The file's URL relative to the page: the header links it, media load it. */
   url: string;
   kind: "html" | "image" | "video" | "audio" | "frame" | "note";
-  /** Markup for "html", a URL for the media kinds, a sentence for "note". */
+  /** Markup for a static "html" pane, a URL for the media kinds, a sentence for "note". */
   content: string;
+  /** Set when the markup is streamed at response time; content is then the placeholder. */
+  stream?: PaneStream;
+  /** True when the file opens with Chinese text; a streamed pane has no body to sniff. */
+  cjk?: boolean;
   /** True when the markup brings its own heading, so the pane adds none. */
   heading?: boolean;
   /** The inline boot the markup needs; the page adds the change stream to it. */
@@ -42,10 +56,6 @@ export interface PaneInput {
   size: number;
   /** The first 8 KiB, supplied only when the type is empty or octet-stream. */
   sample?: Uint8Array;
-}
-
-function text(file: string): string {
-  return readFileSync(file, "utf8");
 }
 
 /** Names a reader recognises; a grammar the viewer already names beats a MIME string. */
@@ -95,27 +105,6 @@ export function describe(file: string, type: string, size: number): string {
 }
 
 /**
- * What a terminal dump or an executable looks like once decoded as utf8: NUL
- * bytes, C0 controls, and ANSI colour sequences. Highlighting it produces a
- * screen of noise, so the pane says what it is instead.
- */
-function unreadable(source: string): boolean {
-  const head = source.slice(0, 8192);
-  if (head.includes("\u0000")) return true;
-  let controls = 0;
-  for (let index = 0; index < head.length; index++) {
-    const code = head.charCodeAt(index);
-    if (code < 9 || (code > 13 && code < 32)) controls++;
-  }
-  return controls > head.length / 20;
-}
-
-/** SGR colour codes out of a text file, so a captured log still reads. */
-function plainText(source: string): string {
-  return source.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
-}
-
-/**
  * A nested document's relative links are written against its own URL, but the
  * pane renders them under the page's: every relative `href`/`src` gets the
  * file's directory in front. A scheme, an anchor or a root-relative path is
@@ -141,34 +130,29 @@ function relativeTo(html: string, url: string): string {
 export function paneFor({ file, path, url, type, size, sample }: PaneInput): PaneView {
   const name = basename(file);
   const head = { name, path, url, meta: describe(file, type, size) };
-  if (size > PANE_INPUT_LIMIT) {
-    return { ...head, kind: "note", content: `${name} is larger than 4 MiB and is not previewed here.` };
-  }
+  const cjk = sample !== undefined && hasCjk(new TextDecoder().decode(sample));
+  const streamed = (stream: PaneStream, extra: Partial<PaneView> = {}): PaneView => ({
+    ...head,
+    kind: "html",
+    content: PANE_STREAM_MARKER,
+    stream,
+    ...(cjk ? { cjk: true } : {}),
+    ...extra,
+  });
   if (isMarkdownPath(file)) {
-    const view = markdownView({ source: text(file), name });
-    return {
-      ...head,
-      kind: "html",
-      content: relativeTo(view.html, url),
-      heading: true,
-      script: view.script,
-      assets: view.assets,
-    };
+    return streamed(
+      { kind: "markdown", file, name, url },
+      { heading: true, script: markdownBoot(), assets: ["pele.js"] },
+    );
   }
   const decision = decide({ type, navigation: true, path: file, sample });
   switch (decision.renderer) {
-    case "code": {
-      const source = text(file);
-      if (unreadable(source)) {
-        return { ...head, kind: "note", content: `${name} is not text, so there is nothing to show here.` };
-      }
-      // A captured log carries colour codes; they would render as garbage.
-      return { ...head, kind: "html", content: codeView(plainText(source), name).html };
-    }
+    case "code":
+      return streamed({ kind: "code", file, name, url });
     case "csv":
-      return { ...head, kind: "html", content: csvView(text(file), /\.tsv$/i.test(file) ? "\t" : ",").html };
+      return streamed({ kind: "csv", file, name, url, delimiter: /\.tsv$/i.test(file) ? "\t" : "," });
     case "notebook":
-      return { ...head, kind: "html", content: notebookView(text(file)).html };
+      return streamed({ kind: "notebook", file, name, url });
     case "svg":
       // The svg is referenced as an image, exactly as its own page does it.
       return { ...head, kind: "html", content: svgView(url, name).html };
@@ -183,4 +167,22 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
     return { ...head, kind: "frame", content: url };
   }
   return { ...head, kind: "note", content: "This file has no preview here; open it to get the file." };
+}
+
+/** The pane body streamed from disk, with relative Markdown links resolved. */
+export async function* paneStreamChunks(stream: PaneStream): AsyncGenerator<string> {
+  switch (stream.kind) {
+    case "markdown":
+      yield* markdownChunks(stream.file, (html) => relativeTo(html, stream.url));
+      break;
+    case "code":
+      yield* codeViewStream(stream.file, stream.name);
+      break;
+    case "csv":
+      yield* csvViewStream(stream.file, stream.delimiter ?? ",");
+      break;
+    case "notebook":
+      yield* notebookViewStream(stream.file);
+      break;
+  }
 }

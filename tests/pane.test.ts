@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PANE_INPUT_LIMIT, paneFor } from "../src/pane.ts";
+import { paneFor, paneStreamChunks, type PaneView } from "../src/pane.ts";
+import { collect } from "../src/stream.ts";
 import { treePath } from "../src/tree.ts";
 
 let root = "";
@@ -26,7 +27,7 @@ afterAll(() => {
   rmSync(out, { recursive: true, force: true });
 });
 
-function pane(file: string, type: string, size?: number, url = file) {
+function pane(file: string, type: string, size?: number, url = file): PaneView {
   return paneFor({
     file: join(root, file),
     path: file,
@@ -36,21 +37,25 @@ function pane(file: string, type: string, size?: number, url = file) {
   });
 }
 
+async function content(view: PaneView): Promise<string> {
+  return view.stream === undefined ? view.content : collect(paneStreamChunks(view.stream));
+}
+
 describe("paneFor", () => {
-  test("markdown is the document's own markup, with its diagram boot", () => {
+  test("markdown is the document's own markup, with its diagram boot", async () => {
     const view = pane("note.md", "text/plain");
     expect(view.kind).toBe("html");
-    expect(view.content).toContain("<h1>Title</h1>");
+    expect(await content(view)).toContain("<h1>Title</h1>");
     expect(view.script).toContain("pele");
     expect(view.assets).toEqual(["pele.js"]);
   });
 
-  test("a nested document's relative links are resolved against its own directory", () => {
+  test("a nested document's relative links are resolved against its own directory", async () => {
     writeFileSync(
       join(root, "links.md"),
       "# Links\n\n[other](other.md) ![pic](pic.png) [top](#top) [abs](/root) [web](https://x.test/)\n",
     );
-    const html = pane("links.md", "text/plain", undefined, "docs/links.md").content;
+    const html = await content(pane("links.md", "text/plain", undefined, "docs/links.md"));
     expect(html).toContain('href="docs/other.md"');
     expect(html).toContain('src="docs/pic.png"');
     expect(html).toContain('href="#top"');
@@ -58,17 +63,19 @@ describe("paneFor", () => {
     expect(html).toContain('href="https://x.test/"');
   });
 
-  test("a source file is the text viewer's markup", () => {
+  test("a source file is the text viewer's markup", async () => {
     const view = pane("app.ts", "application/x-typescript");
     expect(view.kind).toBe("html");
-    expect(view.content).toContain('class="code"');
-    expect(view.content).toContain("language-typescript");
+    const html = await content(view);
+    expect(html).toContain('class="code"');
+    expect(html).toContain("language-typescript");
   });
 
-  test("a tsv is a table with tabs as separators", () => {
+  test("a tsv is a table with tabs as separators", async () => {
     const view = pane("data.tsv", "text/tab-separated-values");
-    expect(view.content).toContain("<th>a</th>");
-    expect(view.content).toContain("<td>2</td>");
+    const html = await content(view);
+    expect(html).toContain("<th>a</th>");
+    expect(html).toContain("<td>2</td>");
   });
 
   test("an svg is referenced as an image, never inlined", () => {
@@ -95,10 +102,28 @@ describe("paneFor", () => {
     expect(view.content).toContain("no preview");
   });
 
-  test("a file past the render limit is not read", () => {
-    const view = pane("note.md", "text/markdown", PANE_INPUT_LIMIT + 1);
-    expect(view.kind).toBe("note");
-    expect(view.content).toContain("larger than 4 MiB");
+  test("a Chinese document marks the pane for a Chinese page", () => {
+    const view = paneFor({
+      file: join(root, "note.md"),
+      path: "note.md",
+      url: "note.md",
+      type: "text/markdown",
+      size: 20,
+      sample: new TextEncoder().encode("# 标题\n"),
+    });
+    expect(view.cjk).toBe(true);
+  });
+
+  test("size never turns a previewable type away", async () => {
+    const huge = 10 * 1024 * 1024 * 1024;
+    const video = pane("blob", "video/mp4", huge);
+    expect(video.kind).toBe("video");
+    expect(video.content).toBe("blob");
+
+    const markdown = pane("note.md", "text/markdown", huge);
+    expect(markdown.kind).toBe("html");
+    expect(markdown.stream?.kind).toBe("markdown");
+    expect(await content(markdown)).toContain("<h1>Title</h1>");
   });
 });
 

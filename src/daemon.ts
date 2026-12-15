@@ -22,16 +22,17 @@ import {
   contentDisposition,
   FILE_CSP,
   landingPage,
-  markdownPage,
+  markdownPageStream,
   pageCsp,
   type LandingKind,
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
-import { paneFor } from "./pane.ts";
+import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
-import { codePage, csvPage, notebookPage, svgPage } from "./viewers.ts";
+import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
+import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
   readPersistedState,
@@ -128,19 +129,6 @@ interface State {
 }
 
 const SAMPLE_BYTES = 8192;
-/**
- * Every generated page is read and rendered on the request path, so the whole
- * document is in memory and the event loop is blocked while it renders. Past
- * this size the file is served as plain text instead, which streams.
- */
-const RENDER_INPUT_LIMIT = 4 * 1024 * 1024;
-/**
- * The document has a cap of its own, because rendering can multiply: a 3.9 MB
- * source file highlights into tens of megabytes of spans, which is neither
- * worth sending nor worth building. Past this size the page is not sent and the
- * URL falls back to the same plain-text response as the input cap.
- */
-const PAGE_HTML_LIMIT = 8 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
@@ -456,7 +444,7 @@ function serveResource(
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, stat.size);
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name);
 
   const reported = Bun.file(file).type || "";
   const decision: Decision = navigation
@@ -473,14 +461,14 @@ function serveResource(
   // expect; one case per renderer is the whole routing seam.
   switch (decision.renderer) {
     case "code":
-      return serveCode(req, headers, entry, file, name, stat.size);
+      return serveCode(req, headers, entry, file, name);
     case "csv":
-      return serveCsv(req, headers, entry, file, name, stat.size);
+      return serveCsv(req, headers, entry, file, name);
     case "svg":
       // The wrapper reads nothing: the browser fetches the image itself.
       return serveSvg(req, headers, entry, file, name);
     case "notebook":
-      return serveNotebook(req, headers, entry, file, name, stat.size);
+      return serveNotebook(req, headers, entry, file, name);
   }
 
   headers.set("Content-Type", decision.type);
@@ -548,12 +536,19 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, t
     token,
   });
   if (html === null) return miss(req, "not-found", 404);
-  return serveGenerated(req, headers, {
-    html,
-    nonce,
-    images: pane?.kind === "html",
-    frame: pane?.kind === "frame",
-  });
+  const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
+  if (pane?.stream === undefined) return serveGenerated(req, headers, page, html);
+  const marker = html.indexOf(PANE_STREAM_MARKER);
+  if (marker === -1) return serveGenerated(req, headers, page, html);
+  const before = html.slice(0, marker);
+  const after = html.slice(marker + PANE_STREAM_MARKER.length);
+  const stream = pane.stream;
+  async function* body(): AsyncGenerator<string> {
+    yield before;
+    yield* paneStreamChunks(stream);
+    yield after;
+  }
+  return serveGenerated(req, headers, page, body());
 }
 
 /**
@@ -587,7 +582,7 @@ function paneForFile(dir: string, file: string): PaneView {
     url: encodePath(path),
     type: reported,
     size: statSync(file).size,
-    sample: needsSample(reported) ? readSample(file) : undefined,
+    sample: readSample(file),
   });
 }
 
@@ -632,7 +627,6 @@ function serveTree(req: Request, state: State, pathname: string): Response {
 }
 
 interface GeneratedPage {
-  html: string;
   /** The page's own nonce: its inline script slot is the only script it runs. */
   nonce: string;
   /** Present when the page is a file's: the response then names that file. */
@@ -645,32 +639,46 @@ interface GeneratedPage {
 
 /**
  * The one response shape every generated page has: the page's CSP for its
- * nonce, the length GET and HEAD both report, and a body only on GET. A page
- * past PAGE_HTML_LIMIT is not sent at all; the caller's fallback answers as the
- * URL did before the page existed, which is never an error status.
+ * nonce and a streamed HTML body. Generated pages are chunked (no Content-Length
+ * is known up front); HEAD answers the same headers without buffering a body.
  */
 function serveGenerated(
   req: Request,
   headers: Headers,
   page: GeneratedPage,
-  fallback?: () => Response,
+  body: string | AsyncIterable<string>,
 ): Response {
-  const length = Buffer.byteLength(page.html);
-  if (fallback !== undefined && length > PAGE_HTML_LIMIT) return fallback();
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set(
     "Content-Security-Policy",
     pageCsp({ nonce: page.nonce, images: page.images === true, frame: page.frame === true }),
   );
   if (page.name !== undefined) headers.set("Content-Disposition", contentDisposition(true, page.name));
-  headers.set("Content-Length", String(length));
-  return new Response(isHead(req) ? null : page.html, { status: 200, headers });
+  // A chunked stream carries no Content-Length, so HEAD matches GET's headers
+  // without pulling or rendering the body. Without the header Bun would turn
+  // the empty body into `content-length: 0`.
+  if (isHead(req)) {
+    headers.set("Transfer-Encoding", "chunked");
+    return new Response(null, { status: 200, headers });
+  }
+  const chunks: AsyncIterable<string> =
+    typeof body === "string"
+      ? (async function* () {
+          yield body;
+        })()
+      : body;
+  return streamResponse(chunks, headers);
+}
+
+/** The page's path in the entry, encoded the same way the stream script expects. */
+function documentPath(entry: Entry, file: string): string {
+  return encodePath(relative(entry.root, file).split(sep).join("/"));
 }
 
 /**
  * A Markdown document is rendered into the same generated page shape as the
  * directory page: one nonced inline script slot, the shared generated-page
- * CSP, a known length and a body only on GET.
+ * CSP, and a body streamed from disk.
  */
 function serveMarkdown(
   req: Request,
@@ -678,107 +686,61 @@ function serveMarkdown(
   entry: Entry,
   file: string,
   name: string,
-  size: number,
 ): Response {
-  // A document past the render limit keeps its bytes but loses the rendered
-  // page: reading and parsing it here would stall every other request.
-  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
-  // The stream compares event paths against this one, so it is encoded the
-  // same way the daemon encodes the paths it sends.
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = markdownPage({
-    source: readFileSync(file, "utf8"),
-    name,
-    nonce,
-    id: entry.id,
-    path: encodePath(rel),
-  });
-  return serveGenerated(req, headers, { html, nonce, name, images: true }, () =>
-    servePlain(req, headers, file, name, size),
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name, images: true },
+    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
   );
 }
 
-/**
- * The fallback every renderer uses past its cap: the file's own bytes, typed as
- * text and streamed, which is exactly what the URL returned before the page
- * existed. Never an error status.
- */
-function servePlain(
-  req: Request,
-  headers: Headers,
-  file: string,
-  name: string,
-  size: number,
-): Response {
-  headers.set("Content-Type", "text/plain; charset=utf-8");
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(size));
-  headers.set("Accept-Ranges", "bytes");
-  return new Response(isHead(req) ? null : Bun.file(file), { status: 200, headers });
-}
-
-/**
- * A source or text file as the text viewer's page. The page is generated whole,
- * so it answers HEAD like GET; the page itself says when the file is empty.
- */
+/** A source or text file as the text viewer's page, streamed. */
 function serveCode(
   req: Request,
   headers: Headers,
   entry: Entry,
   file: string,
   name: string,
-  size: number,
 ): Response {
-  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = codePage({
-    source: readFileSync(file, "utf8"),
-    name,
-    nonce,
-    id: entry.id,
-    path: encodePath(rel),
-  });
-  return serveGenerated(req, headers, { html, nonce, name }, () =>
-    servePlain(req, headers, file, name, size),
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
   );
 }
 
-/**
- * A csv or tsv file as a table. The extension picks the separator, so the two
- * share one page; past the cap the file keeps its own bytes, the same fallback
- * every viewer uses.
- */
+/** A csv or tsv file as a table, streamed row by row. */
 function serveCsv(
   req: Request,
   headers: Headers,
   entry: Entry,
   file: string,
   name: string,
-  size: number,
 ): Response {
-  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = csvPage({
-    source: readFileSync(file, "utf8"),
-    name,
-    nonce,
-    delimiter: /\.tsv$/i.test(file) ? "\t" : ",",
-    id: entry.id,
-    path: encodePath(rel),
-  });
-  return serveGenerated(req, headers, { html, nonce, name }, () =>
-    servePlain(req, headers, file, name, size),
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    csvPageStream({
+      file,
+      name,
+      nonce,
+      delimiter: /\.tsv$/i.test(file) ? "\t" : ",",
+      id: entry.id,
+      path: documentPath(entry, file),
+    }),
   );
 }
 
 /**
  * An SVG as the wrapper page. The file is not read at all: the page only names
  * it, and the browser fetches it as an image, so a huge SVG costs this daemon
- * nothing and renders no script. It is the one renderer without a size cap for
- * that reason.
+ * nothing and renders no script.
  */
 function serveSvg(
   req: Request,
@@ -788,15 +750,13 @@ function serveSvg(
   name: string,
 ): Response {
   const nonce = crypto.randomUUID();
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = svgPage({ name, nonce, id: entry.id, path: encodePath(rel) });
-  return serveGenerated(req, headers, { html, nonce, name });
+  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file) });
+  return serveGenerated(req, headers, { nonce, name }, html);
 }
 
 /**
  * A notebook as the notebook page: the stored cells and outputs in the order
- * they were written. Nothing is executed, so this is a read and a render like
- * any other page, with the same cap and the same fallback.
+ * they were written, parsed incrementally cell by cell.
  */
 function serveNotebook(
   req: Request,
@@ -804,20 +764,13 @@ function serveNotebook(
   entry: Entry,
   file: string,
   name: string,
-  size: number,
 ): Response {
-  if (size > RENDER_INPUT_LIMIT) return servePlain(req, headers, file, name, size);
   const nonce = crypto.randomUUID();
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = notebookPage({
-    source: readFileSync(file, "utf8"),
-    name,
-    nonce,
-    id: entry.id,
-    path: encodePath(rel),
-  });
-  return serveGenerated(req, headers, { html, nonce, name }, () =>
-    servePlain(req, headers, file, name, size),
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file) }),
   );
 }
 // --- change streams -------------------------------------------------------

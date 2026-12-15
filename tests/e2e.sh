@@ -240,11 +240,12 @@ case $code_head in
   "200 text/html"*) pass "HEAD on a code page answers the page headers" ;;
   *) bad "HEAD on a code page answers the page headers" "$code_head" ;;
 esac
-code_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$ts_path")
-code_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$ts_path" \
-  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
-[ "$code_head_len" = "$code_get_len" ] && pass "HEAD reports the code page length" \
-  || bad "HEAD reports the code page length" "head=$code_head_len get=$code_get_len"
+code_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$ts_path" | tr -d '\r')
+if printf '%s' "$code_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed code page omits the length" "$code_head_headers"
+else
+  pass "HEAD on a streamed code page omits the length"
+fi
 
 # an extension nothing claims is escaped text with numbers and no grammar
 printf 'plain <b>text</b>\n' >"$tmp/work/sample.zzz"
@@ -278,14 +279,14 @@ esac
 grep -q 'This file is empty.' "$tmp/empty.html" && pass "an empty file says it is empty" \
   || bad "an empty file says it is empty"
 
-# a file past the cap keeps its bytes instead of rendering, and is not an error
+# a file past the old 4 MiB cap still renders as a page, streamed from disk
 head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.txt"
 big_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.txt 2>/dev/null | head -n 1)
 big_path=${big_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_path")
 case $got in
-  "200 text/plain"*) pass "a file past the render limit is served as text" ;;
-  *) bad "a file past the render limit is served as text" "$got" ;;
+  "200 text/html"*) pass "a large text file is rendered as a page" ;;
+  *) bad "a large text file is rendered as a page" "$got" ;;
 esac
 
 # A .sql is reported as application/x-sql, which is not a text/* type, so the
@@ -300,15 +301,14 @@ case $got in
 esac
 
 # A page can be larger than the file it came from, because every token becomes
-# a span. Past the output cap the URL falls back to the file's bytes as text
-# instead of sending the document, and is no error either.
+# a span. It still streams instead of falling back to the raw bytes.
 yes 'const x = 1;' | head -c 3900000 >"$tmp/work/spans.ts"
 spans_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" spans.ts 2>/dev/null | head -n 1)
 spans_path=${spans_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$spans_path")
 case $got in
-  "200 text/plain"*) pass "a page past the output cap is served as text" ;;
-  *) bad "a page past the output cap is served as text" "$got" ;;
+  "200 text/html"*) pass "a large highlighted code page streams without a cap" ;;
+  *) bad "a large highlighted code page streams without a cap" "$got" ;;
 esac
 
 # --- csv and tsv tables ----------------------------------------------------
@@ -346,11 +346,12 @@ case $csv_head in
   "200 text/html"*) pass "HEAD on a csv table answers the page headers" ;;
   *) bad "HEAD on a csv table answers the page headers" "$csv_head" ;;
 esac
-csv_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$csv_path")
-csv_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$csv_path" \
-  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
-[ "$csv_head_len" = "$csv_get_len" ] && pass "HEAD reports the csv table length" \
-  || bad "HEAD reports the csv table length" "head=$csv_head_len get=$csv_get_len"
+csv_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$csv_path" | tr -d '\r')
+if printf '%s' "$csv_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed csv omits the length" "$csv_head_headers"
+else
+  pass "HEAD on a streamed csv omits the length"
+fi
 
 # a tsv shares the page, split on its own separator
 printf 'a\tb\n1\t2\n' >"$tmp/work/sample.tsv"
@@ -360,14 +361,14 @@ req -o "$tmp/tsv.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$tsv_path"
 grep -q '<td>1</td><td>2</td>' "$tmp/tsv.html" && pass "a tsv splits on its tab" \
   || bad "a tsv splits on its tab"
 
-# a csv past the cap keeps its bytes instead of becoming a huge table
+# a large csv becomes a streamed table, not a fallback to text
 head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.csv"
 big_csv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.csv 2>/dev/null | head -n 1)
 big_csv_path=${big_csv_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_csv_path")
 case $got in
-  "200 text/plain"*) pass "a csv past the render limit is served as text" ;;
-  *) bad "a csv past the render limit is served as text" "$got" ;;
+  "200 text/html"*) pass "a large csv is rendered as a table" ;;
+  *) bad "a large csv is rendered as a table" "$got" ;;
 esac
 
 # --- notebook pages -------------------------------------------------------
@@ -427,21 +428,24 @@ case $nb_head in
   "200 text/html"*) pass "HEAD on a notebook answers the page headers" ;;
   *) bad "HEAD on a notebook answers the page headers" "$nb_head" ;;
 esac
-nb_get_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$nb_path")
-nb_head_len=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$nb_path" \
-  | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p')
-[ "$nb_head_len" = "$nb_get_len" ] && pass "HEAD reports the notebook page length" \
-  || bad "HEAD reports the notebook page length" "head=$nb_head_len get=$nb_get_len"
+nb_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$nb_path" | tr -d '\r')
+if printf '%s' "$nb_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed notebook omits the length" "$nb_head_headers"
+else
+  pass "HEAD on a streamed notebook omits the length"
+fi
 
-# a notebook past the cap keeps its bytes instead of rendering, and is no error
+# a large unreadable notebook is still the notebook page, not a text fallback
 head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/huge.ipynb"
 huge_nb_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" huge.ipynb 2>/dev/null | head -n 1)
 huge_nb_path=${huge_nb_url%%\?*}
-got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_nb_path")
+got=$(req -o "$tmp/huge-nb.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_nb_path")
 case $got in
-  "200 text/plain"*) pass "a notebook past the render limit is served as text" ;;
-  *) bad "a notebook past the render limit is served as text" "$got" ;;
+  "200 text/html"*) pass "a large unreadable notebook is still a page" ;;
+  *) bad "a large unreadable notebook is still a page" "$got" ;;
 esac
+grep -q 'This notebook could not be read.' "$tmp/huge-nb.html" && pass "a large unreadable notebook says so" \
+  || bad "a large unreadable notebook says so"
 
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
@@ -486,9 +490,14 @@ case $head_len in
 esac
 head_headers=$(req -I -D - -o /dev/null -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path" | tr -d '\r')
 if printf '%s' "$head_headers" | grep -qi '^content-length: '; then
-  pass "head on markdown reports its length"
+  bad "head on markdown omits the streamed length" "$head_headers"
 else
-  bad "head on markdown reports its length"
+  pass "head on markdown omits the streamed length"
+fi
+if tr -d '\r' <"$tmp/md.headers" | grep -qi '^content-length: '; then
+  bad "a streamed markdown page omits the length"
+else
+  pass "a streamed markdown page omits the length"
 fi
 upper_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" UPPER.MD 2>/dev/null | head -n 1)
 upper_path=$(printf '%s' "$upper_url" | cut -d'?' -f1)
@@ -498,21 +507,20 @@ case $got in
   *) bad "the extension match ignores case" "$got" ;;
 esac
 
-# Rendering reads and parses the whole document on the request path, so a
-# document past the limit keeps its bytes and loses the page.
+# A large document streams its page instead of falling back to its bytes.
 mkdir -p "$tmp/work/huge"
 awk 'BEGIN { for (i = 0; i < 500000; i++) print "- line " i }' >"$tmp/work/huge/big.md"
 huge_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" huge/big.md 2>/dev/null | head -n 1)
 huge_path=${huge_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_path")
 case $got in
-  "200 text/plain"*) pass "a document past the render limit is served as text" ;;
-  *) bad "a document past the render limit is served as text" "$got" ;;
+  "200 text/html"*) pass "a large markdown document is rendered as a page" ;;
+  *) bad "a large markdown document is rendered as a page" "$got" ;;
 esac
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Accept: text/html' "$huge_path")
 case $got in
-  "200 text/plain"*) pass "the same document is text without Sec-Fetch-Dest too" ;;
-  *) bad "the same document is text without Sec-Fetch-Dest too" "$got" ;;
+  "200 text/html"*) pass "the same document is a page with Accept: text/html too" ;;
+  *) bad "the same document is a page with Accept: text/html too" "$got" ;;
 esac
 headers=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r')
 case $headers in
@@ -931,9 +939,11 @@ case $head_code in
 esac
 grep -qi '^location:' "$head_file" && bad 'HEAD /d/<id> does not redirect' "$(cat "$head_file")" || pass 'HEAD /d/<id> does not redirect'
 hget content-type <"$head_file" | grep -q '^text/html' && pass 'HEAD /d/<id> carries the index type' || bad 'HEAD /d/<id> carries the index type' "$(hget content-type <"$head_file")"
-head_len=$(hget content-length <"$head_file")
-index_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$origin/d/$dir_id/")
-[ "$head_len" = "$index_len" ] && pass 'HEAD /d/<id> carries the index length' || bad 'HEAD /d/<id> carries the index length' "head=$head_len get=$index_len"
+if [ -n "$(hget content-length <"$head_file")" ]; then
+  bad 'HEAD /d/<id> omits the streamed length' "$(cat "$head_file")"
+else
+  pass 'HEAD /d/<id> omits the streamed length'
+fi
 
 # --- ranges ---------------------------------------------------------------
 printf '%%PDF-1.4\n%%fake body padding padding padding padding padding padding\n' >"$tmp/work/media.pdf"
@@ -2072,12 +2082,10 @@ else
   bad "a scripted svg runs nothing" "scripts=$p_svg_scripts"
 fi
 p_svg_head=$(req -I -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
-p_svg_get_len=$(wc -c <"$tmp/p-svg.html" | tr -d ' ')
-p_svg_head_len=$(printf '%s' "$p_svg_head" | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tr -d ' ')
-if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && [ "$p_svg_get_len" = "$p_svg_head_len" ]; then
-  pass "svg HEAD matches GET"
+if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && ! printf '%s' "$p_svg_head" | grep -qi '^content-length: '; then
+  pass "svg HEAD answers the page headers without a length"
 else
-  bad "svg HEAD matches GET" "get=$p_svg_get_len head=$p_svg_head_len"
+  bad "svg HEAD answers the page headers without a length" "$p_svg_head"
 fi
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
   && pass "mp4 content-type" || bad "mp4 content-type"

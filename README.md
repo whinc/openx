@@ -24,7 +24,7 @@ http://127.0.0.1:8087/f/7p4wq8ze/dashboard.html?token=…
 | 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 | [![SVG 包装页](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
 | PDF | `.pdf` | 浏览器内置阅读器，可翻页与缩放 | [![PDF 阅读](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
 | 音视频 | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | 播放器直接播放，可拖动进度 | [![视频播放](examples/screenshots/media.png)](examples/screenshots/media.png) |
-| 表格 | `.csv` `.tsv` | 首行作表头，表头吸顶；引号、引号内换行按原样；行太多时注明省略了多少行 | [![CSV 表格](examples/screenshots/table.png)](examples/screenshots/table.png) |
+| 表格 | `.csv` `.tsv` | 首行作表头，表头吸顶；引号、引号内换行按原样；大表流式完整显示 | [![CSV 表格](examples/screenshots/table.png)](examples/screenshots/table.png) |
 | Notebook | `.ipynb` | 按单元格顺序显示 Markdown、代码与已保存的输出：图片内联、错误标红、长输出折叠 | [![Notebook 页](examples/screenshots/notebook.png)](examples/screenshots/notebook.png) |
 | 代码与文本 | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 带行号与语法高亮；diff 有增删配色；不认识的扩展名按纯文本显示，不会被下载 | [![代码页](examples/screenshots/code.png)](examples/screenshots/code.png) |
 | 其他 | zip、二进制、Office 文档 | 下载 | — |

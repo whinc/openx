@@ -28,7 +28,7 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 | Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [![An SVG wrapper page](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
 | PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | [![A PDF page](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
 | Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | [![A video player](examples/screenshots/media.png)](examples/screenshots/media.png) |
-| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; says how many rows it left out | [![A CSV table](examples/screenshots/table.png)](examples/screenshots/table.png) |
+| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; large tables stream in full | [![A CSV table](examples/screenshots/table.png)](examples/screenshots/table.png) |
 | Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | [![A notebook page](examples/screenshots/notebook.png)](examples/screenshots/notebook.png) |
 | Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | [![A code page](examples/screenshots/code.png)](examples/screenshots/code.png) |
 | Everything else | zip, binaries, Office documents | Downloaded | — |

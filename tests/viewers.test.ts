@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CSV_ROW_LIMIT, codePage, csvPage, notebookPage, svgPage } from "../src/viewers.ts";
+import { codePage, csvPage, notebookPage, svgPage } from "../src/viewers.ts";
 
 function page(source: string, name = "app.ts", extra: { id?: string; path?: string } = {}): string {
   return codePage({ source, name, nonce: "n1", id: "abc12345", path: "src/app.ts", ...extra });
@@ -139,16 +139,13 @@ describe("csvPage", () => {
     expect(html.match(/<tr>/g)?.length).toBe(4);
   });
 
-  test("past the row cap the page shows the first rows and counts the rest", () => {
-    // The cap is a product decision, so the test names its value rather than
-    // reading it back from the constant it exists to pin down.
+  test("there is no row cap: every row is shown", () => {
     const limit = 2000;
-    expect(CSV_ROW_LIMIT).toBe(limit);
     const rows = Array.from({ length: limit + 3 }, (_, i) => `r${i},v${i}`);
     const html = table(["a,b", ...rows].join("\n") + "\n");
-    expect(html).toContain(`Showing ${limit} of ${limit + 3} rows; 3 are not shown.`);
+    expect(html).not.toContain("Showing");
     expect(html).toContain("<td>r1</td>");
-    expect(html).not.toContain(`<td>r${limit + 2}</td>`);
+    expect(html).toContain(`<td>r${limit + 2}</td>`);
   });
 
   test("an entry gets the change banner and the stream", () => {

@@ -6,6 +6,7 @@ import { basename } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
+import { hasCjk } from "../html.ts";
 import { generatedPage, streamScript } from "../page.ts";
 import type { PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
@@ -352,11 +353,6 @@ function scriptSafe(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-/** Chinese has no word spaces; a page of it spoken as English is unreadable. */
-function hasCjk(text: string): boolean {
-  return /[\u3400-\u9fff]/.test(text);
-}
-
 /**
  * The page, or null when the directory cannot be read — the caller answers that
  * as a 404, the way an unreadable index always has.
@@ -427,7 +423,7 @@ export function directoryPage({
     // The folder's own name, not the machine path: a screenshot or a bookmark
     // of this page should not carry the reader's home directory.
     title: pane === null ? basename(dir) : `${pane.name} · ${basename(dir)}`,
-    lang: pane !== null && hasCjk(pane.content) ? "zh-CN" : "en",
+    lang: pane !== null && (pane.cjk === true || hasCjk(pane.content)) ? "zh-CN" : "en",
     body,
     nonce,
     script,

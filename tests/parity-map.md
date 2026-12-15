@@ -32,7 +32,7 @@ it.
 | `traversal blocked` | `404 for $raw` | the loop covers `../`, `%2e%2e%2f`, `%2E%2E%2F`, `%00`, overlong UTF-8 and an unknown id |
 | `symlink escape blocked` | `a symlink that leaves the tree is 404` | a symlink that stays inside still serves |
 | `POST 405` | `$method without a token is 405` | method check precedes authorisation; POST/PUT/DELETE |
-| `HEAD 200` | `HEAD on a file is 200` | with `Content-Length` equal to the GET length |
+| `HEAD 200` | `HEAD on a file is 200` | a file response carries `Content-Length` equal to the GET length; generated pages are chunked and omit it |
 | `range request` | `a range request returns the slice` | 206 plus `Content-Range` |
 | `md 200` | `markdown is rendered as html` |  |
 | `md content-type html` | `markdown is rendered as html` | same case statement reads code and type |

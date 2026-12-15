@@ -5,9 +5,17 @@
 
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
-import { generatedPage, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
+import { generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
+import { textChunks, textLines } from "./stream.ts";
+
+/**
+ * Bytes of source one Prism call sees. Prism's TypeScript grammar goes
+ * quadratic on a long identifier, so a small chunk bounds both block time and
+ * the total work a pathological single line can cause.
+ */
+const STREAM_CHUNK = 2 * 1024;
 
 export interface CodePageInput {
   /** The file's text, read by the caller. */
@@ -57,12 +65,74 @@ function codeBody(source: string, name: string): string {
 }
 
 /**
- * How many body rows a table page shows. A csv is data, not prose, and a file
- * with a million rows would put every one of them in one response; past this
- * count the page says how many it left out. It counts data rows only: the
- * header is always shown.
+ * The code viewer streamed from disk. Line numbers follow after the source
+ * closes (the stylesheet puts the gutter first visually), and the highlight
+ * runs per bounded chunk so neither the file nor its token spans are held whole.
  */
-export const CSV_ROW_LIMIT = 2000;
+export async function* codeViewStream(file: string, name: string): AsyncGenerator<string> {
+  const language = codeLanguage(name);
+  const className = language ? ` class="language-${escapeHtml(language)}"` : "";
+  let lineCount = 0;
+  let buffer = "";
+  let opened = false;
+  for await (const line of textLines(textChunks(file))) {
+    lineCount++;
+    const piece = (lineCount === 1 ? "" : "\n") + line;
+    buffer += piece;
+    if (buffer.length >= STREAM_CHUNK) {
+      while (buffer.length >= STREAM_CHUNK) {
+        const newline = buffer.lastIndexOf("\n", STREAM_CHUNK);
+        const cut = newline > STREAM_CHUNK / 2 ? newline + 1 : STREAM_CHUNK;
+        if (!opened) {
+          opened = true;
+          yield '<div class="code"><pre class="source"><code' + className + ">";
+        }
+        yield highlight(buffer.slice(0, cut), language);
+        buffer = buffer.slice(cut);
+      }
+    }
+  }
+  if (lineCount === 0) {
+    yield '<p class="empty">This file is empty.</p>';
+    return;
+  }
+  if (!opened) {
+    opened = true;
+    yield '<div class="code"><pre class="source"><code' + className + ">";
+  }
+  if (buffer !== "") yield highlight(buffer, language);
+  yield "</code></pre>";
+  yield '<pre class="gutter" aria-hidden="true">';
+  for (let start = 1; start <= lineCount; start += 4096) {
+    const end = Math.min(lineCount, start + 4095);
+    let numbers = "";
+    for (let number = start; number <= end; number++) numbers += (number === 1 ? "" : "\n") + number;
+    yield numbers;
+  }
+  yield "</pre></div>";
+}
+
+/** The standalone code page, streamed. */
+export async function* codePageStream({
+  file,
+  name,
+  nonce,
+  id,
+  path,
+}: {
+  file: string;
+  name: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+}): AsyncGenerator<string> {
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
+  const parts = generatedPageParts({ title: name, nonce, script });
+  yield parts.head;
+  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
+  yield* codeViewStream(file, name);
+  yield parts.tail;
+}
 
 export interface CsvPageInput {
   /** The file's text, read by the caller. */
@@ -167,16 +237,184 @@ function tableBody(rows: string[][]): string {
   const pad = (values: string[]): string[] =>
     values.length >= columns ? values : [...values, ...new Array<string>(columns - values.length).fill("")];
   const cell = (tag: "th" | "td", value: string): string => `<${tag}>${escapeHtml(value)}</${tag}>`;
-  const shown = data.slice(0, CSV_ROW_LIMIT);
   const head = `<thead><tr>${pad(header).map((value) => cell("th", value)).join("")}</tr></thead>`;
-  const body = shown.map((values) => `<tr>${pad(values).map((value) => cell("td", value)).join("")}</tr>`).join("");
-  const omitted = data.length - shown.length;
-  const note = omitted
-    ? `<p class="note">Showing ${shown.length} of ${data.length} rows; ${omitted} are not shown.</p>`
-    : "";
-  return `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>${note}`;
+  const body = data.map((values) => `<tr>${pad(values).map((value) => cell("td", value)).join("")}</tr>`).join("");
+  return `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
 }
 
+
+interface CsvRow {
+  cells: string[];
+  blank: boolean;
+}
+
+/** The same RFC 4180 rules as parseRows, fed a chunk at a time. */
+async function* parseRowsStream(file: string, delimiter: string): AsyncGenerator<CsvRow> {
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  let quoteSeen = false;
+  let pendingCR = false;
+  let first = true;
+  const done: CsvRow[] = [];
+  const endRow = (): void => {
+    done.push({ cells: [...row, field], blank: field === "" && row.length === 0 });
+    row = [];
+    field = "";
+  };
+  for await (const chunk of textChunks(file)) {
+    for (let index = 0; index < chunk.length; index++) {
+      const char = chunk[index]!;
+      if (first) {
+        first = false;
+        if (char === "\uFEFF") continue;
+      }
+      if (pendingCR) {
+        pendingCR = false;
+        if (quoted) {
+          if (char === "\n") {
+            field += "\n";
+            continue;
+          }
+          field += "\r";
+        } else {
+          endRow();
+          if (char === "\n") continue;
+        }
+      }
+      if (quoted) {
+        if (quoteSeen) {
+          if (char === '"') {
+            field += '"';
+            quoteSeen = false;
+            continue;
+          }
+          quoted = false;
+          quoteSeen = false;
+        } else {
+          if (char === '"') {
+            quoteSeen = true;
+            continue;
+          }
+          if (char === "\r") {
+            pendingCR = true;
+            continue;
+          }
+          if (char === "\n") {
+            field += "\n";
+            continue;
+          }
+          field += char;
+          continue;
+        }
+      }
+      if (char === '"' && field === "") {
+        quoted = true;
+        quoteSeen = false;
+      } else if (char === delimiter) {
+        row.push(field);
+        field = "";
+      } else if (char === "\n") {
+        endRow();
+      } else if (char === "\r") {
+        pendingCR = true;
+      } else {
+        field += char;
+      }
+    }
+    if (done.length > 0) {
+      for (const completed of done) yield completed;
+      done.length = 0;
+    }
+  }
+  if (pendingCR) {
+    pendingCR = false;
+    if (quoted) field += "\r";
+    else endRow();
+  }
+  if (quoteSeen) {
+    quoteSeen = false;
+    quoted = false;
+  }
+  if (field !== "" || row.length > 0) done.push({ cells: [...row, field], blank: false });
+  for (const completed of done) yield completed;
+}
+
+function rowMarkup(tag: "th" | "td", values: string[], columns: number): string {
+  let cells = "";
+  for (let index = 0; index < columns; index++) {
+    cells += `<${tag}>${escapeHtml(values[index] ?? "")}</${tag}>`;
+  }
+  return "<tr>" + cells + "</tr>";
+}
+
+/**
+ * The table streamed row by row, with no row cap. Trailing blank lines are
+ * held back until the next real row so the file's final newlines never become
+ * rows; columns are padded to the widest row seen so far.
+ */
+export async function* csvViewStream(file: string, delimiter: string): AsyncGenerator<string> {
+  let started = false;
+  let columns = 0;
+  let pendingBlanks = 0;
+  const emitBlanks = function* (): Generator<string> {
+    while (pendingBlanks > 0) {
+      pendingBlanks--;
+      const cells = [""];
+      if (!started) {
+        started = true;
+        columns = 1;
+        yield '<div class="table"><table><thead>' + rowMarkup("th", cells, columns) + "</thead><tbody>";
+      } else {
+        yield rowMarkup("td", cells, columns);
+      }
+    }
+  };
+  for await (const row of parseRowsStream(file, delimiter)) {
+    if (row.blank) {
+      pendingBlanks++;
+      continue;
+    }
+    if (pendingBlanks > 0) yield* emitBlanks();
+    if (!started) {
+      started = true;
+      columns = row.cells.length;
+      yield '<div class="table"><table><thead>' + rowMarkup("th", row.cells, columns) + "</thead><tbody>";
+    } else {
+      if (row.cells.length > columns) columns = row.cells.length;
+      yield rowMarkup("td", row.cells, columns);
+    }
+  }
+  if (!started) {
+    yield '<p class="empty">This table is empty.</p>';
+    return;
+  }
+  yield "</tbody></table></div>";
+}
+
+/** The standalone CSV/TSV page, streamed. */
+export async function* csvPageStream({
+  file,
+  name,
+  nonce,
+  delimiter,
+  id,
+  path,
+}: {
+  file: string;
+  name: string;
+  nonce: string;
+  delimiter: string;
+  id?: string;
+  path?: string;
+}): AsyncGenerator<string> {
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
+  const parts = generatedPageParts({ title: name, nonce, script });
+  yield parts.head;
+  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
+  yield* csvViewStream(file, delimiter);
+  yield parts.tail;
+}
 
 export interface SvgPageInput {
   /** The file name: the title, the heading and the image's alt text. */
@@ -469,4 +707,415 @@ function codeCell(cell: NotebookCell, language: string): string {
   const outputs = Array.isArray(cell.outputs) ? cell.outputs.map(renderOutput).join("") : "";
   if (code === "" && outputs === "") return "";
   return '<div class="cell cell-code">' + code + outputs + "</div>";
+}
+
+/**
+ * A small incremental JSON reader. It validates and builds values while only
+ * holding the current chunk plus the value being assembled, so a notebook is
+ * never parsed as one giant string.
+ */
+class JsonReader {
+  private readonly chunks: AsyncGenerator<string>;
+  private buffer = "";
+  private pos = 0;
+  private ended = false;
+
+  constructor(chunks: AsyncGenerator<string>) {
+    this.chunks = chunks;
+  }
+
+  private async refill(): Promise<boolean> {
+    if (this.pos > 0) {
+      this.buffer = this.buffer.slice(this.pos);
+      this.pos = 0;
+    }
+    if (this.ended) return false;
+    const next = await this.chunks.next();
+    if (next.done) {
+      this.ended = true;
+      return false;
+    }
+    this.buffer += next.value;
+    return true;
+  }
+
+  private async ready(): Promise<boolean> {
+    while (this.pos >= this.buffer.length) {
+      if (!(await this.refill())) return false;
+    }
+    return true;
+  }
+
+  async peek(): Promise<string | null> {
+    if (!(await this.ready())) return null;
+    return this.buffer[this.pos]!;
+  }
+
+  async advance(): Promise<string | null> {
+    if (!(await this.ready())) return null;
+    const char = this.buffer[this.pos]!;
+    this.pos++;
+    return char;
+  }
+
+  async skipWs(): Promise<void> {
+    while (true) {
+      while (this.pos < this.buffer.length) {
+        const code = this.buffer.charCodeAt(this.pos);
+        if (code === 32 || code === 10 || code === 13 || code === 9) this.pos++;
+        else return;
+      }
+      if (!(await this.refill())) return;
+    }
+  }
+
+  async expect(char: string): Promise<void> {
+    await this.skipWs();
+    const got = await this.advance();
+    if (got !== char) throw new Error("invalid json");
+  }
+
+  private async hex4(): Promise<string> {
+    let out = "";
+    for (let index = 0; index < 4; index++) {
+      const char = await this.advance();
+      if (char === null || !/[0-9a-fA-F]/.test(char)) throw new Error("invalid json");
+      out += char;
+    }
+    return out;
+  }
+
+  async readString(): Promise<string> {
+    await this.skipWs();
+    if ((await this.advance()) !== '"') throw new Error("invalid json");
+    let out = "";
+    while (true) {
+      if (this.pos >= this.buffer.length) {
+        if (!(await this.refill())) throw new Error("invalid json");
+        continue;
+      }
+      const char = this.buffer[this.pos]!;
+      this.pos++;
+      if (char === '"') return out;
+      if (char === "\\") {
+        const escape = await this.advance();
+        switch (escape) {
+          case '"':
+          case "\\":
+          case "/":
+            out += escape;
+            break;
+          case "b":
+            out += "\b";
+            break;
+          case "f":
+            out += "\f";
+            break;
+          case "n":
+            out += "\n";
+            break;
+          case "r":
+            out += "\r";
+            break;
+          case "t":
+            out += "\t";
+            break;
+          case "u":
+            out += String.fromCharCode(parseInt(await this.hex4(), 16));
+            break;
+          default:
+            throw new Error("invalid json");
+        }
+      } else if (char.charCodeAt(0) < 0x20) {
+        throw new Error("invalid json");
+      } else {
+        out += char;
+      }
+    }
+  }
+
+  private async skipString(): Promise<void> {
+    await this.skipWs();
+    if ((await this.advance()) !== '"') throw new Error("invalid json");
+    while (true) {
+      if (this.pos >= this.buffer.length) {
+        if (!(await this.refill())) throw new Error("invalid json");
+        continue;
+      }
+      const char = this.buffer[this.pos]!;
+      this.pos++;
+      if (char === '"') return;
+      if (char === "\\") {
+        const escape = await this.advance();
+        if (escape === "u") {
+          await this.hex4();
+        } else if (escape === null || !'"\\/bfnrt'.includes(escape)) {
+          throw new Error("invalid json");
+        }
+      } else if (char.charCodeAt(0) < 0x20) {
+        throw new Error("invalid json");
+      }
+    }
+  }
+
+  private async readNumber(): Promise<number> {
+    let text = "";
+    while (true) {
+      if (this.pos >= this.buffer.length) {
+        if (!(await this.refill())) break;
+        continue;
+      }
+      const char = this.buffer[this.pos]!;
+      if (/[-+0-9.eE]/.test(char)) {
+        text += char;
+        this.pos++;
+      } else {
+        break;
+      }
+    }
+    if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(text)) throw new Error("invalid json");
+    return Number(text);
+  }
+
+  private async skipNumber(): Promise<void> {
+    let text = "";
+    while (true) {
+      if (this.pos >= this.buffer.length) {
+        if (!(await this.refill())) break;
+        continue;
+      }
+      const char = this.buffer[this.pos]!;
+      if (/[-+0-9.eE]/.test(char)) {
+        text += char;
+        this.pos++;
+      } else {
+        break;
+      }
+    }
+    if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(text)) throw new Error("invalid json");
+  }
+
+  private async expectWord(word: string): Promise<void> {
+    for (let index = 0; index < word.length; index++) {
+      if ((await this.advance()) !== word[index]) throw new Error("invalid json");
+    }
+  }
+
+  async readValue(): Promise<unknown> {
+    await this.skipWs();
+    const char = await this.peek();
+    if (char === null) throw new Error("invalid json");
+    if (char === '"') return this.readString();
+    if (char === "[" || char === "{") {
+      if (char === "[") {
+        await this.expect("[");
+        const array: unknown[] = [];
+        await this.skipWs();
+        if ((await this.peek()) === "]") {
+          this.pos++;
+          return array;
+        }
+        while (true) {
+          array.push(await this.readValue());
+          await this.skipWs();
+          const next = await this.advance();
+          if (next === "]") return array;
+          if (next !== ",") throw new Error("invalid json");
+        }
+      }
+      await this.expect("{");
+      const object: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+      await this.skipWs();
+      if ((await this.peek()) === "}") {
+        this.pos++;
+        return object;
+      }
+      while (true) {
+        const key = await this.readString();
+        await this.expect(":");
+        object[key] = await this.readValue();
+        await this.skipWs();
+        const next = await this.advance();
+        if (next === "}") return object;
+        if (next !== ",") throw new Error("invalid json");
+      }
+    }
+    if (char === "-" || (char >= "0" && char <= "9")) return this.readNumber();
+    if (char === "t") {
+      await this.expectWord("true");
+      return true;
+    }
+    if (char === "f") {
+      await this.expectWord("false");
+      return false;
+    }
+    if (char === "n") {
+      await this.expectWord("null");
+      return null;
+    }
+    throw new Error("invalid json");
+  }
+
+  async skipValue(): Promise<void> {
+    await this.skipWs();
+    const char = await this.peek();
+    if (char === null) throw new Error("invalid json");
+    if (char === '"') return this.skipString();
+    if (char === "[") {
+      await this.expect("[");
+      await this.skipWs();
+      if ((await this.peek()) === "]") {
+        this.pos++;
+        return;
+      }
+      while (true) {
+        await this.skipValue();
+        await this.skipWs();
+        const next = await this.advance();
+        if (next === "]") return;
+        if (next !== ",") throw new Error("invalid json");
+      }
+    }
+    if (char === "{") {
+      await this.expect("{");
+      await this.skipWs();
+      if ((await this.peek()) === "}") {
+        this.pos++;
+        return;
+      }
+      while (true) {
+        await this.skipString();
+        await this.expect(":");
+        await this.skipValue();
+        await this.skipWs();
+        const next = await this.advance();
+        if (next === "}") return;
+        if (next !== ",") throw new Error("invalid json");
+      }
+    }
+    if (char === "-" || (char >= "0" && char <= "9")) return this.skipNumber();
+    if (char === "t") return this.expectWord("true");
+    if (char === "f") return this.expectWord("false");
+    if (char === "n") return this.expectWord("null");
+    throw new Error("invalid json");
+  }
+}
+
+interface NotebookScan {
+  valid: boolean;
+  metadata: unknown;
+  cells: "none" | "array" | "other";
+}
+
+/** First pass: validate the JSON and find the metadata before any cell prints. */
+async function scanNotebook(file: string): Promise<NotebookScan> {
+  const reader = new JsonReader(textChunks(file));
+  try {
+    await reader.skipWs();
+    if ((await reader.peek()) !== "{") return { valid: false, metadata: undefined, cells: "none" };
+    await reader.expect("{");
+    let metadata: unknown = undefined;
+    let cells: NotebookScan["cells"] = "none";
+    await reader.skipWs();
+    if ((await reader.peek()) !== "}") {
+      while (true) {
+        const key = await reader.readString();
+        await reader.expect(":");
+        if (key === "metadata") metadata = await reader.readValue();
+        else if (key === "cells") {
+          await reader.skipWs();
+          cells = (await reader.peek()) === "[" ? "array" : "other";
+          await reader.skipValue();
+        } else await reader.skipValue();
+        await reader.skipWs();
+        const next = await reader.advance();
+        if (next === "}") break;
+        if (next !== ",") throw new Error("invalid json");
+      }
+    }
+    await reader.skipWs();
+    if ((await reader.peek()) !== null) throw new Error("invalid json");
+    return { valid: true, metadata, cells };
+  } catch {
+    return { valid: false, metadata: undefined, cells: "none" };
+  }
+}
+
+/** Second pass: emit each cell as soon as its JSON value is complete. */
+async function* notebookCells(file: string, language: string): AsyncGenerator<string> {
+  const reader = new JsonReader(textChunks(file));
+  await reader.skipWs();
+  await reader.expect("{");
+  await reader.skipWs();
+  if ((await reader.peek()) === "}") return;
+  while (true) {
+    const key = await reader.readString();
+    await reader.expect(":");
+    if (key === "cells") {
+      await reader.expect("[");
+      await reader.skipWs();
+      if ((await reader.peek()) === "]") {
+        reader.advance();
+      } else {
+        while (true) {
+          const cell = (await reader.readValue()) as NotebookCell;
+          const html = renderCell(cell, language);
+          if (html !== "") yield html;
+          await reader.skipWs();
+          const next = await reader.advance();
+          if (next === "]") break;
+          if (next !== ",") throw new Error("invalid json");
+        }
+      }
+    } else {
+      await reader.skipValue();
+    }
+    await reader.skipWs();
+    const next = await reader.advance();
+    if (next === "}") return;
+    if (next !== ",") throw new Error("invalid json");
+  }
+}
+
+/** The notebook rendered in a streaming pass, one cell at a time. */
+export async function* notebookViewStream(file: string): AsyncGenerator<string> {
+  const scan = await scanNotebook(file);
+  if (!scan.valid || scan.cells !== "array") {
+    yield '<p class="empty">This notebook could not be read.</p>';
+    return;
+  }
+  const language = notebookLanguage(scan.metadata);
+  let count = 0;
+  try {
+    for await (const cell of notebookCells(file, language)) {
+      count++;
+      yield cell;
+    }
+  } catch {
+    yield '<p class="empty">This notebook could not be read.</p>';
+    return;
+  }
+  if (count === 0) yield '<p class="empty">This notebook has no cells.</p>';
+}
+
+/** The standalone notebook page, streamed. */
+export async function* notebookPageStream({
+  file,
+  name,
+  nonce,
+  id,
+  path,
+}: {
+  file: string;
+  name: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+}): AsyncGenerator<string> {
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
+  const parts = generatedPageParts({ title: name, nonce, script });
+  yield parts.head;
+  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
+  yield* notebookViewStream(file);
+  yield parts.tail;
 }

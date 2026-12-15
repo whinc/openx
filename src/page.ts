@@ -6,6 +6,7 @@
 import { assetUrl } from "./assets.ts";
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
+import { textChunks, textLines } from "./stream.ts";
 
 export { escapeHtml } from "./html.ts";
 
@@ -508,7 +509,7 @@ div.code { display: grid; grid-template-columns: max-content max-content;
   border-radius: 6px; background: #fafafa; }
 div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
   padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
-div.code pre.gutter { position: sticky; left: 0; z-index: 1; padding: 12px 10px 12px 14px;
+div.code pre.gutter { position: sticky; left: 0; z-index: 1; order: -1; padding: 12px 10px 12px 14px;
   text-align: right; color: #6a737d; background: #fafafa; border-right: 1px solid #eaeaea;
   user-select: none; }
 div.code pre.source { padding: 12px 16px 12px 14px; }
@@ -946,16 +947,15 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
-export function generatedPage({
+export function generatedPageParts({
   title,
-  body,
   nonce,
   script = "",
   assets = [],
   bodyClass = "",
   lang = "en",
-}: GeneratedPageInput): string {
-  return [
+}: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
+  const head = [
     `<!doctype html><html lang="${escapeHtml(lang)}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     // A tab bar holding several openx pages is otherwise a row of identical
@@ -967,8 +967,14 @@ export function generatedPage({
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
     nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
-    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>${body}</main></body></html>`,
+    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>`,
   ].join("");
+  return { head, tail: "</main></body></html>" };
+}
+
+export function generatedPage(input: GeneratedPageInput): string {
+  const parts = generatedPageParts(input);
+  return parts.head + input.body + parts.tail;
 }
 
 /**
@@ -1148,6 +1154,203 @@ export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInpu
     script: view.script,
     assets: view.assets,
   });
+}
+
+/** The diagram boot without the change stream: a pane brings its own. */
+export function markdownBoot(): string {
+  return mermaidBoot();
+}
+
+/** A line reader with push-back, shared by the Markdown title and body passes. */
+class LineReader {
+  private readonly lines: AsyncGenerator<string>;
+  private readonly queue: string[] = [];
+
+  constructor(chunks: AsyncIterable<string>) {
+    this.lines = textLines(chunks);
+  }
+
+  push(lines: string[]): void {
+    this.queue.unshift(...lines);
+  }
+
+  async next(): Promise<string | null> {
+    if (this.queue.length > 0) return this.queue.shift()!;
+    const next = await this.lines.next();
+    return next.done ? null : next.value;
+  }
+}
+
+function frontmatterOpen(line: string): boolean {
+  return /^(---|\+\+\+)[ \t]*$/.test(line);
+}
+
+function frontmatterMarker(line: string): string {
+  return line.replace(/[ \t]+$/, "");
+}
+
+/**
+ * The page title still comes from the first heading, but only through a
+ * bounded line scan: the body is read a second time and streamed.
+ */
+export async function markdownTitle(file: string, fallback: string): Promise<string> {
+  const reader = new LineReader(textChunks(file));
+  const first = await reader.next();
+  if (first === null) return fallback;
+  let start = first;
+  if (frontmatterOpen(first)) {
+    const marker = frontmatterMarker(first);
+    while (true) {
+      const line = await reader.next();
+      if (line === null) break;
+      if (frontmatterMarker(line) === marker) {
+        const after = await reader.next();
+        start = after ?? "";
+        break;
+      }
+    }
+  }
+  if (start !== "") {
+    const heading = /^ {0,3}#[ \t]+(.+)$/.exec(start);
+    if (heading) return heading[1]!.trim();
+  }
+  while (true) {
+    const line = await reader.next();
+    if (line === null) return fallback;
+    const heading = /^ {0,3}#[ \t]+(.+)$/.exec(line);
+    if (heading) return heading[1]!.trim();
+  }
+}
+
+/**
+ * The Markdown body streamed block by block. Fenced code is tracked so blank
+ * lines inside it stay in one block; each block is parsed, sanitised and
+ * highlighted as before. A reference-style link defined later in the document
+ * cannot resolve in an earlier block: that is the price of not holding the
+ * whole document in memory.
+ */
+export async function* markdownChunks(
+  file: string,
+  transform?: (html: string) => string,
+): AsyncGenerator<string> {
+  const reader = new LineReader(textChunks(file));
+  const first = await reader.next();
+  if (first === null) return;
+  if (frontmatterOpen(first)) {
+    const marker = frontmatterMarker(first);
+    const collected = [first];
+    let size = first.length;
+    let found = false;
+    while (size < 64 * 1024) {
+      const line = await reader.next();
+      if (line === null) break;
+      collected.push(line);
+      size += line.length + 1;
+      if (frontmatterMarker(line) === marker) {
+        found = true;
+        break;
+      }
+    }
+    if (found) {
+      const language = marker === "+++" ? "toml" : "yaml";
+      const block = collected.join("\n");
+      const pre = `<pre><code class="language-${language}">${highlight(block, language)}</code></pre>`;
+      yield transform ? transform(pre) : pre;
+    } else {
+      reader.push(collected);
+    }
+  } else {
+    reader.push([first]);
+  }
+
+  const render = (lines: string[]): string => {
+    const html = highlightFences(
+      sanitizeHtml(Bun.markdown.html(lines.join("\n"), { noHtmlBlocks: true, noHtmlSpans: true })),
+    );
+    return transform ? transform(html) : html;
+  };
+  let block: string[] = [];
+  let blockSize = 0;
+  // A block is flushed at 256 KiB even without a blank line, and an open fence
+  // is closed and reopened so a huge paragraph or code block cannot sit in memory
+  // until EOF.
+  const BLOCK_LIMIT = 256 * 1024;
+  const take = (): string => {
+    const html = render(block);
+    block = [];
+    blockSize = 0;
+    return html;
+  };
+  let fence: { char: string; length: number; opening: string } | null = null;
+  while (true) {
+    const line = await reader.next();
+    if (line === null) break;
+    const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence !== null) {
+      const open = fence;
+      if (block.length === 0) {
+        block.push(open.opening);
+        blockSize = open.opening.length + 1;
+      }
+      block.push(line);
+      blockSize += line.length + 1;
+      const closed =
+        fenceLine !== null &&
+        fenceLine[1]![0] === open.char &&
+        fenceLine[1]!.length >= open.length &&
+        fenceLine[2]!.trim() === "";
+      if (closed) fence = null;
+      if (blockSize >= BLOCK_LIMIT) {
+        if (closed) {
+          yield take();
+        } else {
+          yield render([...block, open.char.repeat(open.length)]);
+          block = [];
+          blockSize = 0;
+        }
+      }
+      continue;
+    }
+    if (fenceLine !== null) {
+      fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
+      block.push(line);
+      blockSize += line.length + 1;
+      continue;
+    }
+    if (line.trim() === "") {
+      if (block.length > 0) yield take();
+      continue;
+    }
+    if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
+      yield take();
+    }
+    block.push(line);
+    blockSize += line.length + 1;
+    if (blockSize >= BLOCK_LIMIT) yield take();
+  }
+  if (block.length > 0) yield take();
+}
+
+/** The standalone Markdown page, with its body streamed from disk. */
+export async function* markdownPageStream({
+  file,
+  name,
+  nonce,
+  id,
+  path,
+}: {
+  file: string;
+  name: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+}): AsyncGenerator<string> {
+  const title = await markdownTitle(file, name);
+  const script = id ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false }) : mermaidBoot();
+  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"] });
+  yield parts.head;
+  yield* markdownChunks(file);
+  yield parts.tail;
 }
 
 export function baseHeaders(): Headers {
