@@ -623,6 +623,226 @@ function boot(data: TreeData): void {
     showWriteError(message);
   }
 
+  const countLabel = (value: number, singular: string, plural: string): string =>
+    value + " " + (value === 1 ? singular : plural);
+
+  interface DeletePayload {
+    ok?: boolean;
+    path?: string;
+    kind?: string;
+    name?: string;
+    files?: number;
+    folders?: number;
+    reason?: string;
+    message?: string;
+  }
+
+  async function deletePreview(
+    entrySource: string,
+  ): Promise<
+    | { ok: true; kind: "file" | "dir"; files: number; folders: number; name: string }
+    | { ok: false; message: string }
+  > {
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ op: "delete", path: entrySource, dryRun: true }),
+      });
+      let payload: DeletePayload = {};
+      try {
+        payload = (await response.json()) as DeletePayload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (
+        response.ok &&
+        payload.ok === true &&
+        (payload.kind === "file" || payload.kind === "dir") &&
+        typeof payload.files === "number" &&
+        typeof payload.folders === "number" &&
+        typeof payload.name === "string"
+      ) {
+        return { ok: true, kind: payload.kind, files: payload.files, folders: payload.folders, name: payload.name };
+      }
+      return { ok: false, message: payload.message || "Could not delete the entry." };
+    } catch {
+      return { ok: false, message: "Could not delete the entry." };
+    }
+  }
+
+  async function deleteRequest(
+    entrySource: string,
+    recursive: boolean,
+  ): Promise<
+    | { ok: true; path: string; kind: "file" | "dir"; name: string }
+    | { ok: false; status: number; reason: string | null; message: string }
+  > {
+    try {
+      const body: Record<string, unknown> = { op: "delete", path: entrySource };
+      if (recursive) body.recursive = true;
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(body),
+      });
+      let payload: DeletePayload = {};
+      try {
+        payload = (await response.json()) as DeletePayload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (
+        response.ok &&
+        payload.ok === true &&
+        typeof payload.path === "string" &&
+        (payload.kind === "file" || payload.kind === "dir") &&
+        typeof payload.name === "string"
+      ) {
+        return { ok: true, path: payload.path, kind: payload.kind, name: payload.name };
+      }
+      return {
+        ok: false,
+        status: response.status,
+        reason: typeof payload.reason === "string" ? payload.reason : null,
+        message: payload.message || "Could not delete the entry.",
+      };
+    } catch {
+      return { ok: false, status: 0, reason: null, message: "Could not delete the entry." };
+    }
+  }
+
+  /** Replace the open file's pane with a quiet "deleted" state and drop ?file=. */
+  const showDeletedPane = (deletedPublic: string): void => {
+    data.selected = null;
+    const address = new URL(window.location.href);
+    address.searchParams.delete("file");
+    history.replaceState(null, "", address.toString());
+    document.title = data.name;
+    const pane = document.querySelector<HTMLElement>("section.pane");
+    if (pane === null) return;
+    pane.classList.remove("frame");
+    pane.removeAttribute("aria-labelledby");
+    pane.setAttribute("aria-label", "File deleted");
+    pane.replaceChildren();
+    const wrap = document.createElement("div");
+    wrap.className = "pane-empty pane-deleted";
+    wrap.setAttribute("role", "status");
+    const title = document.createElement("h1");
+    title.textContent = "File deleted";
+    const detail = document.createElement("p");
+    detail.textContent = "\u201c" + nameOf(deletedPublic) + "\u201d was moved to the Trash.";
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    const link = document.createElement("a");
+    link.href = data.query === null || data.query.trim() === "" ? "?" : "?q=" + encodeURIComponent(data.query);
+    link.textContent = "Show this folder";
+    hint.append(link, document.createTextNode(" or choose another file in the tree."));
+    wrap.append(title, detail, hint);
+    pane.append(wrap);
+  };
+
+  const applyLocalDelete = (publicPath: string, entryPath: string, isFolder: boolean): void => {
+    const canonicalSource = canonicalTree(publicPath, isFolder);
+    markOwnChange(entryPath);
+    if (isFolder) {
+      const prefix = publicPath + "/";
+      for (const path of known) {
+        if (path === canonicalSource || path.startsWith(prefix)) {
+          markOwnChange(joinRel(pageDir, path));
+        }
+      }
+    }
+    const selected = data.selected;
+    const selectedDeleted =
+      selected !== null &&
+      (selected === publicPath || (isFolder && selected.startsWith(publicPath + "/")));
+    if (selectedDeleted && selected !== null) {
+      markOwnChange(joinRel(pageDir, selected));
+    }
+    for (const path of [...known]) {
+      if (path === canonicalSource || (isFolder && path.startsWith(publicPath + "/"))) {
+        known.delete(path);
+        expanded.delete(path);
+      }
+    }
+    if (isFolder) {
+      const prefix = publicPath + "/";
+      for (const path of [...expanded]) {
+        if (path === canonicalSource || path.startsWith(prefix)) expanded.delete(path);
+      }
+      remember(storageKey, [...expanded]);
+    }
+    suppressSelection = true;
+    try {
+      if (model.getItem(canonicalSource) !== null) model.remove(canonicalSource, { recursive: true });
+    } catch {
+      // the next load reads the server's state again
+    } finally {
+      suppressSelection = false;
+    }
+    if (selectedDeleted && selected !== null) showDeletedPane(selected);
+    clearWriteError();
+  };
+
+  let deleting = false;
+  async function deleteAt(treePath: string): Promise<void> {
+    if (deleting) return;
+    deleting = true;
+    clearWriteError();
+    try {
+      const isFolder = treePath.endsWith("/");
+      const publicPath = treePath.replace(/\/+$/, "");
+      const entrySource = joinRel(pageDir, publicPath);
+      if (entrySource === "") {
+        showWriteError("The entry root cannot be deleted.");
+        return;
+      }
+      const preview = await deletePreview(entrySource);
+      if (!preview.ok) {
+        showWriteError(preview.message);
+        return;
+      }
+      const name = nameOf(publicPath);
+      const nonEmpty = preview.kind === "dir" && preview.files + preview.folders > 0;
+      if (nonEmpty) {
+        const scope =
+          countLabel(preview.files, "file", "files") + " and " + countLabel(preview.folders, "folder", "folders");
+        const first = await askConfirm({
+          title: "Delete \u201c" + name + "\u201d?",
+          description:
+            "This folder is not empty: it contains " + scope + ". You will be asked to confirm once more.",
+          confirmLabel: "Continue",
+        });
+        if (!first) return;
+        const second = await askConfirm({
+          title: "Delete \u201c" + name + "\u201d and everything inside?",
+          description: scope + " will be moved to the system Trash. You can restore them from the Trash.",
+          confirmLabel: "Delete",
+        });
+        if (!second) return;
+      } else {
+        const confirmed = await askConfirm({
+          title: "Delete \u201c" + name + "\u201d?",
+          description:
+            "\u201c" + publicPath + "\u201d will be moved to the system Trash. You can restore it from the Trash.",
+          confirmLabel: "Delete",
+        });
+        if (!confirmed) return;
+      }
+      const result = await deleteRequest(entrySource, nonEmpty);
+      if (!result.ok) {
+        showWriteError(result.message);
+        return;
+      }
+      applyLocalDelete(publicPath, result.path, isFolder);
+    } finally {
+      deleting = false;
+    }
+  }
+
   interface MenuAction {
     id: string;
     label: string;
@@ -703,6 +923,13 @@ function boot(data: TreeData): void {
             context.close({ restoreFocus: false });
             startRenaming(item.path);
           },
+        },
+        {
+          id: "delete",
+          label: "Delete",
+          run: closing(() => {
+            void deleteAt(item.path);
+          }),
         },
       ],
       ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),
@@ -1077,6 +1304,39 @@ function boot(data: TreeData): void {
       },
       true,
     );
+
+    // Delete / Backspace trashes the focused or selected row. Fields keep
+    // their keys, and a dialog owns the keyboard while it is open.
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      const typing = event.composedPath().some((node) => {
+        const element = node as HTMLElement;
+        return (
+          element?.tagName === "INPUT" ||
+          element?.tagName === "TEXTAREA" ||
+          element?.tagName === "SELECT" ||
+          element?.isContentEditable === true
+        );
+      });
+      if (typing) return;
+      if (document.querySelector('[data-slot="dialog-content"]') !== null) return;
+      const fromEvent = rowPath(event);
+      const focused = model.getFocusedPath();
+      const active = document.activeElement;
+      const inTree =
+        fromEvent !== null ||
+        event.composedPath().includes(host) ||
+        active === host ||
+        (host.shadowRoot?.activeElement ?? null) !== null;
+      if (!inTree) return;
+      const target = fromEvent ?? focused;
+      if (target === null || target === undefined) return;
+      if (model.getItem(target) === null) return;
+      event.preventDefault();
+      void deleteAt(target);
+    });
 
     // F2 renames the focused or selected row. The tree answers F2 itself when
     // a row holds focus; this covers the rest of the page and stays out of the

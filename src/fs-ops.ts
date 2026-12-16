@@ -3,7 +3,27 @@
 // checked without following symlinks and realpath'd back to the root, so no
 // write can escape the directory the user registered.
 
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
+import { homedir } from "node:os";
 import { join, sep } from "node:path";
 
 export type CreateKind = "file" | "dir";
@@ -21,6 +41,8 @@ export class FsError extends Error {
   constructor(
     readonly kind: FsErrorKind,
     message: string,
+    /** Structured details the HTTP layer can pass through to the client. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "FsError";
@@ -67,6 +89,50 @@ export interface RenameOptions {
 
 export interface RenamedEntry {
   /** New path relative to the entry root, slash-separated. */
+  path: string;
+  name: string;
+  kind: CreateKind;
+}
+
+export interface TrashOptions {
+  /** Defaults to the running platform; injectable so both layouts are testable. */
+  platform?: NodeJS.Platform;
+  /** Defaults to the user's home directory. */
+  home?: string;
+  /** XDG_DATA_HOME on Linux; defaults to the environment or ~/.local/share. */
+  xdgDataHome?: string;
+  /** Overrides the whole trash root (OPENX_TRASH_DIR or a test fixture). */
+  trashDir?: string;
+  /** Clock for DeletionDate, injectable for deterministic tests. */
+  now?: Date;
+}
+
+export interface DeleteHooks {
+  /** Seam for simulating a cross-device rename or an I/O failure. */
+  rename?: (source: string, destination: string) => void;
+  copy?: (source: string, destination: string, stat: Stats) => void;
+  remove?: (source: string) => void;
+}
+
+export interface DeleteOptions {
+  /** Existing path relative to the entry root, slash-separated. */
+  path: string;
+  /** Required to move a non-empty folder into the trash. */
+  recursive?: boolean;
+  trash?: TrashOptions;
+  hooks?: DeleteHooks;
+}
+
+export interface EntrySummary {
+  path: string;
+  kind: CreateKind;
+  name: string;
+  /** A file counts as one file; a folder counts its descendants, not itself. */
+  files: number;
+  folders: number;
+}
+
+export interface DeletedEntry {
   path: string;
   name: string;
   kind: CreateKind;
@@ -305,4 +371,291 @@ export function renameEntry(root: string, options: RenameOptions): RenamedEntry 
     throw new FsError("io", "Could not rename the entry.");
   }
   return result;
+}
+
+
+interface ResolvedSource {
+  name: string;
+  source: string;
+  stat: Stats;
+  parts: string[];
+}
+
+function resolveSource(realRoot: string, rawPath: unknown): ResolvedSource {
+  const parts = relativeParts(rawPath);
+  if (parts.length === 0) {
+    throw new FsError("invalid-path", "Choose a file or folder.");
+  }
+  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
+  const name = parts[parts.length - 1]!;
+  const source = join(parent.dir, name);
+  let stat: Stats;
+  try {
+    stat = lstatSync(source);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new FsError("not-found", "The file or folder no longer exists.");
+    }
+    throw mapSystemError(error, "Could not read the entry.");
+  }
+  return { name, source, stat, parts };
+}
+
+function countContents(dir: string): { files: number; folders: number } {
+  let files = 0;
+  let folders = 0;
+  const walk = (current: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch (error) {
+      throw mapSystemError(error, "Could not read the folder.");
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        folders += 1;
+        walk(join(current, entry.name));
+      } else {
+        files += 1;
+      }
+    }
+  };
+  walk(dir);
+  return { files, folders };
+}
+
+/**
+ * Summarises the entry a delete or a confirmation dialog is about. For a
+ * folder the counts are its descendants without following symlinks.
+ */
+export function describeEntry(root: string, path: unknown): EntrySummary {
+  const realRoot = realRootOf(root);
+  const resolved = resolveSource(realRoot, path);
+  const isDir = resolved.stat.isDirectory();
+  const counts = isDir ? countContents(resolved.source) : { files: 1, folders: 0 };
+  return {
+    path: resolved.parts.join("/"),
+    kind: isDir ? "dir" : "file",
+    name: resolved.name,
+    ...counts,
+  };
+}
+
+interface TrashLocation {
+  filesDir: string;
+  /** Linux writes a .trashinfo beside each trashed file; macOS does not. */
+  infoDir: string | null;
+}
+
+function nonEmpty(value: string | undefined): string | null {
+  return value === undefined || value === "" ? null : value;
+}
+
+function resolveTrashLocation(options: TrashOptions = {}): TrashLocation {
+  const platform = options.platform ?? process.platform;
+  const home = options.home ?? homedir();
+  const injected = nonEmpty(options.trashDir) ?? nonEmpty(process.env.OPENX_TRASH_DIR);
+  if (platform === "darwin") {
+    return { filesDir: injected ?? join(home, ".Trash"), infoDir: null };
+  }
+  const xdg =
+    nonEmpty(options.xdgDataHome) ?? nonEmpty(process.env.XDG_DATA_HOME) ?? join(home, ".local", "share");
+  return {
+    filesDir: join(injected ?? join(xdg, "Trash"), "files"),
+    infoDir: join(injected ?? join(xdg, "Trash"), "info"),
+  };
+}
+
+function pathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return false;
+    throw mapSystemError(error, "Could not inspect the Trash.");
+  }
+}
+
+/** name.ext becomes "name 2.ext"; folders get the suffix after the name. */
+function trashedCandidate(name: string, isDir: boolean, attempt: number): string {
+  if (attempt === 1) return name;
+  if (isDir) return name + " " + attempt;
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return name + " " + attempt;
+  return name.slice(0, dot) + " " + attempt + name.slice(dot);
+}
+
+function encodeTrashPath(path: string): string {
+  return path.split("/").map((part) => encodeURIComponent(part)).join("/");
+}
+
+function trashInfoText(source: string, now: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  const date =
+    now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+    "T" + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+  return "[Trash Info]\nPath=" + encodeTrashPath(source) + "\nDeletionDate=" + date + "\n";
+}
+
+function mapDeleteError(error: unknown, fallback: string): FsError {
+  const mapped = mapSystemError(error, fallback);
+  if (mapped.kind === "not-found") {
+    return new FsError("not-found", "The file or folder no longer exists.");
+  }
+  return mapped;
+}
+
+function copyEntry(source: string, destination: string, stat: Stats): void {
+  if (stat.isSymbolicLink()) {
+    symlinkSync(readlinkSync(source), destination);
+    return;
+  }
+  if (stat.isDirectory()) {
+    mkdirSync(destination, { mode: 0o700 });
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      const child = join(source, entry.name);
+      copyEntry(child, join(destination, entry.name), lstatSync(child));
+    }
+    try {
+      chmodSync(destination, stat.mode & 0o7777);
+    } catch {
+      // best effort: a filesystem without chmod still has the copy
+    }
+    return;
+  }
+  if (stat.isFile()) {
+    copyFileSync(source, destination, constants.COPYFILE_EXCL);
+    try {
+      chmodSync(destination, stat.mode & 0o7777);
+    } catch {
+      // best effort
+    }
+    return;
+  }
+  throw new FsError("io", "This kind of entry cannot be moved to the Trash.");
+}
+
+/**
+ * Moves an entry into the system trash. A direct rename is tried first; when
+ * the trash lives on another device (EXDEV) the entry is copied, then the
+ * source removed. A failure anywhere returns an error and never falls back to
+ * a permanent delete; a source that cannot be removed after its copy stays
+ * alongside the trash copy instead of being silently reported as gone.
+ */
+function moveIntoTrash(source: string, destination: string, stat: Stats, hooks: DeleteHooks | undefined): void {
+  const rename =
+    hooks?.rename ??
+    ((from: string, to: string): void => {
+      renameSync(from, to);
+    });
+  try {
+    rename(source, destination);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "EXDEV") {
+      throw mapDeleteError(error, "Could not move the entry to the Trash.");
+    }
+  }
+  const copy = hooks?.copy ?? copyEntry;
+  try {
+    copy(source, destination, stat);
+  } catch (error) {
+    try {
+      rmSync(destination, { recursive: true, force: true });
+    } catch {
+      // the partial copy stays harmless beside the intact source
+    }
+    throw mapDeleteError(error, "Could not copy the entry to the Trash.");
+  }
+  const remove =
+    hooks?.remove ??
+    ((target: string): void => {
+      rmSync(target, { recursive: true, force: false });
+    });
+  try {
+    remove(source);
+  } catch (error) {
+    // Keep the trash copy: the source may already be partially removed, and
+    // deleting the copy as well would be the one unrecoverable loss.
+    throw mapDeleteError(error, "Could not remove the entry after copying it to the Trash.");
+  }
+}
+
+/**
+ * Deletes an entry by moving it into the system trash (macOS ~/.Trash, Linux
+ * freedesktop $XDG_DATA_HOME/Trash). The parent is walked without following
+ * symlinks; a symlink entry itself is moved as a link and its target is never
+ * touched. A non-empty folder requires recursive:true, so an accidental or
+ * bare API call cannot swallow its contents.
+ */
+export function deleteEntry(root: string, options: DeleteOptions): DeletedEntry {
+  if (options === null || typeof options !== "object") {
+    throw new FsError("invalid-path", "A delete request needs a path.");
+  }
+  if (options.recursive !== undefined && typeof options.recursive !== "boolean") {
+    throw new FsError("invalid-path", "The recursive flag must be a boolean.");
+  }
+  const realRoot = realRootOf(root);
+  const resolved = resolveSource(realRoot, options.path);
+  const isDir = resolved.stat.isDirectory();
+  if (isDir && options.recursive !== true) {
+    const counts = countContents(resolved.source);
+    if (counts.files + counts.folders > 0) {
+      throw new FsError(
+        "conflict",
+        "“" + resolved.name + "” is not empty (" + counts.files + " files, " + counts.folders + " folders).",
+        { reason: "not-empty", ...counts },
+      );
+    }
+  }
+  const location = resolveTrashLocation(options.trash);
+  try {
+    mkdirSync(location.filesDir, { recursive: true, mode: 0o700 });
+    if (location.infoDir !== null) mkdirSync(location.infoDir, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw mapSystemError(error, "Could not prepare the Trash.");
+  }
+
+  const infoText = location.infoDir === null ? null : trashInfoText(resolved.source, options.trash?.now ?? new Date());
+  let destination: string | null = null;
+  let infoPath: string | null = null;
+  for (let attempt = 1; attempt <= MAX_DEFAULT_ATTEMPTS; attempt++) {
+    const name = trashedCandidate(resolved.name, isDir, attempt);
+    const candidate = join(location.filesDir, name);
+    if (pathExists(candidate)) continue;
+    let candidateInfo: string | null = null;
+    if (location.infoDir !== null) {
+      candidateInfo = join(location.infoDir, name + ".trashinfo");
+      if (pathExists(candidateInfo)) continue;
+      try {
+        writeFileSync(candidateInfo, infoText!, { flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") continue;
+        throw mapSystemError(error, "Could not write the Trash information file.");
+      }
+    }
+    destination = candidate;
+    infoPath = candidateInfo;
+    break;
+  }
+  if (destination === null) {
+    throw new FsError("conflict", "Could not find a free name in the Trash.");
+  }
+  try {
+    moveIntoTrash(resolved.source, destination, resolved.stat, options.hooks);
+  } catch (error) {
+    if (infoPath !== null) {
+      try {
+        unlinkSync(infoPath);
+      } catch {
+        // best effort: the entry never moved, so a leftover info file is stale
+      }
+    }
+    throw error;
+  }
+  return {
+    path: resolved.parts.join("/"),
+    name: resolved.name,
+    kind: isDir ? "dir" : "file",
+  };
 }
