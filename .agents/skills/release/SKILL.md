@@ -1,0 +1,270 @@
+---
+name: release
+description: Cut an openx release — bump the version strings, pass the same checks CI runs, write the changelog into the annotated tag, watch the pipeline, prove the tagged installer works.
+disable-model-invocation: true
+---
+
+# Release
+
+One tag is one release, provided it moves something the CLI is built from; Known states covers
+the other case. The tag starts `.github/workflows/release.yml`, whose jobs run `changes` →
+`version` → `verify` → `build` → `publish`: four compiled binaries, `SHA256SUMS`, `install.sh`,
+and an npm publish when the repository holds an `NPM_TOKEN` secret.
+
+Run every command from the repository root, with Bun 1.4.5 (the version CI pins), `npm`,
+`git`, `gh` (authenticated) and `curl` on `PATH`. Step 3 installs the dev dependencies.
+
+Before tagging, tick every item in [checklist.md](checklist.md); each line states what must
+be true and what you can observe.
+
+## 1. Choose the version
+
+Semver `X.Y.Z`: a feature ships the minor, a fix the patch. The placeholder stands for the
+version you picked — substitute it in every command below. A version that already left this
+machine — on npm or on the Releases page — is never reused; a bad publish gets the next patch.
+
+**Done when** all three answer empty or not found:
+
+```sh
+git ls-remote --tags origin "refs/tags/vX.Y.Z"
+gh release view vX.Y.Z
+npm view @whinc/openx@X.Y.Z version
+```
+
+## 2. Write it into the four files that carry it
+
+- `package.json`: the `version` field.
+- `tests/packaging.test.ts`: the test name and the `toBe` assertion under it.
+- `README.md`: the `github:whinc/openx#vX.Y.Z` install pin.
+- `README.en.md`: the `github:whinc/openx#vX.Y.Z` install pin.
+
+**Done when** `git diff HEAD -U0` touches only those four files and only their version
+lines — `HEAD`, not the index, so an earlier `git add` cannot make the check pass by default.
+
+## 3. Pass the gate
+
+The gate mirrors what CI can check before the tag exists. A check it skips fails after the tag
+is public, where the only repair is moving a tag that may already have shipped.
+
+```sh
+set -eu
+bun install --frozen-lockfile
+bun scripts/vendor-assets.ts --check
+sh -n scripts/install.sh
+bun run typecheck && bun test && sh tests/e2e.sh
+bun run test:package && bun run test:channels
+for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+  bun build --compile --target="bun-$t" --outfile "/tmp/openx-$t" src/main.ts || exit 1
+done
+rm -f /tmp/openx-*
+```
+
+The tests install the npm tarball and run the whole e2e suite against each published
+artifact. The loop compiles all four release targets, which those tests do not: they build for
+this host only, so a broken target would otherwise surface after the tag.
+
+`verify` also checks that the tag names the version in `package.json`; that one cannot run
+before the tag exists, so step 5 runs it.
+
+**Done when** every command exits 0.
+
+## 4. Write the changelog
+
+The release body is the tag message: `publish` reads it off the annotated tag and writes no
+notes of its own, so this text is what the Releases page shows and what `git tag -n` prints.
+Write it with the `changelog-writing` skill; this step fixes only the inputs and the shape.
+
+The changes are the range `changes` will diff, the previous tag to the commit being tagged:
+
+```sh
+set -eu
+prev=$(git describe --tags --abbrev=0 HEAD)
+git log --no-merges --format='%h %s' "$prev..HEAD"
+git diff --stat "$prev" HEAD
+```
+
+Shape, in `/tmp/openx-changelog.md`:
+
+- First line `openx X.Y.Z`, blank line, then the changelog.
+- Breaking changes first and named as such; then features; then fixes.
+- One line per change the user can see, in terms of what they get now, not the commit title.
+- Leave out refactors, tests, docs and dependency bumps: the body answers "does this release
+  cost me work?", and README carries the install instructions.
+
+**Done when** the file's body (the part after the version line) is non-empty and every commit
+in the range is either represented or deliberately left out.
+
+## 5. Commit, push, then tag
+
+```sh
+set -eu
+git switch main
+test "$(git rev-parse --abbrev-ref HEAD)" = main
+git fetch origin
+git add package.json tests/packaging.test.ts README.md README.en.md
+git commit -m "chore(release): X.Y.Z" -m "<release evidence ledger>"
+git push origin main
+git tag -a vX.Y.Z --cleanup=whitespace -F /tmp/openx-changelog.md
+test "v$(bun -p "require('./package.json').version")" = vX.Y.Z
+git push origin refs/tags/vX.Y.Z
+test "$(git rev-parse 'vX.Y.Z^{commit}')" = "$(git rev-parse origin/main)"
+```
+
+`-F` carries the changelog into the tag message, which is the release body; a `-m` tag
+ships a one-line body and `publish` refuses it. `--cleanup=whitespace` is not optional: the
+default cleanup drops lines starting with `#`, which is every Markdown heading in the file.
+
+`git push origin main` pushes the branch while `git tag` tags `HEAD`, so the first `test`
+pins the branch: from a feature branch the tag would ship an unmerged commit and every later
+check would still pass. The last `test` pins the tag to what `origin/main` holds after the
+push. `set -e` stops at the first failure, so a rejected push never reaches the tag.
+
+The explicit paths keep the release commit to the version bump; `git commit -a` would also
+carry any other modified tracked file into the release. The second `-m` carries the
+release's edge-case ledger from [checklist.md](checklist.md); it stays out of the tag
+message and changelog.
+
+**Done when** `git status --short` reports no modified tracked file, `main` matches
+`origin/main`, and `git ls-remote --tags origin "refs/tags/vX.Y.Z"` prints the tag.
+
+## 6. Watch the run
+
+```sh
+set -eu
+id=
+n=0
+until [ -n "$id" ] || [ "$n" -ge 30 ]; do
+  id=$(gh run list --workflow=release.yml --limit 10 --json databaseId,headBranch \
+    --jq '.[] | select(.headBranch == "vX.Y.Z") | .databaseId' | head -1)
+  [ -n "$id" ] || { sleep 10; n=$((n + 1)); }
+done
+test -n "$id"
+gh run watch "$id" --exit-status
+gh run view "$id" --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
+gh run view "$id" --json jobs \
+  --jq '.jobs[] | select(.name == "publish") | .steps[] | "\(.name): \(.conclusion)"'
+```
+
+A tag push registers its run a moment later, so `gh run list --limit 1` can still show the
+previous tag's run, and watching that one exits 0 at once. The loop waits up to five minutes
+for a run whose `headBranch` is this tag, and `test -n "$id"` fails instead of watching an
+empty id. Re-run the same block to recover `id` in a later shell.
+
+`Publish to npm` is a step inside the `publish` job, and it is `skipped` while the secret is
+missing — a skipped step still leaves the job `success`.
+
+The run-level exit code cannot tell you either of these: a skipped job leaves the run
+`success`, and `Publish to npm` is a step inside `publish`, so its `skipped` only shows in the
+second list.
+
+**Done when** the run ends `success` and `publish` is `success` or `skipped`.
+
+A skipped `publish` means `changes` saw no CLI change, so no release was created: stop here
+and read Known states. Steps 7 and 8 have nothing to prove.
+
+## 7. Prove the publish
+
+```sh
+gh release view vX.Y.Z --json assets --jq '.assets[].name'
+curl -fsSL -o /tmp/openx-install.sh https://github.com/whinc/openx/releases/download/vX.Y.Z/install.sh
+dir=$(mktemp -d)
+OPENX_VERSION=X.Y.Z OPENX_INSTALL_DIR="$dir" sh /tmp/openx-install.sh
+test "$("$dir/openx" --version | head -n 1)" = X.Y.Z
+test "$(gh release view vX.Y.Z --json assets --jq '.assets | length')" -eq 10
+test "$(gh release view vX.Y.Z --json body --jq .body)" = "$(git tag -l --format='%(contents)' vX.Y.Z)"
+```
+
+The body comparison is the only check on the text users read: `release-notes.md` is cut from
+the tag, so a body that differs means the notes came from somewhere else.
+
+Ten assets: four binaries, four `.gz` copies, `SHA256SUMS`, `install.sh`. The installer
+reports `downloading openx-<os>-<arch>.gz`, then the binary prints the new version. Both the
+URL and `OPENX_VERSION` name the tag: `releases/latest` would prove whatever is newest,
+which is not this release.
+
+When the run published to npm, `npm view @whinc/openx@X.Y.Z version` must answer `X.Y.Z`:
+the two channels carry the same program only if the tag never moved.
+
+**Done when** the asset list holds ten names, the installed binary reports `X.Y.Z`, the
+release body equals the tag message, and npm answers the same version when that step ran.
+
+## 8. Record the benchmark
+
+`docs/performance.md` wants one row per release; the release body carries the changelog and
+nothing else. `--all` measures the compiled binary and the npm tarball — the bytes users run —
+where a bare run measures the working tree.
+
+```sh
+sh tests/bench.sh --all > /tmp/openx-bench.txt || exit 1
+cat /tmp/openx-bench.txt
+```
+
+A pipe would take its status from `cat`, so a failed run would leave an empty file and still
+pass; the redirect and `exit 1` keep an empty or partial table out of `docs/performance.md`.
+
+Append one row to the `## Release log` table: `Version`; `Date` as `date +%F`; `Machine` copied
+from the `## This machine` block and matching the previous row's machine class — stop if this
+machine is not that class, the rows are not comparable; then the four medians in printed order, `compiled warm`,
+`compiled cold`, `npm warm`, `npm cold`, under `Binary warm`, `Binary cold`, `npm warm`,
+`npm cold`. Leave `## This machine` alone. Then:
+
+```sh
+git add docs/performance.md
+git commit -m "docs(performance): X.Y.Z medians"
+git push origin main
+```
+
+The docs commit lands after the tag on purpose: the workflow runs on tags, so it starts no
+build. The release page keeps the changelog it shipped with; the numbers live here, one row per
+release, so a regression is visible against the row above.
+
+**Done when** `docs/performance.md` has an `X.Y.Z` row and it is on `origin/main`.
+
+## 9. Return the local install
+
+When this machine tested the release from the working tree, switch the global install back to
+the released channel and prove an existing link survives:
+
+```sh
+set -eu
+bun install -g --force github:whinc/openx#vX.Y.Z
+test "$(openx --version | head -n 1)" = X.Y.Z
+url=$(openx url <id>)
+openx restart
+test "$(curl -fsS -o /dev/null -w '%{http_code}' "$url")" = 200
+```
+
+**Done when** the installed CLI reports `X.Y.Z`, restart exits 0, and a pre-restart link
+still answers 200.
+
+## Known states
+
+- **`Publish to npm` skipped**: no `NPM_TOKEN`. The release still ships. Run
+  `gh secret set NPM_TOKEN` with a token allowed to publish `@whinc/openx`, and the next tag
+  publishes npm as well.
+- **The run is green and no release appeared**: `changes` saw no file under `src/`, `bin/`,
+  `assets/`, `scripts/`, `package.json` or `bun.lock`, so the tag names a commit that never
+  went through step 2. Fix that, then move the tag (see "The tag exists, and neither npm nor a
+  release has `X.Y.Z`" below).
+- **`Release notes` fails on "has no changelog body"**: the tag was cut with `-m` or a bare
+  `git tag`, so there is nothing to publish as the body. Move the tag with
+  `--cleanup=whitespace -F` (see the same item below).
+- **A job fails before `publish`**: `gh run view "$id" --log-failed`, reusing the block in
+  step 6 to recover `id`. Fix on `main`, then move the tag — do not burn a version number on
+  a broken run.
+- **The tag exists, and neither npm nor a release has `X.Y.Z`**: push `main` first so `HEAD`
+  is what `origin/main` holds, then
+  `git tag -f -a vX.Y.Z --cleanup=whitespace -F /tmp/openx-changelog.md HEAD` and
+  `git push --force origin refs/tags/vX.Y.Z`. The tag message is the release body, so re-cut it
+  from the current `/tmp/openx-changelog.md` rather than reusing the old message. Check three things first: `gh release view vX.Y.Z`
+  must answer "not found", `npm view @whinc/openx@X.Y.Z` must fail, and
+  `gh run list --workflow=release.yml` must show no run for this tag still in flight — one
+  already past its checkout would attach the old commit's binaries to the moved tag.
+- **npm published `X.Y.Z` and the release is missing**: rerun the failed job with
+  `gh run rerun "$id" --failed`. The npm step sees the version and skips; `gh release create`
+  then attaches binaries from that same commit.
+- **npm already published `X.Y.Z`**: never move the tag. The npm step then reports the version
+  as already published and skips, so `releases/download/vX.Y.Z` would ship binaries built from
+  a different commit than the tarball npm holds. Cut the next patch instead.
+- **A published release is broken**: cut the next patch. There is no way to replace the bytes
+  under a version that already shipped.
