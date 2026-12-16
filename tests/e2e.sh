@@ -2289,6 +2289,9 @@ cfg_status=$(cfg_cli status 2>/dev/null)
 printf '%s' "$cfg_status" | grep -Eq 'idle 19s' && pass "config: restart picks up the changed idle" || bad "config: restart picks up the changed idle" "$cfg_status"
 cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
 printf '%s' "$cfg_page" | grep -q 'data-theme="light"' && pass "config: restart picks up the changed theme" || bad "config: restart picks up the changed theme"
+(export OPENX_IDLE=29; cfg_cli restart >/dev/null 2>&1)
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 29s' && pass "config: OPENX_IDLE overrides configured idle on restart" || bad "config: OPENX_IDLE overrides configured idle on restart" "$cfg_status"
 printf 'theme = "blue"\n' >"$tmp/cfg-home/.openx/config.toml"
 cfg_cli stop >/dev/null 2>&1
 cfg_warn=$(cfg_cli --no-open --port "$cfg_port" notes.txt 2>"$tmp/cfg-warn.err" >/dev/null; cat "$tmp/cfg-warn.err")

@@ -1190,9 +1190,10 @@ async function restartCommand(): Promise<number> {
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
+  const idle = envIdle(process.env) ?? preferences.config.idle;
   const started = await ensureDaemon(
     paths,
-    { port: data.port, host: data.bind, idle: preferences.config.idle, explicit: {}, restore: target },
+    { port: data.port, host: data.bind, idle, explicit: {}, restore: target },
     deadline,
   );
   if (!started) {
