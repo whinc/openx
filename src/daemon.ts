@@ -30,7 +30,7 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
-import { createEntry, FsError, fsStatusFor } from "./fs-ops.ts";
+import { createEntry, FsError, fsStatusFor, renameEntry } from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -704,23 +704,47 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     return writeError(400, "bad-request", "The request body must be a JSON object.");
   }
   const body = parsed as Record<string, unknown>;
-  if (body.op !== "create") return writeError(400, "bad-request", "Unsupported operation.");
-  if (body.kind !== "file" && body.kind !== "dir") {
-    return writeError(400, "bad-request", "The kind must be file or dir.");
+  if (body.op !== "create" && body.op !== "rename") {
+    return writeError(400, "bad-request", "Unsupported operation.");
   }
-  if (body.parent !== undefined && typeof body.parent !== "string") {
-    return writeError(400, "bad-request", "The parent must be a relative path string.");
+  if (body.op === "create") {
+    if (body.kind !== "file" && body.kind !== "dir") {
+      return writeError(400, "bad-request", "The kind must be file or dir.");
+    }
+    if (body.parent !== undefined && typeof body.parent !== "string") {
+      return writeError(400, "bad-request", "The parent must be a relative path string.");
+    }
+    if (body.name !== undefined && typeof body.name !== "string") {
+      return writeError(400, "bad-request", "The name must be a string.");
+    }
+    try {
+      const created = createEntry(entry.root, {
+        kind: body.kind,
+        parent: body.parent as string | undefined,
+        name: body.name as string | undefined,
+      });
+      return json({ ok: true, ...created }, 201);
+    } catch (error) {
+      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      throw error;
+    }
   }
-  if (body.name !== undefined && typeof body.name !== "string") {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", "The path must be a relative path string.");
+  }
+  if (typeof body.name !== "string") {
     return writeError(400, "bad-request", "The name must be a string.");
   }
+  if (body.replace !== undefined && typeof body.replace !== "boolean") {
+    return writeError(400, "bad-request", "The replace flag must be a boolean.");
+  }
   try {
-    const created = createEntry(entry.root, {
-      kind: body.kind,
-      parent: body.parent as string | undefined,
-      name: body.name as string | undefined,
+    const renamed = renameEntry(entry.root, {
+      path: body.path,
+      name: body.name,
+      replace: body.replace as boolean | undefined,
     });
-    return json({ ok: true, ...created }, 201);
+    return json({ ok: true, ...renamed });
   } catch (error) {
     if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
     throw error;

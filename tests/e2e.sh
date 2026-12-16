@@ -2464,6 +2464,9 @@ w_ro_api="http://127.0.0.1:$w_ro_port/__write/$w_ro_id"
 w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_ro_api")
 [ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses write requests with 403" || bad "write: read-only mode refuses write requests with 403" "got $w_ro_code"
 [ ! -e "$tmp/work/wdir/untitled" ] && pass "write: read-only refusal creates nothing" || bad "write: read-only refusal creates nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"file.txt","name":"renamed.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses rename with 403" || bad "write: read-only mode refuses rename with 403" "got $w_ro_code"
+[ -f "$tmp/work/wdir/file.txt" ] && [ ! -e "$tmp/work/wdir/renamed.txt" ] && pass "write: read-only rename changes nothing" || bad "write: read-only rename changes nothing"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2511,8 +2514,10 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: text/plain' -d '{}' "$w_api")
 [ "$w_code" = "400" ] && pass "write api: a non-JSON content type is 400" || bad "write api: a non-JSON content type is 400" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{' "$w_api")
 [ "$w_code" = "400" ] && pass "write api: malformed JSON is 400" || bad "write api: malformed JSON is 400" "got $w_code"
-w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"}' "$w_api")
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"bogus"}' "$w_api")
 [ "$w_code" = "400" ] && pass "write api: an unknown op is 400" || bad "write api: an unknown op is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: rename without a path is 400" || bad "write api: rename without a path is 400" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"symlink"}' "$w_api")
 [ "$w_code" = "400" ] && pass "write api: an invalid kind is 400" || bad "write api: an invalid kind is 400" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"/etc"}' "$w_api")
@@ -2541,11 +2546,88 @@ w_code=$(req -o "$tmp/w-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-
 [ "$w_code" = "409" ] && pass "write api: an existing name is 409" || bad "write api: an existing name is 409" "got $w_code"
 [ "$(cat "$tmp/work/wdir/file.txt")" = "inside" ] && pass "write api: a conflict leaves the existing file untouched" || bad "write api: a conflict leaves the existing file untouched"
 
+# rename: relative paths only, conflicts refused, single-file replace explicit.
+printf 'rename me\n' >"$tmp/work/wdir/rename-me.txt"
+mkdir -p "$tmp/work/wdir/olddir"
+printf 'child\n' >"$tmp/work/wdir/olddir/child.txt"
+
+w_code=$(req -o "$tmp/w-rename.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"rename-me.txt","name":"renamed.md"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"renamed.md"' "$tmp/w-rename.out" && pass "write api: rename moves a file" || bad "write api: rename moves a file" "$w_code $(cat "$tmp/w-rename.out")"
+[ "$(cat "$tmp/work/wdir/renamed.md" 2>/dev/null)" = "rename me" ] && [ ! -e "$tmp/work/wdir/rename-me.txt" ] && pass "write api: rename preserves the file and removes the old name" || bad "write api: rename preserves the file and removes the old name"
+
+w_code=$(req -o "$tmp/w-rename-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"olddir","name":"newdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"newdir"' "$tmp/w-rename-dir.out" && pass "write api: rename moves a folder" || bad "write api: rename moves a folder" "$w_code $(cat "$tmp/w-rename-dir.out")"
+[ "$(cat "$tmp/work/wdir/newdir/child.txt" 2>/dev/null)" = "child" ] && [ ! -e "$tmp/work/wdir/olddir" ] && pass "write api: folder rename keeps its contents" || bad "write api: folder rename keeps its contents"
+w_code=$(req -o "$tmp/w-rename-nested.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"newdir/child.txt","name":"renamed-child.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"newdir/renamed-child.txt"' "$tmp/w-rename-nested.out" && pass "write api: rename works inside a nested folder" || bad "write api: rename works inside a nested folder" "$w_code $(cat "$tmp/w-rename-nested.out")"
+
+w_code=$(req -o "$tmp/w-rename-bad.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":".."}' "$w_api")
+[ "$w_code" = "400" ] && grep -q '"message":"' "$tmp/w-rename-bad.out" && pass "write api: a dotdot rename name is 400 with a message" || bad "write api: a dotdot rename name is 400 with a message" "$w_code $(cat "$tmp/w-rename-bad.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":"a/b"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename name with a slash is 400" || bad "write api: a rename name with a slash is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":"bad\u0000name"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename name with NUL is 400" || bad "write api: a rename name with NUL is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"/etc/passwd","name":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute rename path is 400" || bad "write api: an absolute rename path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"../outside/secret","name":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename path traversal is 400" || bad "write api: a rename path traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"absent.txt","name":"x.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing rename source is 404" || bad "write api: a missing rename source is 404" "got $w_code"
+
+printf 'alpha\n' >"$tmp/work/wdir/a.txt"
+printf 'beta\n' >"$tmp/work/wdir/b.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"a.txt","name":"b.txt"}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: a rename conflict is 409 by default" || bad "write api: a rename conflict is 409 by default" "got $w_code"
+[ "$(cat "$tmp/work/wdir/a.txt")" = "alpha" ] && [ "$(cat "$tmp/work/wdir/b.txt")" = "beta" ] && pass "write api: a rename conflict changes nothing" || bad "write api: a rename conflict changes nothing"
+w_code=$(req -o "$tmp/w-replace.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"a.txt","name":"b.txt","replace":true}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: a single file rename replaces with replace=true" || bad "write api: a single file rename replaces with replace=true" "$w_code $(cat "$tmp/w-replace.out")"
+[ "$(cat "$tmp/work/wdir/b.txt")" = "alpha" ] && [ ! -e "$tmp/work/wdir/a.txt" ] && pass "write api: replace overwrites the target with the source" || bad "write api: replace overwrites the target with the source"
+
+mkdir -p "$tmp/work/wdir/left" "$tmp/work/wdir/right"
+printf 'L\n' >"$tmp/work/wdir/left/l.txt"
+printf 'R\n' >"$tmp/work/wdir/right/r.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"left","name":"right","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: a folder conflict stays 409 even with replace" || bad "write api: a folder conflict stays 409 even with replace" "got $w_code"
+[ "$(cat "$tmp/work/wdir/left/l.txt")" = "L" ] && [ "$(cat "$tmp/work/wdir/right/r.txt")" = "R" ] && pass "write api: a folder conflict changes nothing" || bad "write api: a folder conflict changes nothing"
+printf 'plain\n' >"$tmp/work/wdir/plain.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"plain.txt","name":"right","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && [ -f "$tmp/work/wdir/plain.txt" ] && [ -f "$tmp/work/wdir/right/r.txt" ] && pass "write api: a file cannot replace a folder" || bad "write api: a file cannot replace a folder" "got $w_code"
+
+printf 'outside target\n' >"$tmp/work/outside-w/target.txt"
+ln -s "$tmp/work/outside-w/target.txt" "$tmp/work/wdir/link-file.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"link-file.txt","name":"moved-link.txt"}' "$w_api")
+[ "$w_code" = "200" ] && [ -L "$tmp/work/wdir/moved-link.txt" ] && [ ! -e "$tmp/work/wdir/link-file.txt" ] && pass "write api: a symlink entry itself can be renamed" || bad "write api: a symlink entry itself can be renamed" "got $w_code"
+[ "$(cat "$tmp/work/outside-w/target.txt")" = "outside target" ] && pass "write api: renaming a symlink leaves its target alone" || bad "write api: renaming a symlink leaves its target alone"
+printf 'outside file\n' >"$tmp/work/outside-w/inside-escape.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"escape/inside-escape.txt","name":"moved.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/inside-escape.txt" ] && [ ! -e "$tmp/work/outside-w/moved.txt" ] && pass "write api: a symlinked parent is refused for rename" || bad "write api: a symlinked parent is refused for rename" "got $w_code"
+
+# A rename raises one change frame for the new path, for other tabs to notice.
+printf 'sse\n' >"$tmp/work/wdir/sse-old.txt"
+sleep 0.4
+w_tok=${w_dir_url##*token=}
+w_sse="$tmp/w-rename-sse"
+: >"$w_sse"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=$w_tok" >"$w_sse" &
+w_sse_pid=$!
+extra_pids="$extra_pids $w_sse_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"sse-old.txt","name":"sse-new.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: rename before the SSE check succeeds" || bad "write api: rename before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-new.txt"' "$w_sse" && pass "write api: a rename raises a change for the new path" || bad "write api: a rename raises a change for the new path" "$(cat "$w_sse")"
+kill "$w_sse_pid" 2>/dev/null || true
+
 # A file entry is always read-only, even in write mode.
 w_file_url=$(w_reg notes.txt 2>/dev/null)
 w_file_id=$(id_of "$w_file_url")
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
 [ "$w_code" = "403" ] && pass "write api: a file entry is 403 even in write mode" || bad "write api: a file entry is 403 even in write mode" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"notes.txt","name":"renamed.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses rename with 403" || bad "write api: a file entry refuses rename with 403" "got $w_code"
 req -L -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_file_url" >"$tmp/w-file-page.html"
 grep -q 'data-action="new-file"' "$tmp/w-file-page.html" && bad "write: a file entry page renders no write controls" || pass "write: a file entry page renders no write controls"
 w_ls=$(w_cli ls 2>/dev/null)
@@ -2563,6 +2645,8 @@ w_dis_id=$(id_of "$w_dis_url")
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
 [ "$w_code" = "403" ] && pass "write api: a --disable-write entry is 403" || bad "write api: a --disable-write entry is 403" "got $w_code"
 [ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"one.txt","name":"two.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && [ ! -e "$tmp/work/wro/two.txt" ] && pass "write api: a --disable-write entry refuses rename with 403" || bad "write api: a --disable-write entry refuses rename with 403" "got $w_code"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

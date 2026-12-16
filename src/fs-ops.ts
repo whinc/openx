@@ -3,7 +3,7 @@
 // checked without following symlinks and realpath'd back to the root, so no
 // write can escape the directory the user registered.
 
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
 export type CreateKind = "file" | "dir";
@@ -54,6 +54,22 @@ export interface CreatedEntry {
   path: string;
   kind: CreateKind;
   name: string;
+}
+
+export interface RenameOptions {
+  /** Existing path relative to the entry root, slash-separated. */
+  path: string;
+  /** New basename; the parent directory stays the same. */
+  name: string;
+  /** Replace an existing non-folder destination only after explicit confirmation. */
+  replace?: boolean;
+}
+
+export interface RenamedEntry {
+  /** New path relative to the entry root, slash-separated. */
+  path: string;
+  name: string;
+  kind: CreateKind;
 }
 
 const DEFAULT_NAMES: Record<CreateKind, string> = { file: "untitled", dir: "untitled folder" };
@@ -211,4 +227,82 @@ export function createEntry(root: string, options: CreateOptions): CreatedEntry 
     }
   }
   throw new FsError("conflict", "Could not find a free default name.");
+}
+
+/**
+ * Renames a file or folder in place. The source's parent is walked without
+ * following symlinks so only an entry inside the root can move; the source
+ * entry itself may be a symlink (only the link is renamed, never its target).
+ * An existing destination is refused unless it is the same entry (a case-only
+ * rename) or the caller explicitly replaces a single non-folder destination.
+ */
+export function renameEntry(root: string, options: RenameOptions): RenamedEntry {
+  if (options === null || typeof options !== "object") {
+    throw new FsError("invalid-path", "A rename request needs a path and a name.");
+  }
+  const parts = relativeParts(options.path);
+  if (parts.length === 0) {
+    throw new FsError("invalid-path", "Choose a file or folder to rename.");
+  }
+  if (options.replace !== undefined && typeof options.replace !== "boolean") {
+    throw new FsError("invalid-path", "The replace flag must be a boolean.");
+  }
+  const name = validName(options.name);
+  const realRoot = realRootOf(root);
+  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
+  const sourceName = parts[parts.length - 1]!;
+  const source = join(parent.dir, sourceName);
+  let sourceStat;
+  try {
+    sourceStat = lstatSync(source);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new FsError("not-found", "The file or folder no longer exists.");
+    }
+    throw mapSystemError(error, "Could not rename the entry.");
+  }
+  const isDir = sourceStat.isDirectory();
+  const destinationRel = [...parent.parts, name].join("/");
+  const result: RenamedEntry = { path: destinationRel, name, kind: isDir ? "dir" : "file" };
+  if (name === sourceName) return result;
+
+  const destination = join(parent.dir, name);
+  let destinationStat;
+  try {
+    destinationStat = lstatSync(destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      throw mapSystemError(error, "Could not rename the entry.");
+    }
+  }
+  if (destinationStat !== undefined) {
+    const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
+    if (!sameEntry) {
+      if (options.replace !== true) {
+        throw new FsError("conflict", `“${destinationRel}” already exists.`);
+      }
+      if (isDir) {
+        throw new FsError("conflict", `“${destinationRel}” already exists. Folders cannot be replaced.`);
+      }
+      if (destinationStat.isDirectory()) {
+        throw new FsError("conflict", `“${destinationRel}” already exists. A file cannot replace a folder.`);
+      }
+    }
+  }
+
+  try {
+    renameSync(source, destination);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") throw new FsError("not-found", "The file or folder no longer exists.");
+    if (code === "EACCES" || code === "EPERM") throw new FsError("permission", "Permission denied.");
+    if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR" || code === "ENOTDIR") {
+      throw new FsError("conflict", `“${destinationRel}” already exists.`);
+    }
+    if (code === "ENAMETOOLONG" || code === "EINVAL") {
+      throw new FsError("invalid-path", "The name is not valid.");
+    }
+    throw new FsError("io", "Could not rename the entry.");
+  }
+  return result;
 }

@@ -1,8 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEntry, FsError, fsStatusFor } from "../src/fs-ops.ts";
+import { createEntry, FsError, fsStatusFor, renameEntry } from "../src/fs-ops.ts";
 
 let base = "";
 let root = "";
@@ -115,5 +125,152 @@ describe("createEntry", () => {
     expect(fsStatusFor("conflict")).toBe(409);
     expect(fsStatusFor("permission")).toBe(403);
     expect(fsStatusFor("io")).toBe(500);
+  });
+});
+
+describe("renameEntry", () => {
+  test("renames a file in place, preserving its content and permissions", () => {
+    writeFileSync(join(root, "notes.txt"), "keep me");
+    chmodSync(join(root, "notes.txt"), 0o640);
+
+    const result = renameEntry(root, { path: "notes.txt", name: "renamed.md" });
+
+    expect(result).toEqual({ path: "renamed.md", name: "renamed.md", kind: "file" });
+    expect(readFileSync(join(root, "renamed.md"), "utf8")).toBe("keep me");
+    expect(statSync(join(root, "renamed.md")).mode & 0o777).toBe(0o640);
+    expect((() => { try { lstatSync(join(root, "notes.txt")); return "present"; } catch { return "absent"; } })()).toBe("absent");
+  });
+
+  test("renames a nested file inside a relative directory", () => {
+    mkdirSync(join(root, "notes"));
+    writeFileSync(join(root, "notes", "draft.md"), "draft");
+
+    const result = renameEntry(root, { path: "notes/draft.md", name: "final.md" });
+
+    expect(result).toEqual({ path: "notes/final.md", name: "final.md", kind: "file" });
+    expect(readFileSync(join(root, "notes", "final.md"), "utf8")).toBe("draft");
+  });
+
+  test("renames a folder with its contents intact", () => {
+    mkdirSync(join(root, "old", "deep"), { recursive: true });
+    writeFileSync(join(root, "old", "deep", "file.txt"), "inside");
+
+    const result = renameEntry(root, { path: "old", name: "new" });
+
+    expect(result).toEqual({ path: "new", name: "new", kind: "dir" });
+    expect(statSync(join(root, "new")).isDirectory()).toBe(true);
+    expect(readFileSync(join(root, "new", "deep", "file.txt"), "utf8")).toBe("inside");
+  });
+
+  test("refuses invalid names and paths with readable errors", () => {
+    writeFileSync(join(root, "file.txt"), "x");
+    for (const name of ["", ".", "..", "a/b", "a\\b", "a\u0000b", "line\nbreak"]) {
+      expect(kindOf(() => renameEntry(root, { path: "file.txt", name }))).toBe("invalid-path");
+    }
+    for (const path of ["", "/file.txt", "../file.txt", "a/../file.txt", "./file.txt", "missing//x", "a\\b"]) {
+      expect(kindOf(() => renameEntry(root, { path, name: "new.txt" }))).toBe("invalid-path");
+    }
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("x");
+  });
+
+  test("a missing source is not found", () => {
+    expect(kindOf(() => renameEntry(root, { path: "missing.txt", name: "new.txt" }))).toBe("not-found");
+  });
+
+  test("an existing destination is a conflict and leaves both entries untouched", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(root, "target.txt"), "target");
+
+    expect(kindOf(() => renameEntry(root, { path: "source.txt", name: "target.txt" }))).toBe("conflict");
+
+    expect(readFileSync(join(root, "source.txt"), "utf8")).toBe("source");
+    expect(readFileSync(join(root, "target.txt"), "utf8")).toBe("target");
+  });
+
+  test("a single file replace overwrites the target after explicit replace", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(root, "target.txt"), "target");
+    chmodSync(join(root, "source.txt"), 0o640);
+
+    const result = renameEntry(root, { path: "source.txt", name: "target.txt", replace: true });
+
+    expect(result).toEqual({ path: "target.txt", name: "target.txt", kind: "file" });
+    expect(readFileSync(join(root, "target.txt"), "utf8")).toBe("source");
+    expect(statSync(join(root, "target.txt")).mode & 0o777).toBe(0o640);
+    expect((() => { try { lstatSync(join(root, "source.txt")); return "present"; } catch { return "absent"; } })()).toBe("absent");
+  });
+
+  test("a folder conflict aborts even with replace and changes nothing", () => {
+    mkdirSync(join(root, "left"));
+    writeFileSync(join(root, "left", "a.txt"), "left");
+    mkdirSync(join(root, "right"));
+    writeFileSync(join(root, "right", "b.txt"), "right");
+
+    expect(kindOf(() => renameEntry(root, { path: "left", name: "right", replace: true }))).toBe("conflict");
+
+    expect(readFileSync(join(root, "left", "a.txt"), "utf8")).toBe("left");
+    expect(readFileSync(join(root, "right", "b.txt"), "utf8")).toBe("right");
+  });
+
+  test("a file cannot replace an existing folder even with replace", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    mkdirSync(join(root, "folder"));
+    writeFileSync(join(root, "folder", "keep.txt"), "keep");
+
+    expect(kindOf(() => renameEntry(root, { path: "source.txt", name: "folder", replace: true }))).toBe("conflict");
+
+    expect(readFileSync(join(root, "source.txt"), "utf8")).toBe("source");
+    expect(readFileSync(join(root, "folder", "keep.txt"), "utf8")).toBe("keep");
+  });
+
+  test("renaming a symlink moves the link itself without touching its target", () => {
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+
+    const result = renameEntry(root, { path: "link.txt", name: "moved-link.txt" });
+
+    expect(result).toEqual({ path: "moved-link.txt", name: "moved-link.txt", kind: "file" });
+    expect(lstatSync(join(root, "moved-link.txt")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
+  });
+
+  test("an existing symlink destination is a conflict and is not followed", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+
+    expect(kindOf(() => renameEntry(root, { path: "source.txt", name: "link.txt" }))).toBe("conflict");
+    expect(readFileSync(join(root, "source.txt"), "utf8")).toBe("source");
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
+  });
+
+  test("replacing a symlink destination swaps the link entry and leaves the target alone", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+
+    const result = renameEntry(root, { path: "source.txt", name: "link.txt", replace: true });
+
+    expect(result).toEqual({ path: "link.txt", name: "link.txt", kind: "file" });
+    expect(lstatSync(join(root, "link.txt")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(root, "link.txt"), "utf8")).toBe("source");
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
+  });
+
+  test("a symlinked parent is never followed for rename", () => {
+    mkdirSync(join(root, "real"));
+    writeFileSync(join(root, "real", "file.txt"), "x");
+    symlinkSync(join(root, "real"), join(root, "inside-link"));
+    symlinkSync(outside, join(root, "outside-link"));
+    writeFileSync(join(outside, "file.txt"), "outside");
+
+    expect(kindOf(() => renameEntry(root, { path: "inside-link/file.txt", name: "new.txt" }))).toBe("outside-root");
+    expect(kindOf(() => renameEntry(root, { path: "outside-link/file.txt", name: "new.txt" }))).toBe("outside-root");
+    expect(readFileSync(join(root, "real", "file.txt"), "utf8")).toBe("x");
+    expect(readFileSync(join(outside, "file.txt"), "utf8")).toBe("outside");
+  });
+
+  test("a root path cannot be renamed", () => {
+    expect(kindOf(() => renameEntry(root, { path: "", name: "new" }))).toBe("invalid-path");
   });
 });

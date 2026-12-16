@@ -2,9 +2,15 @@
 // rendered, fetches a folder's children when it is opened, and turns a file
 // selection into the page's own URL. Nothing else on the page is interactive.
 
-import { FileTree, type ContextMenuItem, type ContextMenuOpenContext } from "@pierre/trees";
+import {
+  FileTree,
+  type ContextMenuItem,
+  type ContextMenuOpenContext,
+  type FileTreeRenameEvent,
+} from "@pierre/trees";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
+import { askConfirm } from "./confirm.tsx";
 
 interface TreeData {
   id: string;
@@ -323,7 +329,7 @@ function boot(data: TreeData): void {
         // the loader may have brought it in already
       }
       // The acting tab selects the new row locally; opening a file waits for
-      // the reader's next click, and inline rename arrives in a later ticket.
+      // the reader's next click, and the fresh name is ready to type over.
       suppressSelection = true;
       try {
         for (const selected of model.getSelectedPaths()) {
@@ -336,12 +342,293 @@ function boot(data: TreeData): void {
         suppressSelection = false;
       }
       model.scrollToPath(treePath, { focus: false, offset: "nearest" });
+      startRenaming(treePath);
     } catch {
       showWriteError("Could not create the entry.");
     } finally {
       creating = false;
     }
   }
+  const canonicalTree = (path: string, isFolder: boolean): string => (isFolder ? path + "/" : path);
+  const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+  const treePathForEntry = (entryPath: string): string => {
+    const prefix = pageDir === "" ? "" : pageDir + "/";
+    return entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
+  };
+  const entryPathForTree = (treePath: string): string => joinRel(pageDir, treePath.replace(/\/+$/, ""));
+  let lastRenaming: { path: string; isFolder: boolean } | null = null;
+  let renameActive = false;
+  let renameInFlight = false;
+  let renameQuery: string | null = null;
+  const startRenaming = (path?: string): boolean => {
+    suppressSelection = true;
+    try {
+      return model.startRenaming(path);
+    } finally {
+      suppressSelection = false;
+    }
+  };
+
+  async function renameRequest(
+    entrySource: string,
+    name: string,
+    replace: boolean,
+  ): Promise<{ ok: true; path: string } | { ok: false; status: number; message: string }> {
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ op: "rename", path: entrySource, name, replace }),
+      });
+      let payload: { ok?: boolean; path?: string; message?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (response.ok && payload.ok === true && typeof payload.path === "string") {
+        return { ok: true, path: payload.path };
+      }
+      return { ok: false, status: response.status, message: payload.message || "Could not rename the entry." };
+    } catch {
+      return { ok: false, status: 0, message: "Could not rename the entry." };
+    }
+  }
+
+  /** Mark every path a rename may echo on the change stream as this tab's own. */
+  const markOwnRename = (
+    newEntryPath: string,
+    oldEntryPath: string,
+    isFolder: boolean,
+    newSelected: string | null,
+  ): void => {
+    markOwnChange(newEntryPath);
+    markOwnChange(oldEntryPath);
+    if (newSelected !== null) markOwnChange(joinRel(pageDir, newSelected));
+    if (!isFolder) return;
+    const prefix = canonicalTree(treePathForEntry(newEntryPath), true);
+    markOwnChange(entryPathForTree(prefix));
+    for (const path of known) {
+      if (path.startsWith(prefix)) markOwnChange(entryPathForTree(path));
+    }
+  };
+
+  const updatePanePath = (newSelected: string): void => {
+    const base = nameOf(newSelected);
+    const title = document.querySelector<HTMLElement>(".pane-title");
+    if (title !== null) {
+      title.textContent = base;
+      title.title = newSelected;
+    }
+    const dirLink = document.querySelector<HTMLElement>(".pane-dir");
+    if (dirLink !== null) {
+      const cut = newSelected.lastIndexOf("/");
+      if (cut === -1) dirLink.remove();
+      else dirLink.textContent = newSelected.slice(0, cut + 1);
+    }
+    const encoded = encodeRelPath(newSelected);
+    const external = document.querySelector<HTMLAnchorElement>(".pane-tools a[target=_blank]");
+    if (external !== null) external.setAttribute("href", encoded);
+    for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
+      ".pane-image img, figure.pane-media video, figure.pane-media audio, iframe.pane-frame",
+    )) {
+      media.setAttribute("src", encoded);
+      if (media instanceof HTMLImageElement) media.alt = base;
+    }
+    if (title !== null) document.title = base + " · " + data.name;
+  };
+
+  const confirmReplace = (destinationPublic: string): Promise<boolean> => {
+    const name = nameOf(destinationPublic);
+    return askConfirm({
+      title: "Replace “" + name + "”?",
+      description: "“" + destinationPublic + "” already exists in this folder. Replacing it overwrites the existing file.",
+      confirmLabel: "Replace",
+    });
+  };
+
+  const applyLocalRename = (options: {
+    sourcePublic: string;
+    destinationPublic: string;
+    isFolder: boolean;
+    modelAtSource: boolean;
+    replacedTarget: boolean;
+    newEntryPath: string;
+  }): void => {
+    const { sourcePublic, destinationPublic, isFolder, modelAtSource, replacedTarget, newEntryPath } = options;
+    const sourceCanonical = canonicalTree(sourcePublic, isFolder);
+    const destinationCanonical = canonicalTree(destinationPublic, isFolder);
+    const remapTree = (path: string): string => {
+      if (isFolder) {
+        return path === sourceCanonical || path.startsWith(sourceCanonical)
+          ? destinationCanonical + path.slice(sourceCanonical.length)
+          : path;
+      }
+      return path === sourceCanonical ? destinationCanonical : path;
+    };
+    if (replacedTarget) {
+      known.delete(destinationCanonical);
+      if (destinationCanonical !== sourceCanonical && model.getItem(destinationCanonical) !== null) {
+        suppressSelection = true;
+        try {
+          model.remove(destinationCanonical);
+        } finally {
+          suppressSelection = false;
+        }
+      }
+    }
+    const nextKnown = new Set<string>();
+    for (const path of known) nextKnown.add(remapTree(path));
+    known.clear();
+    for (const path of nextKnown) known.add(path);
+    const nextExpanded = new Set<string>();
+    let expandedChanged = false;
+    for (const path of expanded) {
+      const mapped = remapTree(path);
+      if (mapped !== path) expandedChanged = true;
+      nextExpanded.add(mapped);
+    }
+    if (expandedChanged) {
+      expanded.clear();
+      for (const path of nextExpanded) expanded.add(path);
+      remember(storageKey, [...expanded]);
+    }
+    if (modelAtSource) {
+      suppressSelection = true;
+      try {
+        model.move(sourceCanonical, destinationCanonical);
+      } catch {
+        try {
+          model.resetPaths([...known], { initialExpandedPaths: [...expanded] });
+        } catch {
+          // the next load will read the server's state again
+        }
+      } finally {
+        suppressSelection = false;
+      }
+    }
+    const oldSelected = data.selected;
+    let newSelected: string | null = null;
+    if (oldSelected !== null) {
+      let mapped = oldSelected;
+      if (isFolder && (oldSelected === sourcePublic || oldSelected.startsWith(sourcePublic + "/"))) {
+        mapped = destinationPublic + oldSelected.slice(sourcePublic.length);
+      } else if (!isFolder && oldSelected === sourcePublic) {
+        mapped = destinationPublic;
+      }
+      if (mapped !== oldSelected) newSelected = mapped;
+    }
+    if (newSelected !== null) {
+      data.selected = newSelected;
+      const selectedTreePath = canonicalTree(newSelected, false);
+      suppressSelection = true;
+      try {
+        const item = model.getItem(selectedTreePath);
+        if (item !== null) {
+          for (const selected of model.getSelectedPaths()) {
+            if (selected !== selectedTreePath) model.getItem(selected)?.deselect();
+          }
+          if (!item.isSelected()) item.select();
+        }
+      } finally {
+        suppressSelection = false;
+      }
+      model.scrollToPath(selectedTreePath, { focus: false, offset: "nearest" });
+      history.replaceState(null, "", urlFor(newSelected));
+      updatePanePath(newSelected);
+    }
+    markOwnRename(newEntryPath, joinRel(pageDir, sourcePublic), isFolder, newSelected);
+    clearWriteError();
+  };
+
+  async function handleLibraryRename(event: FileTreeRenameEvent): Promise<void> {
+    const sourcePublic = event.sourcePath;
+    const destinationPublic = event.destinationPath;
+    const isFolder = event.isFolder;
+    const sourceCanonical = canonicalTree(sourcePublic, isFolder);
+    const destinationCanonical = canonicalTree(destinationPublic, isFolder);
+    const entrySource = joinRel(pageDir, sourcePublic);
+    const name = nameOf(destinationPublic);
+    clearWriteError();
+    const result = await renameRequest(entrySource, name, false);
+    if (result.ok) {
+      applyLocalRename({
+        sourcePublic,
+        destinationPublic,
+        isFolder,
+        modelAtSource: false,
+        replacedTarget: false,
+        newEntryPath: result.path,
+      });
+      return;
+    }
+    // The tree moved the row optimistically; put it back before reporting the
+    // refusal so a failed rename never leaves the local tree changed.
+    if (sourceCanonical !== destinationCanonical) {
+      suppressSelection = true;
+      try {
+        model.move(destinationCanonical, sourceCanonical);
+      } catch {
+        // the next load will read the server's state again
+      } finally {
+        suppressSelection = false;
+      }
+    }
+    if (result.status === 409 && !isFolder) {
+      if (!(await confirmReplace(destinationPublic))) return;
+      const retry = await renameRequest(entrySource, name, true);
+      if (retry.ok) {
+        applyLocalRename({
+          sourcePublic,
+          destinationPublic,
+          isFolder,
+          modelAtSource: true,
+          replacedTarget: true,
+          newEntryPath: retry.path,
+        });
+        return;
+      }
+      showWriteError(retry.message);
+      return;
+    }
+    showWriteError(result.message);
+  }
+
+  async function handleRenameError(message: string): Promise<void> {
+    const info = lastRenaming;
+    const marker = '" already exists.';
+    if (info !== null && !info.isFolder && message.startsWith('"') && message.endsWith(marker)) {
+      const destinationPublic = message.slice(1, -marker.length);
+      const parent = info.path.slice(0, info.path.lastIndexOf("/") + 1);
+      const name = nameOf(destinationPublic);
+      const targetPublic = parent + name;
+      clearWriteError();
+      if (!(await confirmReplace(targetPublic))) return;
+      const retry = await renameRequest(joinRel(pageDir, info.path), name, true);
+      if (retry.ok) {
+        applyLocalRename({
+          sourcePublic: info.path,
+          destinationPublic: targetPublic,
+          isFolder: false,
+          modelAtSource: true,
+          replacedTarget: true,
+          newEntryPath: retry.path,
+        });
+      } else {
+        showWriteError(retry.message);
+      }
+      return;
+    }
+    showWriteError(message);
+  }
+
+  interface MenuAction {
+    id: string;
+    label: string;
+    run: () => void;
+  }
+  type MenuSection = MenuAction[];
   const menuButton = (label: string, onPick: () => void): HTMLButtonElement => {
     const button = document.createElement("button");
     button.type = "button";
@@ -350,6 +637,36 @@ function boot(data: TreeData): void {
     button.addEventListener("click", onPick);
     return button;
   };
+  const fillMenu = (menu: HTMLElement, sections: MenuSection[]): void => {
+    sections.forEach((section, index) => {
+      if (index > 0) menu.append(document.createElement("hr"));
+      for (const action of section) {
+        const button = menuButton(action.label, action.run);
+        button.dataset.action = action.id;
+        menu.append(button);
+      }
+    });
+  };
+  const menuHeight = (sections: MenuSection[]): number =>
+    8 + sections.reduce((sum, section) => sum + section.length * 30, 0) + Math.max(0, sections.length - 1) * 9;
+  const createActions = (parentEntryRel: string): MenuSection[] => [
+    [
+      {
+        id: "new-file",
+        label: "New file",
+        run: () => {
+          void createAt(parentEntryRel, "file");
+        },
+      },
+      {
+        id: "new-folder",
+        label: "New folder",
+        run: () => {
+          void createAt(parentEntryRel, "dir");
+        },
+      },
+    ],
+  ];
   const wireMenuKeys = (menu: HTMLElement, close: () => void): void => {
     menu.addEventListener("keydown", (event) => {
       const key = (event as KeyboardEvent).key;
@@ -373,15 +690,28 @@ function boot(data: TreeData): void {
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Row actions");
     const parent = parentFor(item);
-    const pick = (kind: "file" | "dir") => () => {
-      context.close({ restoreFocus: false });
-      void createAt(parent, kind);
+    const closing = (run: () => void) => () => {
+      context.close();
+      run();
     };
-    menu.append(menuButton("New file", pick("file")), menuButton("New folder", pick("dir")));
+    const sections: MenuSection[] = [
+      [
+        {
+          id: "rename",
+          label: "Rename",
+          run: () => {
+            context.close({ restoreFocus: false });
+            startRenaming(item.path);
+          },
+        },
+      ],
+      ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),
+    ];
+    fillMenu(menu, sections);
     wireMenuKeys(menu, () => context.close());
     const rect = context.anchorRect;
     const width = 164;
-    const height = 78;
+    const height = menuHeight(sections);
     const left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4));
     const top = Math.max(4, Math.min(rect.bottom + 2, window.innerHeight - height - 4));
     menu.style.left = left + "px";
@@ -400,6 +730,7 @@ function boot(data: TreeData): void {
     ...(data.writable === true
       ? {
           unsafeCSS: treeSurface().unsafeCSS + writeTreeCSS(),
+          labels: { ...treeSurface().labels, contextMenuTrigger: "Row actions" },
           composition: {
             contextMenu: {
               enabled: true,
@@ -408,9 +739,51 @@ function boot(data: TreeData): void {
               render: renderRowMenu,
             },
           },
+          renaming: {
+            canRename: (item) => {
+              renameActive = true;
+              renameQuery = activeQuery === "" ? null : activeQuery;
+              lastRenaming = { path: item.path, isFolder: item.isFolder };
+              return true;
+            },
+            onRename: (event) => {
+              renameActive = false;
+              renameInFlight = true;
+              void handleLibraryRename(event).finally(() => {
+                renameInFlight = false;
+              });
+            },
+            onError: (error) => {
+              renameActive = false;
+              void handleRenameError(error);
+            },
+          },
         }
       : {}),
-    onSearchChange: (value) => applySearch(value ?? ""),
+    onSearchChange: (value) => {
+      const next = value ?? "";
+      // Starting an inline rename makes the library close its search box to
+      // reveal the row; keep the reader's filter and restore it once the row
+      // is still part of the filtered view.
+      if (renameActive && next === "" && renameQuery !== null) {
+        const query = renameQuery;
+        queueMicrotask(() => {
+          if (!renameActive) return;
+          model.setSearch(query);
+          const path = lastRenaming?.path ?? "";
+          const matches = model.getSearchMatchingPaths();
+          const visible = matches.some(
+            (match) => match === path || match === path + "/" || match.startsWith(path + "/"),
+          );
+          if (!visible) {
+            model.setSearch(null);
+            applySearch("");
+          }
+        });
+        return;
+      }
+      applySearch(next);
+    },
     onExpandedChange: (path, open) => {
       if (open) expanded.add(path);
       else expanded.delete(path);
@@ -419,7 +792,7 @@ function boot(data: TreeData): void {
     // A folder opens in place; a file is a page of its own, so selecting one
     // asks the daemon for the same URL with the file named.
     onSelectionChange: (paths) => {
-      if (suppressSelection) return;
+      if (suppressSelection || renameActive || renameInFlight) return;
       const file = paths.find((path) => !path.endsWith("/"));
       if (file === undefined) {
         // A folder opens in place; selecting it would claim the file beside it
@@ -515,6 +888,9 @@ function boot(data: TreeData): void {
       if (key !== "Enter" && key !== "ArrowDown") return;
       const source = event.composedPath()[0] as HTMLElement | undefined;
       if (source?.tagName !== "INPUT") return;
+      // The inline rename input lives inside the row too: Enter belongs to the
+      // rename commit, not to opening the row the filter found.
+      if (source.closest('[role="treeitem"]') !== null) return;
       const rows = [...(host.shadowRoot?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].filter(
         (candidate) => candidate.getBoundingClientRect().height > 0,
       );
@@ -637,18 +1013,18 @@ function boot(data: TreeData): void {
       menu.className = "tree-menu";
       menu.setAttribute("role", "menu");
       menu.setAttribute("aria-label", "Create in this folder");
-      menu.append(
-        menuButton("New file", () => {
-          closeBlankMenu();
-          void createAt(parent, "file");
-        }),
-        menuButton("New folder", () => {
-          closeBlankMenu();
-          void createAt(parent, "dir");
-        }),
+      const sections: MenuSection[] = createActions(parent).map((section) =>
+        section.map((action) => ({
+          ...action,
+          run: () => {
+            closeBlankMenu();
+            action.run();
+          },
+        })),
       );
+      fillMenu(menu, sections);
       menu.style.left = Math.max(4, Math.min(x, window.innerWidth - 164)) + "px";
-      menu.style.top = Math.max(4, Math.min(y, window.innerHeight - 78)) + "px";
+      menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menuHeight(sections))) + "px";
       wireMenuKeys(menu, closeBlankMenu);
       document.body.appendChild(menu);
       blankMenu = menu;
@@ -666,6 +1042,63 @@ function boot(data: TreeData): void {
     };
     document.querySelector<HTMLElement>(".tree-host")?.addEventListener("contextmenu", showBlankMenu);
     document.querySelector<HTMLElement>(".pane-empty")?.addEventListener("contextmenu", showBlankMenu);
+
+    // F2 is the tree's rename key, but a focused input owns its keys: stop
+    // F2 from reaching the library's handler while any field is typing.
+    host.shadowRoot?.addEventListener(
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "F2") return;
+        const target = event.composedPath()[0] as HTMLElement | undefined;
+        if (
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.tagName === "SELECT" ||
+          target?.isContentEditable === true
+        ) {
+          event.stopPropagation();
+        }
+      },
+      true,
+    );
+
+    // Escape cancels inline rename without a rename callback; release the
+    // selection guard once the library has handled the key.
+    host.shadowRoot?.addEventListener(
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "Escape") return;
+        const target = event.composedPath()[0] as HTMLElement | undefined;
+        if (target?.hasAttribute?.("data-item-rename-input") === true) {
+          queueMicrotask(() => {
+            renameActive = false;
+          });
+        }
+      },
+      true,
+    );
+
+    // F2 renames the focused or selected row. The tree answers F2 itself when
+    // a row holds focus; this covers the rest of the page and stays out of the
+    // way while any input, textarea or editable element is typing.
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "F2" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      const typing = event.composedPath().some((node) => {
+        const element = node as HTMLElement;
+        return (
+          element?.tagName === "INPUT" ||
+          element?.tagName === "TEXTAREA" ||
+          element?.tagName === "SELECT" ||
+          element?.isContentEditable === true
+        );
+      });
+      if (typing) return;
+      if (document.querySelector('[data-slot="dialog-content"]') !== null) return;
+      const target = model.getFocusedPath() ?? data.selected ?? model.getSelectedPaths()[0] ?? undefined;
+      if (target === undefined) return;
+      if (startRenaming(target)) event.preventDefault();
+    });
   }
 
   // A modified click is the reader asking for a second tab, the way every link
