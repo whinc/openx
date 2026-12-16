@@ -750,10 +750,22 @@ export interface StreamScriptInput {
  * fallback when the daemon already holds its four streams.
  */
 const OWN_CHANGE_CHECK = `    var own = window.__openxOwnChanges;
-    if (own && Object.prototype.hasOwnProperty.call(own, payload.path)) {
-      var deadline = own[payload.path];
-      delete own[payload.path];
-      if (typeof deadline === "number" && deadline > Date.now()) return;
+    if (own) {
+      var deadline = Object.prototype.hasOwnProperty.call(own, payload.path) ? own[payload.path] : null;
+      if (deadline !== null) delete own[payload.path];
+      var suppressed = typeof deadline === "number" && deadline > Date.now();
+      if (!suppressed) {
+        var cut = payload.path.lastIndexOf("/");
+        while (cut > 0) {
+          var until = own[payload.path.slice(0, cut + 1)];
+          if (typeof until === "number" && until > Date.now()) {
+            suppressed = true;
+            break;
+          }
+          cut = payload.path.lastIndexOf("/", cut - 1);
+        }
+      }
+      if (suppressed) return;
     }`;
 
 export function streamScript({ id, path, index, writable = false }: StreamScriptInput): string {

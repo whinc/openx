@@ -271,6 +271,12 @@ function boot(data: TreeData): void {
     if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
     bridge.__openxOwnChanges[encodeRelPath(entryRelPath)] = Date.now() + 5000;
   };
+  /** Marks a whole copied subtree as this tab's own so its watcher burst stays quiet. */
+  const markOwnSubtreeChange = (entryRelPath: string): void => {
+    const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
+    if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
+    bridge.__openxOwnChanges[encodeRelPath(entryRelPath.replace(/\/+$/, "")) + "/"] = Date.now() + 5000;
+  };
   const parentFor = (item: ContextMenuItem | null): string => {
     const bare = item === null ? "" : item.path.replace(/\/+$/, "");
     let inside = bare;
@@ -347,6 +353,85 @@ function boot(data: TreeData): void {
       showWriteError("Could not create the entry.");
     } finally {
       creating = false;
+    }
+  }
+  let duplicating = false;
+  async function duplicateAt(treeSourcePath: string): Promise<void> {
+    if (duplicating) return;
+    duplicating = true;
+    clearWriteError();
+    try {
+      const entrySource = joinRel(pageDir, treeSourcePath.replace(/\/+$/, ""));
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ op: "duplicate", path: entrySource }),
+      });
+      let payload: { ok?: boolean; path?: string; kind?: string; message?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (!response.ok || payload.ok !== true || typeof payload.path !== "string") {
+        showWriteError(payload.message || "Could not duplicate the entry.");
+        return;
+      }
+      const entryPath = payload.path;
+      const kind = payload.kind === "dir" ? "dir" : "file";
+      markOwnChange(entryPath);
+      if (kind === "dir") markOwnSubtreeChange(entryPath);
+      const prefix = pageDir === "" ? "" : pageDir + "/";
+      const rel = entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
+      const treePath = rel + (kind === "dir" ? "/" : "");
+      const parts = rel.split("/").filter(Boolean);
+      let trail = "";
+      for (let index = 0; index < parts.length - 1; index++) {
+        trail += parts[index] + "/";
+        if (!known.has(trail)) {
+          known.add(trail);
+          try {
+            model.add(trail);
+          } catch {
+            // an ancestor that already exists is fine
+          }
+        }
+        const ancestor = model.getItem(trail);
+        if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
+      }
+      known.add(treePath);
+      try {
+        model.add(treePath);
+      } catch {
+        // the loader may have brought it in already
+      }
+      // The copy has children on disk but was not listed yet: let expanding it
+      // fetch the subtree from the daemon instead of looking empty.
+      if (kind === "dir") {
+        try {
+          model.markDirectoryUnloaded(treePath);
+        } catch {
+          // older tree model: the copy still shows as a folder
+        }
+      }
+      // Select the new copy locally without opening it or moving the pane.
+      suppressSelection = true;
+      try {
+        for (const selected of model.getSelectedPaths()) {
+          if (selected !== treePath) model.getItem(selected)?.deselect();
+        }
+        const copied = model.getItem(treePath);
+        copied?.select();
+        copied?.focus();
+      } finally {
+        suppressSelection = false;
+      }
+      model.scrollToPath(treePath, { focus: false, offset: "nearest" });
+    } catch {
+      showWriteError("Could not duplicate the entry.");
+    } finally {
+      duplicating = false;
     }
   }
   const canonicalTree = (path: string, isFolder: boolean): string => (isFolder ? path + "/" : path);
@@ -703,6 +788,13 @@ function boot(data: TreeData): void {
             context.close({ restoreFocus: false });
             startRenaming(item.path);
           },
+        },
+        {
+          id: "duplicate",
+          label: "Duplicate",
+          run: closing(() => {
+            void duplicateAt(item.path);
+          }),
         },
       ],
       ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),

@@ -2467,6 +2467,9 @@ w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 
 w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"file.txt","name":"renamed.txt"}' "$w_ro_api")
 [ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses rename with 403" || bad "write: read-only mode refuses rename with 403" "got $w_ro_code"
 [ -f "$tmp/work/wdir/file.txt" ] && [ ! -e "$tmp/work/wdir/renamed.txt" ] && pass "write: read-only rename changes nothing" || bad "write: read-only rename changes nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses duplicate with 403" || bad "write: read-only mode refuses duplicate with 403" "got $w_ro_code"
+[ ! -e "$tmp/work/wdir/file copy.txt" ] && pass "write: read-only duplicate writes nothing" || bad "write: read-only duplicate writes nothing"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2619,7 +2622,37 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"
 i=0
 while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 grep -q '"path":"sse-new.txt"' "$w_sse" && pass "write api: a rename raises a change for the new path" || bad "write api: a rename raises a change for the new path" "$(cat "$w_sse")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"sse-new.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: duplicate before the SSE check succeeds" || bad "write api: duplicate before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new%20copy.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-new%20copy.txt"' "$w_sse" && pass "write api: a duplicate raises a change for the new path" || bad "write api: a duplicate raises a change for the new path" "$(cat "$w_sse")"
 kill "$w_sse_pid" 2>/dev/null || true
+
+# duplicate: files and folders get copy names, recursively, never overwriting.
+printf 'duplicate me\n' >"$tmp/work/wdir/dup.txt"
+w_code=$(req -o "$tmp/w-dup.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dup.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dup copy.txt"' "$tmp/w-dup.out" && grep -q '"kind":"file"' "$tmp/w-dup.out" && pass "write api: duplicates a file with copy in its name" || bad "write api: duplicates a file with copy in its name" "$w_code $(cat "$tmp/w-dup.out")"
+[ "$(cat "$tmp/work/wdir/dup copy.txt" 2>/dev/null)" = "duplicate me" ] && [ "$(cat "$tmp/work/wdir/dup.txt")" = "duplicate me" ] && pass "write api: duplicate preserves the file and leaves the original" || bad "write api: duplicate preserves the file and leaves the original"
+w_code=$(req -o "$tmp/w-dup2.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dup.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dup copy 2.txt"' "$tmp/w-dup2.out" && pass "write api: duplicate increments the copy name on collision" || bad "write api: duplicate increments the copy name on collision" "$w_code $(cat "$tmp/w-dup2.out")"
+mkdir -p "$tmp/work/wdir/dupdir/nested"
+printf 'child\n' >"$tmp/work/wdir/dupdir/nested/child.txt"
+w_code=$(req -o "$tmp/w-dupdir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dupdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dupdir copy"' "$tmp/w-dupdir.out" && grep -q '"kind":"dir"' "$tmp/w-dupdir.out" && pass "write api: duplicates a folder with copy in its name" || bad "write api: duplicates a folder with copy in its name" "$w_code $(cat "$tmp/w-dupdir.out")"
+[ -f "$tmp/work/wdir/dupdir copy/nested/child.txt" ] && [ "$(cat "$tmp/work/wdir/dupdir copy/nested/child.txt")" = "child" ] && pass "write api: duplicate copies a folder subtree recursively" || bad "write api: duplicate copies a folder subtree recursively"
+w_code=$(req -o "$tmp/w-dupdir2.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dupdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dupdir copy 2"' "$tmp/w-dupdir2.out" && pass "write api: duplicate increments a folder copy name" || bad "write api: duplicate increments a folder copy name" "$w_code $(cat "$tmp/w-dupdir2.out")"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"../outside/secret"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: duplicate path traversal is 400" || bad "write api: duplicate path traversal is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"/etc/passwd"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute duplicate path is 400" || bad "write api: an absolute duplicate path is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"absent.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing duplicate source is 404" || bad "write api: a missing duplicate source is 404" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: duplicate without a path is 400" || bad "write api: duplicate without a path is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"escape/inside-escape.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ ! -e "$tmp/work/outside-w/inside-escape copy.txt" ] && pass "write api: a symlinked parent is refused for duplicate" || bad "write api: a symlinked parent is refused for duplicate" "got $w_code"
 
 # A file entry is always read-only, even in write mode.
 w_file_url=$(w_reg notes.txt 2>/dev/null)
@@ -2628,6 +2661,8 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create"
 [ "$w_code" = "403" ] && pass "write api: a file entry is 403 even in write mode" || bad "write api: a file entry is 403 even in write mode" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"notes.txt","name":"renamed.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
 [ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses rename with 403" || bad "write api: a file entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"notes.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ ! -e "$tmp/work/notes copy.txt" ] && pass "write api: a file entry refuses duplicate with 403" || bad "write api: a file entry refuses duplicate with 403" "got $w_code"
 req -L -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_file_url" >"$tmp/w-file-page.html"
 grep -q 'data-action="new-file"' "$tmp/w-file-page.html" && bad "write: a file entry page renders no write controls" || pass "write: a file entry page renders no write controls"
 w_ls=$(w_cli ls 2>/dev/null)
@@ -2647,6 +2682,8 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create"
 [ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"one.txt","name":"two.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
 [ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && [ ! -e "$tmp/work/wro/two.txt" ] && pass "write api: a --disable-write entry refuses rename with 403" || bad "write api: a --disable-write entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ ! -e "$tmp/work/wro/one copy.txt" ] && pass "write api: a --disable-write entry refuses duplicate with 403" || bad "write api: a --disable-write entry refuses duplicate with 403" "got $w_code"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

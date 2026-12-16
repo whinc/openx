@@ -3,7 +3,7 @@
 // checked without following symlinks and realpath'd back to the root, so no
 // write can escape the directory the user registered.
 
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, type Stats } from "node:fs";
 import { join, sep } from "node:path";
 
 export type CreateKind = "file" | "dir";
@@ -67,6 +67,18 @@ export interface RenameOptions {
 
 export interface RenamedEntry {
   /** New path relative to the entry root, slash-separated. */
+  path: string;
+  name: string;
+  kind: CreateKind;
+}
+
+export interface DuplicateOptions {
+  /** Existing path relative to the entry root, slash-separated. */
+  path: string;
+}
+
+export interface DuplicatedEntry {
+  /** Path of the new copy, relative to the entry root, slash-separated. */
   path: string;
   name: string;
   kind: CreateKind;
@@ -305,4 +317,100 @@ export function renameEntry(root: string, options: RenameOptions): RenamedEntry 
     throw new FsError("io", "Could not rename the entry.");
   }
   return result;
+}
+
+/** The nth candidate name for a copy: `name copy.ext`, then `name copy 2.ext`… */
+function duplicateCandidate(name: string, isDir: boolean, attempt: number): string {
+  let base = name;
+  let extension = "";
+  if (!isDir) {
+    const dot = name.lastIndexOf(".");
+    if (dot > 0 && dot < name.length - 1) {
+      base = name.slice(0, dot);
+      extension = name.slice(dot);
+    }
+  }
+  const suffix = attempt === 0 ? " copy" : ` copy ${attempt + 1}`;
+  return base + suffix + extension;
+}
+
+function copyFileExclusive(source: string, destination: string, sourceStat: Stats): void {
+  if (sourceStat.isSymbolicLink()) {
+    symlinkSync(readlinkSync(source), destination);
+    return;
+  }
+  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  try {
+    chmodSync(destination, sourceStat.mode & 0o777);
+  } catch {
+    // best effort: a filesystem without chmod still has the copy
+  }
+}
+
+function copyEntryExclusive(source: string, destination: string, sourceStat: Stats): void {
+  if (sourceStat.isDirectory()) {
+    // Create writable first so a read-only source folder can still receive
+    // its children; the source mode is applied once the subtree is complete.
+    mkdirSync(destination, { mode: 0o700 });
+    try {
+      for (const name of readdirSync(source)) {
+        const childSource = join(source, name);
+        copyEntryExclusive(childSource, join(destination, name), lstatSync(childSource));
+      }
+      chmodSync(destination, sourceStat.mode & 0o777);
+    } catch (error) {
+      rmSync(destination, { recursive: true, force: true });
+      throw error;
+    }
+    return;
+  }
+  if (sourceStat.isFile() || sourceStat.isSymbolicLink()) {
+    copyFileExclusive(source, destination, sourceStat);
+    return;
+  }
+  throw new FsError("invalid-path", "Only regular files and folders can be copied.");
+}
+
+/**
+ * Copies a file or folder beside itself under a `copy` name, incrementing the
+ * name until it is free so no existing entry is overwritten. The source parent
+ * is walked without following symlinks, and symlinks inside the copied subtree
+ * are recreated as links rather than followed.
+ */
+export function duplicateEntry(root: string, options: DuplicateOptions): DuplicatedEntry {
+  if (options === null || typeof options !== "object") {
+    throw new FsError("invalid-path", "A duplicate request needs a path.");
+  }
+  const parts = relativeParts(options.path);
+  if (parts.length === 0) {
+    throw new FsError("invalid-path", "Choose a file or folder to duplicate.");
+  }
+  const realRoot = realRootOf(root);
+  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
+  const sourceName = parts[parts.length - 1]!;
+  const source = join(parent.dir, sourceName);
+  let sourceStat: Stats;
+  try {
+    sourceStat = lstatSync(source);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new FsError("not-found", "The file or folder no longer exists.");
+    }
+    throw mapSystemError(error, "Could not duplicate the entry.");
+  }
+  const isDir = sourceStat.isDirectory();
+  const kind: CreateKind = isDir ? "dir" : "file";
+  for (let attempt = 0; attempt < MAX_DEFAULT_ATTEMPTS; attempt++) {
+    const candidate = duplicateCandidate(sourceName, isDir, attempt);
+    const destination = join(parent.dir, candidate);
+    try {
+      copyEntryExclusive(source, destination, sourceStat);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") continue;
+      if (error instanceof FsError) throw error;
+      throw mapSystemError(error, "Could not duplicate the entry.");
+    }
+    return { path: [...parent.parts, candidate].join("/"), name: candidate, kind };
+  }
+  throw new FsError("conflict", "Could not find a free copy name.");
 }
