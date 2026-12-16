@@ -30,6 +30,7 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
+import { createEntry, FsError, fsStatusFor } from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -302,10 +303,15 @@ function unlinkStaleSocket(socketPath: string): void {
   }
 }
 
-function handleRequest(req: Request, state: State): Response {
+async function handleRequest(req: Request, state: State): Promise<Response> {
   try {
     const url = new URL(req.url);
-    if (req.method !== "GET" && req.method !== "HEAD") return plain("Method Not Allowed", 405);
+    // The write route is the one POST surface; every other route stays
+    // GET/HEAD, and a wrong method is refused before authorisation.
+    const isWrite = url.pathname.startsWith("/__write/");
+    if (req.method !== "GET" && req.method !== "HEAD" && !(isWrite && req.method === "POST")) {
+      return plain("Method Not Allowed", 405);
+    }
     if (url.pathname === "/__openx") {
       if (req.method !== "GET") return plain("Method Not Allowed", 405);
       return json({ app: APP, uid: process.getuid?.() ?? 0, pid: process.pid, version: VERSION });
@@ -320,6 +326,7 @@ function handleRequest(req: Request, state: State): Response {
 
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
     if (url.pathname.startsWith("/__tree/")) return serveTree(req, state, url.pathname);
+    if (isWrite) return serveWrite(req, state, url.pathname);
 
     // The change stream sits inside the auth gate like every other route, and
     // answers a method other than GET with 405 rather than pretending to be a
@@ -356,11 +363,12 @@ function handleRequest(req: Request, state: State): Response {
     // A HEAD never sets a cookie: only a GET may turn a token into a session.
     if (byToken && !isHead(req)) headers.set("Set-Cookie", cookieFor(state));
 
+    const writable = state.write && entry.kind === "dir" && !entry.readOnly;
     if (rest === undefined) {
       const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
-      return serveResource(req, headers, entry, target, navigation, state.token, state.theme);
+      return serveResource(req, headers, entry, target, navigation, state.token, state.theme, writable);
     }
-    return serveResource(req, headers, entry, rest, navigation, state.token, state.theme);
+    return serveResource(req, headers, entry, rest, navigation, state.token, state.theme, writable);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
     return plain("Internal Error", 500);
@@ -440,6 +448,7 @@ function serveResource(
   navigation: boolean,
   token: string,
   theme: Theme,
+  writable: boolean,
 ): Response {
   const file = resolvePath(entry.root, rawRest);
   if (!file) return miss(req, "not-found", 404, undefined, theme);
@@ -449,7 +458,7 @@ function serveResource(
   } catch {
     return miss(req, "not-found", 404, undefined, theme);
   }
-  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token, theme);
+  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token, theme, writable);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
   if (!stat.isFile()) return miss(req, "not-found", 404, undefined, theme);
@@ -504,7 +513,15 @@ function serveResource(
  * A file entry's served root is its parent directory; the directory itself is
  * there only so relative subresources resolve. It stays unlistable.
  */
-function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, token: string, theme: Theme): Response {
+function serveIndex(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  dir: string,
+  token: string,
+  theme: Theme,
+  writable: boolean,
+): Response {
   if (entry.kind !== "dir") return miss(req, "not-found", 404, undefined, theme);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
@@ -549,6 +566,7 @@ function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string, t
     nonce,
     token,
     theme,
+    writable,
   });
   if (html === null) return miss(req, "not-found", 404, undefined, theme);
   const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
@@ -639,6 +657,74 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   if (query !== null) return json(findListing(dir, query));
   const listing = childListing(dir, "");
   return json({ paths: listing.paths, unloadedDirectories: listing.unloaded });
+}
+
+const WRITE_PATH = /^\/__write\/([0-9a-z]{8})$/;
+/** A control request is tiny; anything larger is refused before parsing. */
+const WRITE_BODY_LIMIT = 64 * 1024;
+
+function writeError(status: number, kind: string, message: string): Response {
+  return json({ ok: false, error: kind, message }, status);
+}
+
+/**
+ * The write surface: one JSON endpoint per operation on directory entries.
+ * Authentication is the same origin cookie/token as every other route; write
+ * mode and the entry's read-only state are checked before the body is read.
+ */
+async function serveWrite(req: Request, state: State, pathname: string): Promise<Response> {
+  if (req.method !== "POST") return writeError(405, "method-not-allowed", "Use POST.");
+  const match = WRITE_PATH.exec(pathname);
+  if (match === null) return writeError(404, "not-found", "No such entry.");
+  const entry = state.entries.get(match[1]!);
+  if (entry === undefined) return writeError(404, "not-found", "No such entry.");
+  if (!state.write) return writeError(403, "forbidden", "Write mode is off.");
+  if (entry.kind !== "dir") return writeError(403, "forbidden", "File entries are read-only.");
+  if (entry.readOnly) return writeError(403, "forbidden", "This entry is read-only.");
+
+  const type = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (!type.startsWith("application/json")) {
+    return writeError(400, "bad-request", "Expected an application/json body.");
+  }
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > WRITE_BODY_LIMIT) {
+    return writeError(400, "bad-request", "The request body is too large.");
+  }
+  const text = await req.text();
+  if (text.length > WRITE_BODY_LIMIT) {
+    return writeError(400, "bad-request", "The request body is too large.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return writeError(400, "bad-json", "The request body is not valid JSON.");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return writeError(400, "bad-request", "The request body must be a JSON object.");
+  }
+  const body = parsed as Record<string, unknown>;
+  if (body.op !== "create") return writeError(400, "bad-request", "Unsupported operation.");
+  if (body.kind !== "file" && body.kind !== "dir") {
+    return writeError(400, "bad-request", "The kind must be file or dir.");
+  }
+  if (body.parent !== undefined && typeof body.parent !== "string") {
+    return writeError(400, "bad-request", "The parent must be a relative path string.");
+  }
+  if (body.name !== undefined && typeof body.name !== "string") {
+    return writeError(400, "bad-request", "The name must be a string.");
+  }
+  try {
+    const created = createEntry(entry.root, {
+      kind: body.kind,
+      parent: body.parent as string | undefined,
+      name: body.name as string | undefined,
+    });
+    return json({ ok: true, ...created }, 201);
+  } catch (error) {
+    if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+    throw error;
+  }
 }
 
 interface GeneratedPage {
@@ -998,10 +1084,10 @@ function plain(body: string, status: number): Response {
   return new Response(body, { status, headers });
 }
 
-function json(value: unknown): Response {
+function json(value: unknown, status = 200): Response {
   const headers = baseHeaders();
   headers.set("Content-Type", "application/json; charset=utf-8");
-  return new Response(JSON.stringify(value), { status: 200, headers });
+  return new Response(JSON.stringify(value), { status, headers });
 }
 
 function redirect(url: URL, headers: Headers): Response {

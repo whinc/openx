@@ -1,0 +1,214 @@
+// Filesystem operations for writable directory entries: pure functions over
+// the registered root and client-supplied relative paths. Every component is
+// checked without following symlinks and realpath'd back to the root, so no
+// write can escape the directory the user registered.
+
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
+
+export type CreateKind = "file" | "dir";
+
+export type FsErrorKind =
+  | "invalid-path"
+  | "outside-root"
+  | "not-found"
+  | "conflict"
+  | "permission"
+  | "io";
+
+/** A failed operation with a stable kind the HTTP layer can map to a status. */
+export class FsError extends Error {
+  constructor(
+    readonly kind: FsErrorKind,
+    message: string,
+  ) {
+    super(message);
+    this.name = "FsError";
+  }
+}
+
+export function fsStatusFor(kind: FsErrorKind): number {
+  switch (kind) {
+    case "invalid-path":
+    case "outside-root":
+      return 400;
+    case "not-found":
+      return 404;
+    case "conflict":
+      return 409;
+    case "permission":
+      return 403;
+    case "io":
+      return 500;
+  }
+}
+
+export interface CreateOptions {
+  parent?: string;
+  name?: string;
+  kind: CreateKind;
+}
+
+export interface CreatedEntry {
+  /** Relative to the entry root, slash-separated. */
+  path: string;
+  kind: CreateKind;
+  name: string;
+}
+
+const DEFAULT_NAMES: Record<CreateKind, string> = { file: "untitled", dir: "untitled folder" };
+const MAX_DEFAULT_ATTEMPTS = 10_000;
+
+function mapSystemError(error: unknown, fallback: string): FsError {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EEXIST") return new FsError("conflict", "That name already exists.");
+  if (code === "ENOENT") return new FsError("not-found", "The parent folder does not exist.");
+  if (code === "EACCES" || code === "EPERM") {
+    return new FsError("permission", "Permission denied.");
+  }
+  if (code === "ENAMETOOLONG" || code === "EINVAL") {
+    return new FsError("invalid-path", "The path is not valid.");
+  }
+  return new FsError("io", fallback);
+}
+
+function relativeParts(value: unknown): string[] {
+  if (value === undefined || value === "") return [];
+  if (typeof value !== "string" || value.includes("\0") || value.includes("\\") || value.startsWith("/")) {
+    throw new FsError("invalid-path", "Paths must be relative to the entry root.");
+  }
+  const parts = value.split("/");
+  for (const part of parts) {
+    if (part === "" || part === "." || part === "..") {
+      throw new FsError("invalid-path", "Paths must not contain empty, dot or parent segments.");
+    }
+  }
+  return parts;
+}
+
+function validName(value: unknown): string {
+  if (typeof value !== "string" || value === "" || value === "." || value === "..") {
+    throw new FsError("invalid-path", "The name is not valid.");
+  }
+  if (/[\u0000-\u001f\u007f/\\]/.test(value)) {
+    throw new FsError("invalid-path", "The name contains characters that are not allowed.");
+  }
+  return value;
+}
+
+function realRootOf(root: string): string {
+  let real: string;
+  try {
+    real = realpathSync(root);
+  } catch (error) {
+    throw mapSystemError(error, "The entry root is not readable.");
+  }
+  let stat;
+  try {
+    stat = statSync(real);
+  } catch (error) {
+    throw mapSystemError(error, "The entry root is not readable.");
+  }
+  if (!stat.isDirectory()) throw new FsError("invalid-path", "The entry root is not a directory.");
+  return real;
+}
+
+function withinRoot(realRoot: string, path: string): boolean {
+  return path === realRoot || path.startsWith(realRoot + sep);
+}
+
+/**
+ * The existing parent directory for a create, with every component checked as
+ * a real directory and not a symlink. A symlink anywhere on the way is refused
+ * outright, whether it points out of the root or not.
+ */
+function resolveParent(realRoot: string, parent: unknown): { dir: string; parts: string[] } {
+  const parts = relativeParts(parent);
+  let current = realRoot;
+  for (const part of parts) {
+    const next = join(current, part);
+    let stat;
+    try {
+      stat = lstatSync(next);
+    } catch (error) {
+      throw mapSystemError(error, "The parent folder does not exist.");
+    }
+    if (stat.isSymbolicLink()) {
+      throw new FsError("outside-root", "Symlinked paths are not followed for writes.");
+    }
+    if (!stat.isDirectory()) {
+      throw new FsError("invalid-path", "The parent path is not a directory.");
+    }
+    current = next;
+  }
+  let real: string;
+  try {
+    real = realpathSync(current);
+  } catch (error) {
+    throw mapSystemError(error, "The parent folder does not exist.");
+  }
+  if (real !== current || !withinRoot(realRoot, real)) {
+    throw new FsError("outside-root", "The path resolves outside the entry root.");
+  }
+  return { dir: current, parts };
+}
+
+function makeEntry(parentDir: string, name: string, kind: CreateKind, rel: string): CreatedEntry {
+  const target = join(parentDir, name);
+  try {
+    if (kind === "file") {
+      const fd = openSync(target, "wx", 0o666);
+      closeSync(fd);
+      try {
+        chmodSync(target, 0o644);
+      } catch {
+        // best effort: a filesystem without chmod still has the file
+      }
+    } else {
+      mkdirSync(target, { mode: 0o777 });
+      try {
+        chmodSync(target, 0o755);
+      } catch {
+        // best effort
+      }
+    }
+  } catch (error) {
+    throw mapSystemError(error, "Could not create the entry.");
+  }
+  return { path: rel, kind, name };
+}
+
+/**
+ * Creates an empty file or folder under `parent` (relative to the entry root).
+ * Without a name the default `untitled` / `untitled folder` is used and
+ * incremented with `-1`, `-2`… until a free name is found; an explicit name
+ * is created exclusively and reports a conflict when anything already uses it.
+ */
+export function createEntry(root: string, options: CreateOptions): CreatedEntry {
+  if (options === null || typeof options !== "object") {
+    throw new FsError("invalid-path", "A create request needs a kind.");
+  }
+  if (options.kind !== "file" && options.kind !== "dir") {
+    throw new FsError("invalid-path", "The kind must be file or dir.");
+  }
+  const realRoot = realRootOf(root);
+  const parent = resolveParent(realRoot, options.parent);
+  const joined = (name: string): string => [...parent.parts, name].join("/");
+
+  if (options.name !== undefined) {
+    const name = validName(options.name);
+    return makeEntry(parent.dir, name, options.kind, joined(name));
+  }
+
+  const base = DEFAULT_NAMES[options.kind];
+  for (let index = 0; index < MAX_DEFAULT_ATTEMPTS; index++) {
+    const name = index === 0 ? base : `${base}-${index}`;
+    try {
+      return makeEntry(parent.dir, name, options.kind, joined(name));
+    } catch (error) {
+      if (error instanceof FsError && error.kind === "conflict") continue;
+      throw error;
+    }
+  }
+  throw new FsError("conflict", "Could not find a free default name.");
+}
