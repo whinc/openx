@@ -1774,6 +1774,139 @@ grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with c
 got=$(code "$live_origin/d/$live_id/?token=$live_tok")
 [ "$got" = "404" ] && pass "a closed entry is 404" || bad "a closed entry is 404" "got $got"
 
+# --- .gitignore filtering --------------------------------------------------
+# A directory's .gitignore silences change events for the paths it ignores,
+# while the tree and the opening listing still show them.
+mkdir -p "$tmp/gi/proj/sub" "$tmp/gi/proj/src" "$tmp/gi/proj/.git" "$tmp/gi/other" "$tmp/rt-gi"
+chmod 700 "$tmp/rt-gi"
+cat >"$tmp/gi/proj/.gitignore" <<'GI'
+dist/
+*.log
+!keep.log
+*.tmp
+secret.md
+GI
+printf '!keep.tmp\n' >"$tmp/gi/proj/sub/.gitignore"
+printf 'app\n' >"$tmp/gi/proj/src/app.ts"
+printf 'hello\n' >"$tmp/gi/proj/keep.log"
+printf 'cfg\n' >"$tmp/gi/proj/.git/config"
+printf 'secret.md\n' >"$tmp/gi/other/.gitignore"
+printf 's\n' >"$tmp/gi/other/secret.md"
+printf 'n\n' >"$tmp/gi/other/note.md"
+portG=$(free_port)
+gi_cli() {
+  OPENX_RUNTIME_DIR="$tmp/rt-gi" "$cli_bin" "$@"
+}
+gi_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/proj" 2>/dev/null | head -n 1)
+gi_id=$(id_of "$gi_url")
+gi_tok=$(printf '%s' "$gi_url" | sed 's/.*token=//')
+gi_origin="http://127.0.0.1:$portG"
+[ -n "$gi_id" ] && pass "gitignore: a directory entry registers" || bad "gitignore: a directory entry registers" "$gi_url"
+
+sse_gi="$tmp/sse-gi"
+: >"$sse_gi"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_id?token=$gi_tok" >"$sse_gi" &
+extra_pids="$extra_pids $!"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$sse_gi" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+sleep 1.2
+gi_mark=$(changes_in "$sse_gi")
+
+mkdir -p "$tmp/gi/proj/dist/nested"
+printf 'a\n' >"$tmp/gi/proj/dist/a.js"
+printf 'b\n' >"$tmp/gi/proj/dist/nested/b.js"
+printf 'l\n' >"$tmp/gi/proj/app.log"
+printf 'g\n' >"$tmp/gi/proj/.git/index"
+sleep 0.8
+[ "$(changes_in "$sse_gi")" -eq "$gi_mark" ] \
+  && pass "gitignore: ignored directory, log and .git writes raise no change" \
+  || bad "gitignore: ignored directory, log and .git writes raise no change" "$(cat "$sse_gi")"
+
+printf 'x\n' >"$tmp/gi/proj/keep.log"
+printf 'y\n' >>"$tmp/gi/proj/src/app.ts"
+wait_changes "$sse_gi" $((gi_mark + 2)) 30 \
+  && pass "gitignore: a negated file and a normal file still raise changes" \
+  || bad "gitignore: a negated file and a normal file still raise changes" "$(cat "$sse_gi")"
+grep -q '"path":"keep.log"' "$sse_gi" && grep -q '"path":"src/app.ts"' "$sse_gi" \
+  && pass "gitignore: those changes name their paths" \
+  || bad "gitignore: those changes name their paths" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf 'k\n' >"$tmp/gi/proj/sub/keep.tmp"
+printf 'd\n' >"$tmp/gi/proj/sub/drop.tmp"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30
+sleep 0.5
+[ "$(changes_in "$sse_gi")" -eq "$((gi_mark + 1))" ] && grep -q '"path":"sub/keep.tmp"' "$sse_gi" \
+  && pass "gitignore: a nested .gitignore unignores its own file only" \
+  || bad "gitignore: a nested .gitignore unignores its own file only" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf '\nbuild/\n' >>"$tmp/gi/proj/.gitignore"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30 && grep -q '"path":".gitignore"' "$sse_gi" \
+  && pass "gitignore: editing .gitignore raises a change naming it" \
+  || bad "gitignore: editing .gitignore raises a change naming it" "$(cat "$sse_gi")"
+gi_mark=$(changes_in "$sse_gi")
+mkdir -p "$tmp/gi/proj/build"
+printf 'out\n' >"$tmp/gi/proj/build/out.js"
+sleep 0.8
+[ "$(changes_in "$sse_gi")" -eq "$gi_mark" ] \
+  && pass "gitignore: an edited rule applies to later writes" \
+  || bad "gitignore: an edited rule applies to later writes" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf '!dist/\n' >>"$tmp/gi/proj/.gitignore"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30
+gi_mark=$(changes_in "$sse_gi")
+printf 'z\n' >"$tmp/gi/proj/dist/a.js"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30 && grep -q '"path":"dist/a.js"' "$sse_gi" \
+  && pass "gitignore: unignoring a directory reports its writes again" \
+  || bad "gitignore: unignoring a directory reports its writes again" "$(cat "$sse_gi")"
+
+gi_page=$(req -L -c "$tmp/gi.jar" -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' "$gi_url")
+printf '%s' "$gi_page" | grep -q '"dist/"' && printf '%s' "$gi_page" | grep -q '"app.log"' \
+  && pass "gitignore: the tree still lists ignored entries" \
+  || bad "gitignore: the tree still lists ignored entries"
+printf '%s' "$gi_page" | grep -q '<span class="folder">dist/</span>' \
+  && printf '%s' "$gi_page" | grep -q '<a href="?file=app.log">app.log</a>' \
+  && pass "gitignore: the opening listing still lists ignored entries" \
+  || bad "gitignore: the opening listing still lists ignored entries"
+gi_code=$(code -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' -H 'Accept: text/html' "$gi_origin/d/$gi_id/app.log")
+[ "$gi_code" = "200" ] && pass "gitignore: an ignored file still opens directly" || bad "gitignore: an ignored file still opens directly" "got $gi_code"
+
+gi_secret_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/other/secret.md" 2>/dev/null | head -n 1)
+gi_note_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/other/note.md" 2>/dev/null | head -n 1)
+gi_secret_id=$(id_of "$gi_secret_url")
+gi_note_id=$(id_of "$gi_note_url")
+sse_secret="$tmp/sse-gi-secret"
+sse_note="$tmp/sse-gi-note"
+: >"$sse_secret"
+: >"$sse_note"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_secret_id?token=$gi_tok" >"$sse_secret" &
+extra_pids="$extra_pids $!"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_note_id?token=$gi_tok" >"$sse_note" &
+extra_pids="$extra_pids $!"
+i=0
+while [ "$i" -lt 30 ] && { ! grep -q '^event: sync' "$sse_secret" 2>/dev/null || ! grep -q '^event: sync' "$sse_note" 2>/dev/null; }; do
+  sleep 0.1
+  i=$((i + 1))
+done
+secret_mark=$(changes_in "$sse_secret")
+note_mark=$(changes_in "$sse_note")
+printf 's2\n' >"$tmp/gi/other/secret.md"
+printf 'n2\n' >"$tmp/gi/other/note.md"
+wait_changes "$sse_note" $((note_mark + 1)) 30
+sleep 0.5
+[ "$(changes_in "$sse_secret")" -eq "$secret_mark" ] \
+  && pass "gitignore: an ignored file entry raises no change" \
+  || bad "gitignore: an ignored file entry raises no change" "$(cat "$sse_secret")"
+[ "$(changes_in "$sse_note")" -eq "$((note_mark + 1))" ] && grep -q '"path":"note.md"' "$sse_note" \
+  && pass "gitignore: a normal file entry still raises a change" \
+  || bad "gitignore: a normal file entry still raises a change" "$(cat "$sse_note")"
+gi_cli stop >/dev/null 2>&1
+
 # --- idle with streams ----------------------------------------------------
 mkdir -p "$tmp/rt-live-idle"
 chmod 700 "$tmp/rt-live-idle"

@@ -147,6 +147,20 @@ describe("directoryPage", () => {
     expect(html).not.toContain("<file-tree-container");
   });
 
+  test("the tree and opening listing still show entries ignored by .gitignore", () => {
+    put(".gitignore", "dist/\n*.log\n");
+    mkdirSync(join(root, "dist"));
+    put("app.log", "hello");
+
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    const data = treeData(html);
+
+    expect(data.paths).toContain("dist/");
+    expect(data.paths).toContain("app.log");
+    expect(html).toContain('<span class="folder">dist/</span>');
+    expect(html).toContain('<a href="?file=app.log">app.log</a>');
+  });
+
   test("the opening listing shows names, types, sizes and mtimes like ls", () => {
     put("notes.txt", "hello");
     mkdirSync(join(root, "sub"));

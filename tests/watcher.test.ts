@@ -273,4 +273,79 @@ describe("createEntryWatcher", () => {
     await tick(40);
     expect(changes).toEqual([["src/a.ts", "src/b.ts"]]);
   });
+
+  test("polling reports a removed file but not a removed ignored directory", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n");
+    const backend = new FakeBackend();
+    backend.files.set("dist", "d");
+    backend.files.set("dist/a.js", "f:1:1");
+    backend.files.set("src/a.ts", "f:1:1");
+    backend.failWatch = true;
+    const { changes } = watcher(backend, { root });
+
+    await tick(30);
+    backend.files.delete("dist");
+    backend.files.delete("dist/a.js");
+    backend.files.delete("src/a.ts");
+    await tick(40);
+    expect(changes).toEqual([["src/a.ts"]]);
+  });
+
+  test(".git is ignored even when no .gitignore mentions it", async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, ".git", "config"), "x");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener(".git");
+    backend.seen[0]!.listener(".git/config");
+    await tick();
+    expect(changes).toEqual([]);
+  });
+
+  test("a .gitignore added in a subdirectory takes effect for later events", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "*.tmp\n");
+    mkdirSync(join(root, "sub"));
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("sub/x.tmp");
+    await tick();
+    expect(changes).toEqual([]);
+
+    writeFileSync(join(root, "sub", ".gitignore"), "!x.tmp\n");
+    backend.seen[0]!.listener("sub/.gitignore");
+    await tick();
+    expect(changes).toEqual([["sub/.gitignore"]]);
+
+    backend.seen[0]!.listener("sub/x.tmp");
+    await tick();
+    expect(changes).toEqual([["sub/.gitignore"], ["sub/x.tmp"]]);
+  });
+
+  test("removing a .gitignore stops ignoring the paths it covered", async () => {
+    const root = tempRoot();
+    const ignoreFile = join(root, ".gitignore");
+    writeFileSync(ignoreFile, "build/\n");
+    mkdirSync(join(root, "build"));
+    writeFileSync(join(root, "build", "out.js"), "x");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([]);
+
+    rmSync(ignoreFile);
+    backend.seen[0]!.listener(".gitignore");
+    await tick();
+    expect(changes).toEqual([[".gitignore"]]);
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([[".gitignore"], ["build/out.js"]]);
+  });
 });
