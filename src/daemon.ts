@@ -1496,6 +1496,9 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let lastScan: Map<string, string> | null = null;
   const pending = new Set<string>();
+  // Recently seen kinds, so deleting a file whose name is also a directory-only
+  // pattern does not read as deleting a directory.
+  const kinds = new Map<string, boolean>();
   let closed = false;
 
   const relevant = (rel: string): boolean => only === null || rel === only;
@@ -1513,17 +1516,29 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
       if (dir === undefined) {
         try {
           dir = statSync(join(options.root, normalized)).isDirectory();
+          kinds.delete(normalized);
+          kinds.set(normalized, dir);
+          if (kinds.size > 512) {
+            const oldest = kinds.keys().next().value;
+            if (oldest !== undefined) kinds.delete(oldest);
+          }
         } catch {
-          // a deleted path: fall through and try both rules forms
+          const remembered = kinds.get(normalized);
+          if (remembered !== undefined) {
+            dir = remembered;
+            kinds.delete(normalized);
+          }
         }
       }
-      // A directory event can add or remove a nested .gitignore.
-      if (dir === true) rules.invalidate();
+      // Check ignored before invalidating: churn inside an ignored directory
+      // must not clear the rule cache for every directory event.
       const ignored =
         dir === undefined
           ? rules.ignores(normalized, false) || rules.ignores(normalized, true)
           : rules.ignores(normalized, dir);
       if (ignored) return;
+      // A directory event can add or remove a nested .gitignore.
+      if (dir === true) rules.invalidate();
     }
     pending.add(normalized);
     if (flushTimer === null) flushTimer = setTimeout(flush, debounceMs);

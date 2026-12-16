@@ -224,6 +224,35 @@ describe("createEntryWatcher", () => {
     expect(kept.changes).toEqual([["note.md"]]);
   });
 
+  test("deleting a file named like a directory-only pattern still reports", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "build/\n");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    writeFileSync(join(root, "build"), "x");
+    backend.seen[0]!.listener("build");
+    await tick();
+    expect(changes).toEqual([["build"]]);
+
+    rmSync(join(root, "build"));
+    backend.seen[0]!.listener("build");
+    await tick();
+    expect(changes).toEqual([["build"], ["build"]]);
+  });
+
+  test("a directory event for an ignored folder is dropped", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n");
+    mkdirSync(join(root, "dist"));
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("dist");
+    await tick();
+    expect(changes).toEqual([]);
+  });
+
   test("polling skips ignored entries and reports only the rest", async () => {
     const root = tempRoot();
     writeFileSync(join(root, ".gitignore"), "dist/\n*.log\n");
