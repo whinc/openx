@@ -321,19 +321,42 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 [data-slot="dialog-backdrop"], [data-slot="alert-dialog-backdrop"] {
   position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
 [data-slot="dialog-content"].help-sheet,
+[data-slot="dialog-content"].move-dialog,
 [data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
   border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
   background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
   box-shadow: var(--shadow-sheet); }
 [data-slot="dialog-content"].help-sheet:focus,
+[data-slot="dialog-content"].move-dialog:focus,
 [data-slot="alert-dialog-content"].confirm-dialog:focus { outline: none; }
 .confirm-dialog [data-slot="alert-dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
 .confirm-dialog [data-slot="alert-dialog-description"] { margin: 0 0 16px; color: var(--muted); }
 .confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
-.confirm-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+.confirm-dialog button,
+.move-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); color: var(--text); cursor: pointer; }
-.confirm-dialog button[data-variant="solid"] { background: var(--text); border-color: var(--text); color: var(--card); }
+.confirm-dialog button[data-variant="solid"],
+.move-dialog button[data-variant="solid"] { background: var(--text); border-color: var(--text); color: var(--card); }
+.move-form { display: flex; flex-direction: column; gap: 12px; }
+.move-form [data-slot="dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
+.move-form [data-slot="dialog-description"] { margin: 0; color: var(--muted); }
+.move-form [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 500; }
+.move-form [data-slot="field-description"] { margin: 4px 0 0; color: var(--muted); }
+.move-form [data-slot="field-error"] { margin: 4px 0 0; color: var(--error-text); }
+.move-form input { width: 100%; font: inherit; padding: 6px 10px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: var(--bg); color: var(--text); }
+.move-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.move-suggestions { list-style: none; margin: 0; padding: 0; max-height: 156px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 6px; }
+.move-suggestions li { margin: 0; }
+.move-suggestions button { display: block; width: 100%; border: 0; border-radius: 0; background: none;
+  color: var(--text); text-align: left; font: 12px/1.5 ${PAGE_MONO}; padding: 5px 10px; }
+.move-suggestions button:hover, .move-suggestions button:focus-visible { background: var(--hover); outline: none; }
+.move-empty { margin: 0; color: var(--muted); font: 12px/1.5 ${PAGE_FONT}; }
+.move-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
+.move-dialog button:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .move-dialog button, .move-form input { min-height: 44px; } }
 .help-sheet [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
@@ -368,6 +391,8 @@ aside.tree .tree-actions button:focus-visible { outline: 2px solid var(--focus);
 aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--error-text);
   background: var(--error-bg); border-bottom: 1px solid var(--error-line);
   font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-write-status[data-state="busy"] { color: var(--muted); background: var(--surface);
+  border-bottom-color: var(--line); }
 aside.tree p.tree-write-status[hidden] { display: none; }
 /* the blank-area create menu: a page-level popover with the tree menu's shape */
 .tree-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 150px;

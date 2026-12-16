@@ -6,11 +6,14 @@ import {
   FileTree,
   type ContextMenuItem,
   type ContextMenuOpenContext,
+  type FileTreeDropContext,
+  type FileTreeDropResult,
   type FileTreeRenameEvent,
 } from "@pierre/trees";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
+import { askMove } from "./move.tsx";
 
 interface TreeData {
   id: string;
@@ -254,16 +257,25 @@ function boot(data: TreeData): void {
 
   const pageDir = decodePath(data.dir);
   let suppressSelection = false;
+  let dragActive = false;
   const writeStatus = document.querySelector<HTMLElement>(".tree-write-status");
   const showWriteError = (message: string): void => {
     if (writeStatus === null) return;
     writeStatus.textContent = message;
     writeStatus.hidden = false;
+    delete writeStatus.dataset.state;
+  };
+  const showWriteBusy = (message: string): void => {
+    if (writeStatus === null) return;
+    writeStatus.textContent = message;
+    writeStatus.hidden = false;
+    writeStatus.dataset.state = "busy";
   };
   const clearWriteError = (): void => {
     if (writeStatus === null) return;
     writeStatus.textContent = "";
     writeStatus.hidden = true;
+    delete writeStatus.dataset.state;
   };
   /** Tells this page's change stream that a path came from its own action. */
   const markOwnChange = (entryRelPath: string): void => {
@@ -396,6 +408,33 @@ function boot(data: TreeData): void {
     }
   }
 
+  async function moveRequest(
+    entrySource: string,
+    to: string,
+    replace: boolean,
+  ): Promise<{ ok: true; path: string } | { ok: false; status: number; message: string }> {
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ op: "move", path: entrySource, to, replace }),
+      });
+      let payload: { ok?: boolean; path?: string; message?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (response.ok && payload.ok === true && typeof payload.path === "string") {
+        return { ok: true, path: payload.path };
+      }
+      return { ok: false, status: response.status, message: payload.message || "Could not move the entry." };
+    } catch {
+      return { ok: false, status: 0, message: "Could not move the entry." };
+    }
+  }
+
   /** Mark every path a rename may echo on the change stream as this tab's own. */
   const markOwnRename = (
     newEntryPath: string,
@@ -421,11 +460,24 @@ function boot(data: TreeData): void {
       title.textContent = base;
       title.title = newSelected;
     }
+    const cut = newSelected.lastIndexOf("/");
     const dirLink = document.querySelector<HTMLElement>(".pane-dir");
-    if (dirLink !== null) {
-      const cut = newSelected.lastIndexOf("/");
-      if (cut === -1) dirLink.remove();
-      else dirLink.textContent = newSelected.slice(0, cut + 1);
+    if (cut === -1) {
+      dirLink?.remove();
+    } else if (dirLink !== null) {
+      dirLink.textContent = newSelected.slice(0, cut + 1);
+    } else {
+      const paneFile = document.querySelector<HTMLElement>(".pane-file");
+      if (paneFile !== null) {
+        const parentLink = document.createElement("a");
+        parentLink.className = "pane-dir";
+        parentLink.title = "Back to the folder";
+        const query = new URL(window.location.href).searchParams.get("q");
+        parentLink.href = query === null || query === "" ? "?" : "?q=" + encodeURIComponent(query);
+        parentLink.textContent = newSelected.slice(0, cut + 1);
+        const heading = paneFile.querySelector<HTMLElement>(".pane-heading");
+        paneFile.insertBefore(parentLink, heading ?? paneFile.firstChild);
+      }
     }
     const encoded = encodeRelPath(newSelected);
     const external = document.querySelector<HTMLAnchorElement>(".pane-tools a[target=_blank]");
@@ -448,6 +500,32 @@ function boot(data: TreeData): void {
     });
   };
 
+  const expandTreeFolder = (treeTrail: string): void => {
+    if (treeTrail === "") return;
+    const trail = treeTrail.endsWith("/") ? treeTrail : treeTrail + "/";
+    if (!known.has(trail)) {
+      known.add(trail);
+      if (model.getItem(trail) === null) {
+        try {
+          model.add(trail);
+        } catch {
+          // an ancestor that already exists is fine
+        }
+      }
+    }
+    const item = model.getItem(trail);
+    if (item !== null && "expand" in item && !item.isExpanded()) item.expand();
+    if (!expanded.has(trail)) {
+      expanded.add(trail);
+      remember(storageKey, [...expanded]);
+    }
+  };
+  const expandTreeAncestors = (treePath: string): void => {
+    const parts = treePath.split("/").filter(Boolean);
+    for (let index = 1; index < parts.length; index++) {
+      expandTreeFolder(parts.slice(0, index).join("/") + "/");
+    }
+  };
   const applyLocalRename = (options: {
     sourcePublic: string;
     destinationPublic: string;
@@ -455,10 +533,22 @@ function boot(data: TreeData): void {
     modelAtSource: boolean;
     replacedTarget: boolean;
     newEntryPath: string;
+    revealDestination?: boolean;
+    selectMoved?: boolean;
   }): void => {
-    const { sourcePublic, destinationPublic, isFolder, modelAtSource, replacedTarget, newEntryPath } = options;
+    const {
+      sourcePublic,
+      destinationPublic,
+      isFolder,
+      modelAtSource,
+      replacedTarget,
+      newEntryPath,
+      revealDestination = false,
+      selectMoved = false,
+    } = options;
     const sourceCanonical = canonicalTree(sourcePublic, isFolder);
     const destinationCanonical = canonicalTree(destinationPublic, isFolder);
+    if (revealDestination) expandTreeAncestors(destinationCanonical);
     const remapTree = (path: string): string => {
       if (isFolder) {
         return path === sourceCanonical || path.startsWith(sourceCanonical)
@@ -519,9 +609,10 @@ function boot(data: TreeData): void {
       }
       if (mapped !== oldSelected) newSelected = mapped;
     }
+    let selectedTreePath: string | null = null;
     if (newSelected !== null) {
       data.selected = newSelected;
-      const selectedTreePath = canonicalTree(newSelected, false);
+      selectedTreePath = canonicalTree(newSelected, false);
       suppressSelection = true;
       try {
         const item = model.getItem(selectedTreePath);
@@ -534,10 +625,25 @@ function boot(data: TreeData): void {
       } finally {
         suppressSelection = false;
       }
-      model.scrollToPath(selectedTreePath, { focus: false, offset: "nearest" });
       history.replaceState(null, "", urlFor(newSelected));
       updatePanePath(newSelected);
+    } else if (selectMoved) {
+      selectedTreePath = destinationCanonical;
+      suppressSelection = true;
+      try {
+        const item = model.getItem(selectedTreePath);
+        if (item !== null) {
+          for (const selected of model.getSelectedPaths()) {
+            if (selected !== selectedTreePath) model.getItem(selected)?.deselect();
+          }
+          if (!item.isSelected()) item.select();
+        }
+      } finally {
+        suppressSelection = false;
+      }
     }
+    if (revealDestination && selectedTreePath !== null) expandTreeAncestors(selectedTreePath);
+    if (selectedTreePath !== null) model.scrollToPath(selectedTreePath, { focus: false, offset: "nearest" });
     markOwnRename(newEntryPath, joinRel(pageDir, sourcePublic), isFolder, newSelected);
     clearWriteError();
   };
@@ -623,6 +729,191 @@ function boot(data: TreeData): void {
     showWriteError(message);
   }
 
+  const stripTrailingSlash = (path: string): string => path.replace(/\/+$/, "");
+  const pageRelative = (entryPath: string): string | null => {
+    if (pageDir === "") return entryPath;
+    const prefix = pageDir + "/";
+    return entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : null;
+  };
+  const treeParentDir = (treePath: string): string => {
+    const bare = stripTrailingSlash(treePath);
+    const cut = bare.lastIndexOf("/");
+    return cut === -1 ? "" : bare.slice(0, cut);
+  };
+  const rollbackTreeMove = (sourceCanonical: string, destinationCanonical: string): void => {
+    if (sourceCanonical === destinationCanonical) return;
+    suppressSelection = true;
+    try {
+      model.move(destinationCanonical, sourceCanonical);
+    } catch {
+      // the next load will read the server's state again
+    } finally {
+      suppressSelection = false;
+    }
+  };
+  const navigateToEntryFile = (entryPath: string): void => {
+    const url = new URL("/d/" + data.entry + "/", window.location.origin);
+    const query = new URL(window.location.href).searchParams.get("q");
+    url.search = "?file=" + segment(entryPath) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
+    window.location.assign(url.toString());
+  };
+  const applyMoveOutsidePage = (
+    sourcePublic: string,
+    sourceEntry: string,
+    destinationEntry: string,
+    isFolder: boolean,
+  ): void => {
+    markOwnChange(sourceEntry);
+    markOwnChange(destinationEntry);
+    const oldSelected = data.selected;
+    let newSelectedEntry: string | null = null;
+    if (oldSelected !== null) {
+      if (oldSelected === sourcePublic) newSelectedEntry = destinationEntry;
+      else if (isFolder && oldSelected.startsWith(sourcePublic + "/")) {
+        newSelectedEntry = destinationEntry + "/" + oldSelected.slice(sourcePublic.length + 1);
+      }
+    }
+    if (newSelectedEntry !== null) {
+      markOwnChange(newSelectedEntry);
+      navigateToEntryFile(newSelectedEntry);
+      return;
+    }
+    const sourceCanonical = canonicalTree(sourcePublic, isFolder);
+    const affected = [...known].filter((path) => path === sourceCanonical || path.startsWith(sourceCanonical));
+    for (const path of affected) known.delete(path);
+    suppressSelection = true;
+    try {
+      model.remove(sourceCanonical, isFolder ? { recursive: true } : undefined);
+    } catch {
+      // the next load will read the server's state again
+    } finally {
+      suppressSelection = false;
+    }
+    let expandedChanged = false;
+    for (const path of affected) {
+      if (expanded.delete(path)) expandedChanged = true;
+    }
+    if (expandedChanged) remember(storageKey, [...expanded]);
+    clearWriteError();
+  };
+
+  async function submitMove(
+    sourcePublic: string,
+    isFolder: boolean,
+    targetEntryDir: string,
+    localState: "moved" | "at-source",
+  ): Promise<void> {
+    const sourceName = nameOf(sourcePublic);
+    const sourceEntry = joinRel(pageDir, sourcePublic);
+    const destinationEntry = joinRel(targetEntryDir, sourceName);
+    const destinationPublic = pageRelative(destinationEntry);
+    const sourceCanonical = canonicalTree(sourcePublic, isFolder);
+    const destinationCanonical = destinationPublic === null ? null : canonicalTree(destinationPublic, isFolder);
+    const rollback = (): void => {
+      if (localState === "moved" && destinationCanonical !== null) {
+        rollbackTreeMove(sourceCanonical, destinationCanonical);
+      }
+    };
+    const applySuccess = (newEntryPath: string, replacedTarget: boolean, modelAtSource: boolean): void => {
+      if (destinationPublic !== null && destinationCanonical !== null) {
+        applyLocalRename({
+          sourcePublic,
+          destinationPublic,
+          isFolder,
+          modelAtSource,
+          replacedTarget,
+          newEntryPath,
+          revealDestination: true,
+          selectMoved: true,
+        });
+      } else {
+        applyMoveOutsidePage(sourcePublic, sourceEntry, newEntryPath, isFolder);
+        clearWriteError();
+      }
+    };
+    clearWriteError();
+    showWriteBusy("Moving “" + sourceName + "”…");
+    const first = await moveRequest(sourceEntry, targetEntryDir, false);
+    if (first.ok) {
+      const replacedTarget = localState === "at-source" && destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
+      applySuccess(first.path, replacedTarget, localState === "at-source");
+      return;
+    }
+    if (first.status === 409 && !isFolder) {
+      rollback();
+      clearWriteError();
+      const label = destinationPublic ?? destinationEntry;
+      if (!(await confirmReplace(label))) return;
+      showWriteBusy("Moving “" + sourceName + "”…");
+      const retry = await moveRequest(sourceEntry, targetEntryDir, true);
+      if (retry.ok) {
+        const replacedTarget = destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
+        applySuccess(retry.path, replacedTarget, true);
+        return;
+      }
+      rollback();
+      showWriteError(retry.message);
+      return;
+    }
+    rollback();
+    showWriteError(first.message);
+  }
+
+  async function openMoveDialog(item: ContextMenuItem): Promise<void> {
+    const isFolder = item.kind === "directory";
+    const sourcePublic = stripTrailingSlash(item.path);
+    const sourceEntry = joinRel(pageDir, sourcePublic);
+    const currentParent = sourceEntry.includes("/") ? sourceEntry.slice(0, sourceEntry.lastIndexOf("/")) : "";
+    clearWriteError();
+    const target = await askMove({
+      entry: data.entry,
+      source: sourceEntry,
+      name: nameOf(sourcePublic),
+      isFolder,
+      currentParent,
+    });
+    if (target === null) return;
+    const targetDir = stripTrailingSlash(target);
+    if (targetDir === currentParent) return;
+    await submitMove(sourcePublic, isFolder, targetDir, "at-source");
+  }
+
+  interface DropInfo {
+    sourcePublic: string;
+    sourceEntry: string;
+    isFolder: boolean;
+    targetEntryDir: string;
+  }
+  const dropInfo = (event: FileTreeDropContext | FileTreeDropResult): DropInfo | null => {
+    if (event.draggedPaths.length !== 1) return null;
+    const dragged = event.draggedPaths[0]!;
+    const isFolder = dragged.endsWith("/");
+    const sourcePublic = stripTrailingSlash(dragged);
+    const targetTreeDir = event.target.kind === "root" ? "" : stripTrailingSlash(event.target.directoryPath ?? "");
+    return {
+      sourcePublic,
+      sourceEntry: joinRel(pageDir, sourcePublic),
+      isFolder,
+      targetEntryDir: joinRel(pageDir, targetTreeDir),
+    };
+  };
+  async function handleDropComplete(event: FileTreeDropResult): Promise<void> {
+    const info = dropInfo(event);
+    if (info === null) {
+      showWriteError("Move one item at a time.");
+      return;
+    }
+    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "moved");
+  }
+  async function handleDropError(message: string, event: FileTreeDropContext): Promise<void> {
+    const info = dropInfo(event);
+    if (info === null) {
+      showWriteError(message);
+      return;
+    }
+    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "at-source");
+  }
+
   interface MenuAction {
     id: string;
     label: string;
@@ -704,6 +995,13 @@ function boot(data: TreeData): void {
             startRenaming(item.path);
           },
         },
+        {
+          id: "move-to",
+          label: "Move to…",
+          run: closing(() => {
+            void openMoveDialog(item);
+          }),
+        },
       ],
       ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),
     ];
@@ -737,6 +1035,27 @@ function boot(data: TreeData): void {
               triggerMode: "both" as const,
               buttonVisibility: "always" as const,
               render: renderRowMenu,
+            },
+          },
+          dragAndDrop: {
+            canDrag: (paths: readonly string[]) => {
+              if (paths.length !== 1) return false;
+              dragActive = true;
+              return true;
+            },
+            canDrop: (event: FileTreeDropContext) => {
+              if (event.draggedPaths.length !== 1) return false;
+              const source = event.draggedPaths[0]!;
+              if (event.target.kind === "directory" && event.target.directoryPath === null) return false;
+              const targetDir =
+                event.target.kind === "root" ? "" : stripTrailingSlash(event.target.directoryPath ?? "");
+              return targetDir !== treeParentDir(source);
+            },
+            onDropComplete: (event: FileTreeDropResult) => {
+              void handleDropComplete(event);
+            },
+            onDropError: (error: string, event: FileTreeDropContext) => {
+              void handleDropError(error, event);
             },
           },
           renaming: {
@@ -792,7 +1111,7 @@ function boot(data: TreeData): void {
     // A folder opens in place; a file is a page of its own, so selecting one
     // asks the daemon for the same URL with the file named.
     onSelectionChange: (paths) => {
-      if (suppressSelection || renameActive || renameInFlight) return;
+      if (suppressSelection || dragActive || renameActive || renameInFlight) return;
       const file = paths.find((path) => !path.endsWith("/"));
       if (file === undefined) {
         // A folder opens in place; selecting it would claim the file beside it
@@ -826,17 +1145,25 @@ function boot(data: TreeData): void {
       const response = await fetch(`/__tree/${data.entry}/${trail}${segment(directory)}`, { signal });
       if (!response.ok) throw new Error(`listing failed with ${response.status}`);
       // The daemon answers with the directory's own children; the model wants
-      // every path from the tree's root down.
+      // every path from the tree's root down. A path a local move or search
+      // already brought in is left out, or the page's complete listing would
+      // collide with the row the model already holds.
       const page = (await response.json()) as ChildPage;
-      for (const path of page.paths) known.add(directory + path);
+      const fullPaths = page.paths.map((path) => directory + path);
+      const missingPaths = fullPaths.filter((path) => !known.has(path));
+      const missing = new Set(missingPaths);
+      for (const path of fullPaths) known.add(path);
+      const missingUnloaded = page.unloadedDirectories
+        .map((path) => directory + path)
+        .filter((path) => missing.has(path));
       // Restored folders arrive after the first paint; the chosen row only
       // exists once they are in, so the reveal runs again after each load.
       if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
       failedDirectory = null;
       folderRetry.hidden = true;
       return {
-        paths: page.paths.map((path) => directory + path),
-        unloadedDirectories: page.unloadedDirectories.map((path) => directory + path),
+        paths: missingPaths,
+        unloadedDirectories: missingUnloaded,
       };
     } catch (error) {
       if (!signal.aborted) {
@@ -1042,6 +1369,11 @@ function boot(data: TreeData): void {
     };
     document.querySelector<HTMLElement>(".tree-host")?.addEventListener("contextmenu", showBlankMenu);
     document.querySelector<HTMLElement>(".pane-empty")?.addEventListener("contextmenu", showBlankMenu);
+
+    // A drag starts by selecting its source; the native dragend ends it.
+    window.addEventListener("dragend", () => {
+      dragActive = false;
+    });
 
     // F2 is the tree's rename key, but a focused input owns its keys: stop
     // F2 from reaching the library's handler while any field is typing.
