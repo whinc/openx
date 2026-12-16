@@ -17,6 +17,7 @@ import {
 import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
+import { GitIgnore } from "./gitignore.ts";
 import type { Theme } from "./config.ts";
 import {
   baseHeaders,
@@ -1388,8 +1389,11 @@ export interface WatchHandle {
 /** The two capabilities a watcher needs, so both failure branches are testable. */
 export interface WatchBackend {
   watch(dir: string, recursive: boolean, listener: (filename: string | null) => void): WatchHandle;
-  /** Relative path to a change signature for everything under `root`. */
-  scan(root: string): Map<string, string>;
+  /**
+   * Relative path to a change signature for everything under `root`. An optional
+   * predicate lets a scan skip ignored entries before descending into them.
+   */
+  scan(root: string, skip?: (rel: string, isDir: boolean) => boolean): Map<string, string>;
 }
 
 export interface EntryWatcher {
@@ -1427,7 +1431,7 @@ const fsBackend: WatchBackend = {
       },
     };
   },
-  scan(root) {
+  scan(root, skip) {
     const signatures = new Map<string, string>();
     const walk = (dir: string, prefix: string): void => {
       let entries: Dirent[];
@@ -1443,10 +1447,12 @@ const fsBackend: WatchBackend = {
         const rel = prefix ? prefix + "/" + entry.name : entry.name;
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
+          if (skip?.(rel, true)) continue;
           signatures.set(rel, "d");
           walk(full, rel);
           continue;
         }
+        if (skip?.(rel, false)) continue;
         try {
           const stat = statSync(full);
           signatures.set(rel, `f:${stat.size}:${stat.mtimeMs}`);
@@ -1493,11 +1499,32 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   let closed = false;
 
   const relevant = (rel: string): boolean => only === null || rel === only;
+  const rules = new GitIgnore(options.root);
+  const isGitignore = (rel: string): boolean => rel === ".gitignore" || rel.endsWith("/.gitignore");
+  const skipPredicate = (rel: string, isDir: boolean): boolean => rules.ignores(rel, isDir);
 
-  function queue(rel: string): void {
+  function queue(rel: string, knownDir?: boolean): void {
     if (closed) return;
     const normalized = rel.split("\\").join("/");
+    if (normalized === "" || isGitignore(normalized)) rules.invalidate();
     if (!relevant(normalized)) return;
+    if (normalized !== "") {
+      let dir = knownDir;
+      if (dir === undefined) {
+        try {
+          dir = statSync(join(options.root, normalized)).isDirectory();
+        } catch {
+          // a deleted path: fall through and try both rules forms
+        }
+      }
+      // A directory event can add or remove a nested .gitignore.
+      if (dir === true) rules.invalidate();
+      const ignored =
+        dir === undefined
+          ? rules.ignores(normalized, false) || rules.ignores(normalized, true)
+          : rules.ignores(normalized, dir);
+      if (ignored) return;
+    }
     pending.add(normalized);
     if (flushTimer === null) flushTimer = setTimeout(flush, debounceMs);
   }
@@ -1533,7 +1560,7 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     stopPolling();
     lastScan = null;
     try {
-      lastScan = backend.scan(options.root);
+      lastScan = backend.scan(options.root, skipPredicate);
     } catch {
       current = "off";
       return;
@@ -1546,7 +1573,7 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   function pollOnce(): void {
     let next: Map<string, string>;
     try {
-      next = backend.scan(options.root);
+      next = backend.scan(options.root, skipPredicate);
     } catch {
       stopPolling();
       current = "off";
@@ -1556,10 +1583,10 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     lastScan = next;
     if (!previous) return;
     for (const [rel, signature] of next) {
-      if (previous.get(rel) !== signature) queue(rel);
+      if (previous.get(rel) !== signature) queue(rel, signature === "d");
     }
-    for (const rel of previous.keys()) {
-      if (!next.has(rel)) queue(rel);
+    for (const [rel, signature] of previous) {
+      if (!next.has(rel)) queue(rel, signature === "d");
     }
   }
 
