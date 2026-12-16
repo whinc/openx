@@ -483,6 +483,8 @@ export interface StatusEntry {
   registeredAt: string;
   /** Paths folded into this directory entry by later registrations. */
   reused: string[];
+  /** True for file entries and entries registered with --disable-write. */
+  readOnly: boolean;
 }
 
 /** Percent-encodes every segment but keeps the separators a path needs. */
@@ -490,7 +492,7 @@ export function encodePath(value: string): string {
   return value.split("/").map(encodeSegment).join("/");
 }
 
-/** `<id>\t<path>\t<root>\t<watcher>\t<missing>\t<registered>`, tab-separated. */
+/** `<id>\t<path>\t<root>\t<watcher>\t<missing>\t<registered>\t<read-only>`, tab-separated. */
 export function formatEntryLine(entry: StatusEntry): string {
   return [
     entry.id,
@@ -499,6 +501,7 @@ export function formatEntryLine(entry: StatusEntry): string {
     entry.watcher,
     entry.missing ? "1" : "0",
     entry.registeredAt,
+    entry.readOnly ? "1" : "0",
   ].join("\t");
 }
 
@@ -525,9 +528,10 @@ const ANSI = {
   muted: MUTED,
 } as const;
 
-/** Columns of the pretty view: id, marker, path, watcher, age. */
+/** Columns of the pretty view: id, marker, mode, path, watcher, age. */
 const ID_WIDTH = 8;
 const STATE_WIDTH = 5;
+const MODE_WIDTH = 4;
 const GAP = "  ";
 const MIN_PATH_WIDTH = 16;
 
@@ -629,6 +633,7 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
     id: entry.id,
     marker: entry.missing ? "!" : "●",
     markerCode: entry.missing ? ANSI.missing : ANSI.healthy,
+    mode: entry.readOnly ? "ro" : "rw",
     path: displayPath(entry.path),
     watcher: entry.watcher,
     age: formatAge(entry.registeredAt, now),
@@ -648,7 +653,7 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
     );
   const available =
     style.width && style.width > 0
-      ? style.width - (ID_WIDTH + STATE_WIDTH + watcherWidth + ageWidth + GAP.length * 4)
+      ? style.width - (ID_WIDTH + STATE_WIDTH + MODE_WIDTH + watcherWidth + ageWidth + GAP.length * 5)
       : natural;
   const pathWidth = Math.min(natural, Math.max(MIN_PATH_WIDTH, available));
 
@@ -656,6 +661,7 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
     [
       pad("ID", ID_WIDTH),
       pad("STATE", STATE_WIDTH),
+      pad("MODE", MODE_WIDTH),
       pad("PATH", pathWidth),
       pad("WATCHER", watcherWidth),
       "AGE".padStart(ageWidth),
@@ -667,6 +673,7 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
       [
         paint(pad(row.id, ID_WIDTH), ANSI.id, color),
         paint(pad(row.marker, STATE_WIDTH), row.markerCode, color),
+        paint(pad(row.mode, MODE_WIDTH), row.mode === "ro" ? ANSI.missing : ANSI.healthy, color),
         pad(truncateMiddle(row.path, pathWidth), pathWidth),
         paint(pad(row.watcher, watcherWidth), ANSI[row.watcher], color),
         row.age.padStart(ageWidth),
@@ -675,7 +682,7 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
     for (const path of row.reused) {
       lines.push(
         paint(
-          `${" ".repeat(ID_WIDTH + STATE_WIDTH + GAP.length * 2)}+ ${truncateMiddle(path, pathWidth - 2)}`,
+          `${" ".repeat(ID_WIDTH + STATE_WIDTH + MODE_WIDTH + GAP.length * 3)}+ ${truncateMiddle(path, pathWidth - 2)}`,
           ANSI.muted,
           color,
         ),
@@ -744,6 +751,15 @@ export function addressWarning(host: string): string | null {
 export function bindWarning(bind: string, advertised: string): string | null {
   if (!isWildcardAddress(bind)) return addressWarning(bind);
   return addressWarning(advertised);
+}
+
+/**
+ * A writable listener that anyone on the network can reach must say so at
+ * start-up: the token travels in cleartext and write mode can change files.
+ */
+export function writeModeWarning(bind: string, write: boolean): string | null {
+  if (!write || isLoopbackAddress(bind)) return null;
+  return `openx: warning: write mode is on and the daemon is bound to ${bind}; anyone who can reach it can modify files over plaintext HTTP`;
 }
 
 /** Runs one discovery command and returns its stdout, or null when it fails. */

@@ -18,6 +18,7 @@ if (process.env.OPENX_DAEMON === "1") {
     host: env.OPENX_HOST ?? "127.0.0.1",
     idle: Number(env.OPENX_IDLE ?? preferences.config.idle),
     theme: preferences.config.theme,
+    write: preferences.config.write,
   });
 } else {
   process.exit(await main(argv));

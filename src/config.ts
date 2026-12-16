@@ -13,9 +13,11 @@ export interface Config {
   idle: number;
   /** Page theme: an explicit light/dark, or auto to follow the system. */
   theme: Theme;
+  /** Allow file-tree writes on directory entries; off unless opted into. */
+  write: boolean;
 }
 
-export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto" };
+export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", write: false };
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.HOME?.trim() || homedir();
@@ -80,5 +82,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
-  return { config: { idle, theme }, warnings };
+  let write = DEFAULT_CONFIG.write;
+  if ("write" in raw) {
+    const value = raw.write;
+    if (typeof value === "boolean") {
+      write = value;
+    } else {
+      warnings.push(`openx: ignoring write in ${file}: expected true or false`);
+    }
+  }
+
+  return { config: { idle, theme, write }, warnings };
 }

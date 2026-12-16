@@ -32,6 +32,7 @@ import {
   isProcessAlive,
   isWildcardAddress,
   lanDiscovery,
+  writeModeWarning,
   parseEnvelopes,
   prepareRuntimeDir,
   procStartTime,
@@ -65,6 +66,7 @@ export interface Parsed {
   lan: boolean;
   noOpen: boolean;
   open: boolean;
+  disableWrite: boolean;
   attach: boolean;
   all: boolean;
   version: boolean;
@@ -93,9 +95,15 @@ Options:
   --lan             shorthand for --host 0.0.0.0
   --no-open         print the URL without opening a browser
   --open            open a browser even when OPENX_NO_OPEN is set
+  --disable-write   register the paths read-only even when write mode is on
   -f, --attach      follow the daemon log instead of opening a browser
   --version         print the version
   --help            print this help
+
+Config (~/.openx/config.toml, read at daemon start; edits need openx restart):
+  idle = 600        exit after this long with no activity (0 disables)
+  theme = "auto"    light, dark or auto
+  write = false     enable file-tree writes on directory entries
 
 Subcommands:
   status            daemon state plus one line per entry
@@ -117,7 +125,16 @@ Four open pages share the daemon's four change streams; a fifth page polls every
 5 s instead. An occluded window still counts as visible: only a hidden tab or a
 minimised window releases its stream, which is what lets the daemon exit.
 Binding belongs to the daemon: --host and --lan decide it when this command
-starts one, and a later registration inherits the listener it finds.`;
+starts one, and a later registration inherits the listener it finds.
+
+Write mode is off by default. With write = true, directory entries become
+writable; file entries and entries registered with --disable-write stay
+read-only (re-running plain openx on a path keeps the marker; close it first to
+lift it). Writes are confined to the registered directory root: realpath checks,
+no symlink following, edits through a temp file plus rename, and deletes go to
+the system trash. A writable daemon bound to a non-loopback address warns at
+start-up: anyone on the network can modify files over plaintext HTTP, and a
+served HTML page shares the origin token and can call the write endpoints.`;
 
 /**
  * Orange on a terminal so a warning reads as a warning. A redirected stderr, a
@@ -233,7 +250,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const deadline = new Deadline(START_BUDGET_MS);
-  const wanted: Wanted = { port, host, idle, explicit };
+  const wanted: Wanted = { port, host, idle, write: preferences.config.write, explicit };
   let started = await ensureDaemon(paths, wanted, deadline);
   if (!started) return 1;
 
@@ -257,7 +274,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     try {
       reply = await callDaemon(paths.socket, "register", {
-        data: { paths: absolute },
+        data: { paths: absolute, disableWrite: parsed.disableWrite },
         timeoutMs: Math.max(1, registerBudget),
       });
     } catch (error) {
@@ -322,6 +339,7 @@ function parseArguments(argv: string[]): Parsed {
     lan: false,
     noOpen: false,
     open: false,
+    disableWrite: false,
     attach: false,
     all: false,
     version: false,
@@ -362,6 +380,9 @@ function parseArguments(argv: string[]): Parsed {
         break;
       case "--all":
         parsed.all = true;
+        break;
+      case "--disable-write":
+        parsed.disableWrite = true;
         break;
       case "-f":
       case "--attach":
@@ -420,6 +441,12 @@ function parseArguments(argv: string[]): Parsed {
   }
   if (parsed.paths.length === 0 && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
     usageError("--lan, --host and --port need at least one path to register");
+  }
+  if (parsed.disableWrite && parsed.subcommand !== undefined) {
+    usageError("--disable-write only applies to registering paths");
+  }
+  if (parsed.disableWrite && parsed.paths.length === 0) {
+    usageError("--disable-write needs at least one path to register");
   }
   if (parsed.paths.length === 0 && (parsed.noOpen || parsed.open)) {
     usageError("--open and --no-open only modify the default command");
@@ -492,6 +519,7 @@ interface Wanted {
   port: number;
   host: string;
   idle: number;
+  write: boolean;
   explicit: ExplicitStart;
   /** A restart hands the daemon the state file to resume from. */
   restore?: string;
@@ -666,6 +694,8 @@ async function startDaemon(
       ) {
         const warning = bindWarning(started.bind, originHost(started.origin));
         if (warning !== null) console.error(warning);
+        const writeWarning = writeModeWarning(started.bind, wanted.write);
+        if (writeWarning !== null) console.error(writeWarning);
         return started;
       }
     }
@@ -1089,6 +1119,8 @@ interface StatusData {
   remaining: number | null;
   /** Present on daemons that know about persistence; null means runtime only. */
   state?: string | null;
+  /** Daemon-wide write mode; absent on older daemons (effectively off). */
+  write?: boolean;
   entries: StatusEntry[];
 }
 
@@ -1193,7 +1225,7 @@ async function restartCommand(): Promise<number> {
   const idle = envIdle(process.env) ?? preferences.config.idle;
   const started = await ensureDaemon(
     paths,
-    { port: data.port, host: data.bind, idle, explicit: {}, restore: target },
+    { port: data.port, host: data.bind, idle, write: preferences.config.write, explicit: {}, restore: target },
     deadline,
   );
   if (!started) {
@@ -1364,6 +1396,7 @@ async function statusCommand(): Promise<number> {
   console.log(`openx ${data.version} · protocol ${PROTOCOL_VERSION}`);
   if (typeof data.state === "string") console.log(`state ${data.state}`);
   else if (data.state === null) console.log("state runtime only");
+  if (typeof data.write === "boolean") console.log(`write ${data.write ? "on" : "off"}`);
   console.log(`pid ${data.pid} · bind ${data.bind}:${data.port}`);
   console.log(
     `origin ${data.origin} · uptime ${data.uptime}s · idle ${data.idle}s · remaining ${remaining}`,

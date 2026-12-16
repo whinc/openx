@@ -701,11 +701,11 @@ reused_count=$(grep -c '^reused: ' "$tmp/reg.err")
 [ "$reused_count" = "2" ] && pass "each reused path is noted on stderr" || bad "each reused path is noted on stderr" "got $reused_count: $(cat "$tmp/reg.err")"
 [ "$(grep -c "^reused: $reg_real/" "$tmp/reg.err")" = "2" ] && pass "the reused note names the absolute path" || bad "the reused note names the absolute path" "$(cat "$tmp/reg.err")"
 
-# status: six tab-separated columns, percent-encoded paths, + lines under the entry
+# status: seven tab-separated columns, percent-encoded paths, + lines under the entry
 status=$(status_of)
 entry_line=$(printf '%s\n' "$status" | awk -F '\t' -v want="$reg_id" '$1 == want')
 [ -n "$entry_line" ] && pass "status lists the directory entry" || bad "status lists the directory entry"
-[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "an entry line has six tab-separated columns" || bad "an entry line has six tab-separated columns" "$entry_line"
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print NF}')" = "7" ] && pass "an entry line has seven tab-separated columns" || bad "an entry line has seven tab-separated columns" "$entry_line"
 [ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $2}')" = "$reg_real" ] && pass "status records the entry path" || bad "status records the entry path" "$entry_line"
 [ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $3}')" = "$reg_real" ] && pass "status records the served root" || bad "status records the served root" "$entry_line"
 case $(printf '%s' "$entry_line" | awk -F '\t' '{print $4}') in
@@ -733,12 +733,12 @@ vanish_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$vanish_id" '$
 [ "$(printf '%s' "$vanish_line" | awk -F '\t' '{print $4}')" != "-" ] && pass "a missing path keeps a watcher state" || bad "a missing path keeps a watcher state" "$vanish_line"
 
 # the same path again: same URL, no new entry, no new + line
-before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 same=$(cli_reg reg 2>"$tmp/reg2.err")
 [ "$same" = "$reg_url" ] && pass "registering the same path returns the same URL" || bad "registering the same path returns the same URL" "$same"
 [ ! -s "$tmp/reg2.err" ] && pass "a repeated path is not reported as reused" || bad "a repeated path is not reported as reused" "$(cat "$tmp/reg2.err")"
 status2=$(status_of)
-after_count=$(printf '%s\n' "$status2" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+after_count=$(printf '%s\n' "$status2" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$after_count" = "$before_count" ] && pass "a repeated path adds no entry" || bad "a repeated path adds no entry" "before=$before_count after=$after_count"
 
 # a deep path under a directory entry renders by its own type
@@ -761,7 +761,7 @@ odd_url=$(cli_reg "odd #1%.txt")
 odd_id=$(id_of "$odd_url")
 odd_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$odd_id" '$1 == want')
 [ "$(printf '%s' "$odd_line" | awk -F '\t' '{print $2}')" = "$work_real/odd%20%231%25.txt" ] && pass "status percent-encodes a special filename" || bad "status percent-encodes a special filename" "$odd_line"
-[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "a special filename keeps six columns" || bad "a special filename keeps six columns" "$odd_line"
+[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print NF}')" = "7" ] && pass "a special filename keeps seven columns" || bad "a special filename keeps seven columns" "$odd_line"
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$odd_url")")
 [ "$got" = "200" ] && pass "the special filename is served" || bad "the special filename is served" "got $got"
 
@@ -822,12 +822,12 @@ cli_cmd close "$reg_id" >/dev/null 2>&1
 [ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$reg_url")")" = "404" ] && pass "closing a directory revokes its root" || bad "closing a directory revokes its root"
 
 # a batch with one bad path publishes nothing
-before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 out=$(cli_reg atomic.txt definitely-missing 2>"$tmp/atomic.err")
 rc=$?
 [ "$rc" -eq 1 ] && pass "a batch with a missing path exits 1" || bad "a batch with a missing path exits 1" "rc=$rc"
 [ -z "$out" ] && pass "a failed batch prints no URL" || bad "a failed batch prints no URL" "$out"
-after_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+after_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$after_count" = "$before_count" ] && pass "a failed batch publishes nothing" || bad "a failed batch publishes nothing" "before=$before_count after=$after_count"
 
 # --- request safety -------------------------------------------------------
@@ -1028,11 +1028,11 @@ reused_cmd_url=$(cli_reg cmd/one.txt)
 ls_out=$(cli_cmd ls 2>"$tmp/ls.err")
 rc=$?
 [ "$rc" -eq 0 ] && pass "ls exits 0" || bad "ls exits 0" "rc=$rc $(cat "$tmp/ls.err")"
-expected_lines=$(status_of | awk -F '\t' 'NF == 6 || $1 == "+"')
+expected_lines=$(status_of | awk -F '\t' 'NF == 7 || $1 == "+"')
 [ "$ls_out" = "$expected_lines" ] && pass "ls prints exactly the status entry lines" || bad "ls prints exactly the status entry lines" "ls=$(printf '%s' "$ls_out" | head -n 3)"
 printf '%s\n' "$ls_out" | grep -Fq "$cmd_dir_id" && pass "ls lists a registered entry" || bad "ls lists a registered entry" "$ls_out"
 printf '%s\n' "$ls_out" | grep -q '^openx ' && bad "ls prints no header" || pass "ls prints no header"
-[ -z "$(printf '%s\n' "$ls_out" | awk -F '\t' 'NF != 6 && $1 != "+"')" ] \
+[ -z "$(printf '%s\n' "$ls_out" | awk -F '\t' 'NF != 7 && $1 != "+"')" ] \
   && pass "every ls line is an entry or a reused line" || bad "every ls line is an entry or a reused line" "$ls_out"
 
 # url: the canonical, token-bearing URL of one entry
@@ -2332,7 +2332,7 @@ p_cli status >/dev/null 2>&1
 [ -f "$tmp/state/state.json" ] && pass "an idle exit keeps the state" || bad "an idle exit keeps the state"
 p_url3=$(p_reg state/two.txt 2>/dev/null)
 p_id3=$(id_of "$p_url3")
-p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$p_count" = "2" ] && pass "a new start resumes the saved entry and adds one" || bad "a new start resumes the saved entry and adds one" "$p_cli status 2>/dev/null | head -n 5"
 [ "$(code "$p_url2")" = "200" ] && pass "the resumed entry keeps its URL" || bad "the resumed entry keeps its URL" "got $(code "$p_url2")"
 
@@ -2367,7 +2367,7 @@ OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" --no-o
 rc=$?
 [ "$rc" -eq 0 ] && pass "a mismatched port still starts" || bad "a mismatched port still starts" "rc=$rc"
 grep -q "saved links belong to" "$tmp/p-mismatch.err" && pass "a mismatched port says the saved links stay behind" || bad "a mismatched port says the saved links stay behind" "$(cat "$tmp/p-mismatch.err")"
-p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$p_count" = "1" ] && pass "a mismatched port restores nothing" || bad "a mismatched port restores nothing" "count=$p_count"
 grep -Fq "$m_id" "$tmp/state/state.json" && pass "a mismatched port leaves the saved state alone" || bad "a mismatched port leaves the saved state alone"
 OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" status 2>/dev/null | grep -Fxq "state runtime only"   && pass "a daemon that ignored the state owns no state file" || bad "a daemon that ignored the state owns no state file"
@@ -2433,6 +2433,131 @@ case "$cfg_warn" in
   *) bad "config: a bad value warns and falls back" "$cfg_warn" ;;
 esac
 cfg_cli stop >/dev/null 2>&1
+
+# --- write mode and per-entry read-only -----------------------------------
+help_out=$("$cli_bin" --help 2>/dev/null)
+printf '%s' "$help_out" | grep -Fq -- '--disable-write' && pass "help: documents --disable-write" || bad "help: documents --disable-write"
+printf '%s' "$help_out" | grep -Fq 'write = false' && pass "help: documents the write config key" || bad "help: documents the write config key"
+printf '%s' "$help_out" | grep -Fq 'Write mode is off by default' && pass "help: documents the write boundary" || bad "help: documents the write boundary"
+
+mkdir -p "$tmp/w-ro-home" "$tmp/rt-w-ro" "$tmp/rt-w" "$tmp/w-home/.openx" "$tmp/rt-w-lan" "$tmp/wlan-home/.openx"
+mkdir -p "$tmp/work/wdir" "$tmp/work/wro"
+chmod 700 "$tmp/rt-w-ro" "$tmp/rt-w" "$tmp/rt-w-lan"
+printf 'inside\n' >"$tmp/work/wdir/file.txt"
+printf 'readonly one\n' >"$tmp/work/wro/one.txt"
+
+# Default: no config means write mode is off.
+w_ro_port=$(free_port)
+w_ro_url=$(HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" --no-open --port "$w_ro_port" wdir 2>"$tmp/w-ro-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_ro_url" ] && pass "write: default start exits 0" || bad "write: default start exits 0" "rc=$rc $(cat "$tmp/w-ro-start.err")"
+w_ro_status=$(HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" status 2>/dev/null)
+printf '%s\n' "$w_ro_status" | grep -Fxq "write off" && pass "write: default config is read-only" || bad "write: default config is read-only" "$(printf '%s' "$w_ro_status" | head -n 4)"
+w_ro_id=$(id_of "$w_ro_url")
+w_ro_col=$(printf '%s\n' "$w_ro_status" | awk -F '\t' -v want="$w_ro_id" '$1 == want {print $7}')
+[ "$w_ro_col" = "0" ] && pass "write: an unmarked directory entry reports no read-only marker" || bad "write: an unmarked directory entry reports no read-only marker" "col=$w_ro_col"
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
+
+# Default + --lan must not print the writable-listener warning.
+w_ro_lan_port=$(free_port)
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" --no-open --lan --port "$w_ro_lan_port" wdir >/dev/null 2>"$tmp/w-ro-lan.err"
+if grep -q "write mode is on" "$tmp/w-ro-lan.err"; then
+  bad "write: read-only LAN start stays silent about writes" "$(cat "$tmp/w-ro-lan.err")"
+else
+  pass "write: read-only LAN start stays silent about writes"
+fi
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
+
+# write = true turns the daemon writable.
+printf 'write = true\n' >"$tmp/w-home/.openx/config.toml"
+w_port=$(free_port)
+w_cli() {
+  HOME="$tmp/w-home" OPENX_RUNTIME_DIR="$tmp/rt-w" "$cli_bin" "$@"
+}
+w_reg() {
+  HOME="$tmp/w-home" OPENX_RUNTIME_DIR="$tmp/rt-w" "$cli_bin" --no-open --port "$w_port" "$@"
+}
+w_dir_url=$(w_reg wdir 2>"$tmp/w-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_dir_url" ] && pass "write: a write-enabled start exits 0" || bad "write: a write-enabled start exits 0" "rc=$rc $(cat "$tmp/w-start.err")"
+w_status=$(w_cli status 2>/dev/null)
+printf '%s\n' "$w_status" | grep -Fxq "write on" && pass "write: config enables write mode" || bad "write: config enables write mode" "$(printf '%s' "$w_status" | head -n 4)"
+w_dir_id=$(id_of "$w_dir_url")
+w_dir_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dir_id" '$1 == want {print $7}')
+[ "$w_dir_col" = "0" ] && pass "write: ls/status show a writable directory entry" || bad "write: ls/status show a writable directory entry" "col=$w_dir_col"
+
+# A file entry is always read-only, even in write mode.
+w_file_url=$(w_reg notes.txt 2>/dev/null)
+w_file_id=$(id_of "$w_file_url")
+w_ls=$(w_cli ls 2>/dev/null)
+w_file_col=$(printf '%s\n' "$w_ls" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
+[ "$w_file_col" = "1" ] && pass "write: a file entry is always read-only" || bad "write: a file entry is always read-only" "col=$w_file_col"
+w_status=$(w_cli status 2>/dev/null)
+w_file_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
+[ "$w_file_status_col" = "1" ] && pass "write: status marks a file entry read-only" || bad "write: status marks a file entry read-only" "col=$w_file_status_col"
+
+# --disable-write marks the entry read-only and survives reuse and restart.
+w_dis_url=$(w_reg --disable-write wro 2>"$tmp/w-dis.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_dis_url" ] && pass "write: --disable-write registers the path" || bad "write: --disable-write registers the path" "rc=$rc $(cat "$tmp/w-dis.err")"
+w_dis_id=$(id_of "$w_dis_url")
+w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
+w_status=$(w_cli status 2>/dev/null)
+w_dis_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_status_col" = "1" ] && pass "write: status marks a --disable-write entry read-only" || bad "write: status marks a --disable-write entry read-only" "col=$w_dis_status_col"
+
+wx_rerun=$(w_reg wro 2>/dev/null)
+[ "$(id_of "$wx_rerun")" = "$w_dis_id" ] && pass "write: plain re-registration reuses the read-only entry" || bad "write: plain re-registration reuses the read-only entry" "$wx_rerun"
+w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: plain re-registration keeps the read-only marker" || bad "write: plain re-registration keeps the read-only marker" "col=$w_dis_col"
+
+w_cli restart >/dev/null 2>"$tmp/w-restart.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "write: restart exits 0" || bad "write: restart exits 0" "rc=$rc $(cat "$tmp/w-restart.err")"
+w_status=$(w_cli status 2>/dev/null)
+printf '%s\n' "$w_status" | grep -Fxq "write on" && pass "write: restart keeps write mode from config" || bad "write: restart keeps write mode from config" "$(printf '%s' "$w_status" | head -n 4)"
+w_dis_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: restart keeps the read-only marker" || bad "write: restart keeps the read-only marker" "col=$w_dis_col"
+
+# close then re-register restores writability.
+w_cli close "$w_dis_id" >/dev/null 2>&1
+w_rw_url=$(w_reg wro 2>/dev/null)
+w_rw_id=$(id_of "$w_rw_url")
+w_rw_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_rw_id" '$1 == want {print $7}')
+[ "$w_rw_col" = "0" ] && pass "write: close and re-register restores writability" || bad "write: close and re-register restores writability" "col=$w_rw_col"
+
+# --disable-write outside the registration command is a usage error.
+w_cli status --disable-write >/dev/null 2>"$tmp/w-usage-flag.err"
+rc=$?
+[ "$rc" -eq 2 ] && grep -q -- "--disable-write" "$tmp/w-usage-flag.err" && pass "write: --disable-write with a subcommand is a usage error" || bad "write: --disable-write with a subcommand is a usage error" "rc=$rc"
+w_cli --disable-write >/dev/null 2>"$tmp/w-usage-nopath.err"
+rc=$?
+[ "$rc" -eq 2 ] && grep -q -- "--disable-write" "$tmp/w-usage-nopath.err" && pass "write: --disable-write without paths is a usage error" || bad "write: --disable-write without paths is a usage error" "rc=$rc"
+
+# An invalid write value warns and falls back to read-only.
+mkdir -p "$tmp/bad-write-home/.openx" "$tmp/rt-bad-write"
+chmod 700 "$tmp/rt-bad-write"
+printf 'write = "yes"\n' >"$tmp/bad-write-home/.openx/config.toml"
+bw_port=$(free_port)
+HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" --no-open --port "$bw_port" wdir >/dev/null 2>"$tmp/bw.err"
+grep -q "ignoring write" "$tmp/bw.err" && pass "write: an invalid config value warns" || bad "write: an invalid config value warns" "$(cat "$tmp/bw.err")"
+bw_status=$(HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" status 2>/dev/null)
+printf '%s\n' "$bw_status" | grep -Fxq "write off" && pass "write: an invalid config value falls back to read-only" || bad "write: an invalid config value falls back to read-only" "$(printf '%s' "$bw_status" | head -n 4)"
+HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" stop >/dev/null 2>&1
+
+# write = true on a non-loopback bind warns clearly at start-up.
+printf 'write = true\n' >"$tmp/wlan-home/.openx/config.toml"
+wlan_port=$(free_port)
+HOME="$tmp/wlan-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" --no-open --lan --port "$wlan_port" wdir >/dev/null 2>"$tmp/wlan.err"
+rc=$?
+if [ "$rc" -eq 0 ] && grep -q "write mode is on" "$tmp/wlan.err" && grep -qi "plaintext" "$tmp/wlan.err"; then
+  pass "write: a non-loopback writable start warns on stderr"
+else
+  bad "write: a non-loopback writable start warns on stderr" "rc=$rc $(cat "$tmp/wlan.err")"
+fi
+HOME="$tmp/wlan-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
+w_cli stop >/dev/null 2>&1
 
 printf '\n%s failure(s)\n' "$fail"
 [ "$fail" -eq 0 ]

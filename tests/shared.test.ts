@@ -13,7 +13,21 @@ import {
   parseEnvelopes,
   requestLine,
   RotatingLog,
+  writeModeWarning,
 } from "../src/shared.ts";
+
+describe("writeModeWarning", () => {
+  test("warns only when write mode is on and the bind is not loopback", () => {
+    expect(writeModeWarning("127.0.0.1", false)).toBeNull();
+    expect(writeModeWarning("127.0.0.1", true)).toBeNull();
+    expect(writeModeWarning("0.0.0.0", false)).toBeNull();
+    const warning = writeModeWarning("0.0.0.0", true);
+    expect(warning).not.toBeNull();
+    expect(warning).toContain("warning");
+    expect(warning).toContain("write mode");
+    expect(warning).toContain("plaintext");
+  });
+});
 
 describe("encodeSegment", () => {
   test("percent-encodes everything outside the unreserved set", () => {
@@ -110,19 +124,26 @@ describe("status entry lines", () => {
     missing: false,
     registeredAt: "2026-12-05T10:00:00.000Z",
     reused: ["/Users/me/my docs/sub/line\nbreak.md"],
+    readOnly: true,
   };
 
-  test("an entry line has six tab-separated columns with encoded paths", () => {
+  test("an entry line has seven tab-separated columns with encoded paths", () => {
     const line = formatEntryLine(entry);
     const columns = line.split("\t");
-    expect(columns).toHaveLength(6);
+    expect(columns).toHaveLength(7);
     expect(columns[0]).toBe("3x7kq9ab");
     expect(columns[1]).toBe("/Users/me/report%20%231%09%28final%29.md");
     expect(columns[2]).toBe("/Users/me/my%20docs");
     expect(columns[3]).toBe("watching");
     expect(columns[4]).toBe("0");
     expect(columns[5]).toBe("2026-12-05T10:00:00.000Z");
+    expect(columns[6]).toBe("1");
     expect(line).not.toContain("\n");
+  });
+
+  test("the read-only column distinguishes writable entries", () => {
+    const dir = { ...entry, kind: "dir" as const, readOnly: false };
+    expect(formatEntryLine(dir).split("\t")[6]).toBe("0");
   });
 
   test("a reused path follows its entry as a + line", () => {
@@ -147,6 +168,7 @@ describe("pretty entry lines", () => {
     missing: false,
     registeredAt: new Date(Date.now() - 180_000).toISOString(),
     reused: [`${process.env.HOME}/my docs/sub/line\nbreak.md`],
+    readOnly: false,
   };
 
   test("an empty list prints nothing, not a lone header", () => {
@@ -180,8 +202,16 @@ describe("pretty entry lines", () => {
     // The age is right-aligned, so every full row ends at the same column.
     const widths = lines.filter((line) => !line.startsWith(" ")).map((line) => Bun.stringWidth(line));
     expect(new Set(widths).size).toBe(1);
-    expect(lines[2]!.startsWith(" ".repeat(17) + "+ ")).toBe(true);
+    expect(lines[2]!.startsWith(" ".repeat(23) + "+ ")).toBe(true);
     expect(Math.max(...lines.map((line) => Bun.stringWidth(line)))).toBeLessThanOrEqual(100);
+  });
+
+  test("a read-only entry shows ro and a writable one shows rw", () => {
+    const ro = formatEntryLines([{ ...entry, readOnly: true }], { pretty: true, width: 100 });
+    const rw = formatEntryLines([{ ...entry, readOnly: false }], { pretty: true, width: 100 });
+    expect(ro[0]).toContain("MODE");
+    expect(ro[1]).toContain("ro");
+    expect(rw[1]).toContain("rw");
   });
 
   test("a long path is cut in the middle and keeps its name", () => {

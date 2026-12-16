@@ -72,6 +72,7 @@ import {
   runtimePaths,
   unixSocketAnswers,
   writeAvailable,
+  writeModeWarning,
   writeServerRecord,
   type Envelope,
   type Entry,
@@ -86,6 +87,7 @@ export interface DaemonOptions {
   host: string;
   idle: number;
   theme: Theme;
+  write: boolean;
 }
 
 interface RegistryEntry extends Entry {
@@ -95,6 +97,8 @@ interface RegistryEntry extends Entry {
   reused: string[];
   /** Per-entry change counter; every stream frame carries it as its id. */
   counter: number;
+  /** Per-entry read-only marker; file entries are read-only regardless. */
+  readOnly: boolean;
   /** Absent only while a registration is being assembled. */
   watcher?: EntryWatcher;
 }
@@ -126,6 +130,7 @@ interface State {
   held: number;
   idleSeconds: number;
   theme: Theme;
+  write: boolean;
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
@@ -174,6 +179,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     held: 0,
     idleSeconds: options.idle,
     theme: options.theme,
+    write: options.write,
     lastActivity: Date.now(),
     server: null,
     listener: null,
@@ -194,6 +200,8 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   log(state, `serving ${state.origin}`);
   const warning = bindWarning(state.bind, advertised);
   if (warning !== null) log(state, warning);
+  const writeWarning = writeModeWarning(state.bind, state.write);
+  if (writeWarning !== null) log(state, writeWarning);
 
   // A socket that still answers belongs to a daemon that never exited: this
   // generation lost the port and must not unlink a live path.
@@ -1109,11 +1117,15 @@ async function handleOp(
     case "ping":
       return reply(true, { data: { app: APP, pid: process.pid, version: VERSION } });
     case "register": {
-      const wanted = (envelope.data as { paths?: unknown } | undefined)?.paths;
+      const data = envelope.data as { paths?: unknown; disableWrite?: unknown } | undefined;
+      const wanted = data?.paths;
       if (!Array.isArray(wanted) || wanted.some((p) => typeof p !== "string")) {
         return reply(false, { error: "register needs a paths array" });
       }
-      return register(state, wanted as string[], reply);
+      if (data?.disableWrite !== undefined && typeof data.disableWrite !== "boolean") {
+        return reply(false, { error: "register needs a boolean disableWrite" });
+      }
+      return register(state, wanted as string[], data?.disableWrite === true, reply);
     }
     case "status": {
       const now = Date.now();
@@ -1133,6 +1145,7 @@ async function handleOp(
         missing: pathMissing(entry.path),
         registeredAt: entry.registeredAt,
         reused: [...entry.reused],
+        readOnly: entry.kind === "file" || entry.readOnly,
       }));
       return reply(true, {
         data: {
@@ -1146,6 +1159,7 @@ async function handleOp(
           idle: state.idleSeconds,
           remaining,
           state: state.stateFile,
+          write: state.write,
           entries,
         },
       });
@@ -1232,6 +1246,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
       registeredAt: persisted.registeredAt,
       reused: [...persisted.reused],
       counter: persisted.counter,
+      readOnly: persisted.readOnly === true,
     };
     // A path that vanished while the daemon was down keeps its entry (status
     // says missing); there is simply nothing to watch.
@@ -1281,7 +1296,12 @@ function saveState(state: State): void {
  * a sibling of a file entry, a directory inside a file entry's tree, a parent
  * of existing entries — gets an entry of its own. File entries never absorb.
  */
-function register(state: State, wanted: string[], reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope): Envelope {
+function register(
+  state: State,
+  wanted: string[],
+  disableWrite: boolean,
+  reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope,
+): Envelope {
   // Validate the whole batch and arm nothing until every path is acceptable: a
   // half-registered batch must never be observable.
   const resolved: { path: string; dir: boolean }[] = [];
@@ -1306,10 +1326,16 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
 
   const replied = resolved.map(({ path, dir }) => {
     const existing = [...state.entries.values()].find((entry) => entry.path === path);
-    if (existing) return describe(state, existing, path, false, dir);
+    if (existing) {
+      // A plain re-registration never lifts an existing marker; the flag can
+      // only tighten an entry, and restoring writes means closing it first.
+      if (disableWrite) existing.readOnly = true;
+      return describe(state, existing, path, false, dir);
+    }
 
     const container = directoryEntryContaining(state, path);
     if (container) {
+      if (disableWrite) container.readOnly = true;
       if (!container.reused.includes(path)) container.reused.push(path);
       return describe(state, container, path, true, dir);
     }
@@ -1322,6 +1348,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
       registeredAt: new Date().toISOString(),
       reused: [],
       counter: 0,
+      readOnly: disableWrite && dir,
     };
     watchEntry(state, entry);
     state.entries.set(entry.id, entry);
