@@ -2477,6 +2477,8 @@ rm -f "$tmp/work/wdir/stay.txt"
 w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"file.txt"}' "$w_ro_api")
 [ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses duplicate with 403" || bad "write: read-only mode refuses duplicate with 403" "got $w_ro_code"
 [ ! -e "$tmp/work/wdir/file copy.txt" ] && pass "write: read-only duplicate writes nothing" || bad "write: read-only duplicate writes nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && [ -f "$tmp/work/wdir/file.txt" ] && pass "write: read-only mode refuses delete with 403" || bad "write: read-only mode refuses delete with 403" "got $w_ro_code"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2489,8 +2491,17 @@ else
 fi
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
 
-# write = true turns the daemon writable.
+# write = true turns the daemon writable. Trash is redirected under $tmp so
+# tests never touch the real ~/.Trash.
 printf 'write = true\n' >"$tmp/w-home/.openx/config.toml"
+export OPENX_TRASH_DIR="$tmp/w-trash"
+trash_path() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    printf '%s/%s' "$tmp/w-trash" "$1"
+  else
+    printf '%s/files/%s' "$tmp/w-trash" "$1"
+  fi
+}
 w_port=$(free_port)
 w_cli() {
   HOME="$tmp/w-home" OPENX_RUNTIME_DIR="$tmp/rt-w" "$cli_bin" "$@"
@@ -2602,6 +2613,78 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"
 printf 'plain\n' >"$tmp/work/wdir/plain.txt"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"plain.txt","name":"right","replace":true}' "$w_api")
 [ "$w_code" = "409" ] && [ -f "$tmp/work/wdir/plain.txt" ] && [ -f "$tmp/work/wdir/right/r.txt" ] && pass "write api: a file cannot replace a folder" || bad "write api: a file cannot replace a folder" "got $w_code"
+
+# delete: previews scope, refuses a non-empty folder without recursive,
+# moves entries into the injected trash and cleans up garbage properly.
+printf 'delete me\n' >"$tmp/work/wdir/delete-me.txt"
+mkdir -p "$tmp/work/wdir/empty-dir" "$tmp/work/wdir/del-dir/deep"
+printf 'inside delete\n' >"$tmp/work/wdir/del-dir/deep/child.txt"
+
+w_code=$(req -o "$tmp/w-delete-preview-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","dryRun":true}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"kind":"file"' "$tmp/w-delete-preview-file.out" && grep -q '"files":1' "$tmp/w-delete-preview-file.out" && pass "delete api: dry run describes a file" || bad "delete api: dry run describes a file" "$w_code $(cat "$tmp/w-delete-preview-file.out")"
+[ -f "$tmp/work/wdir/delete-me.txt" ] && pass "delete api: dry run changes nothing" || bad "delete api: dry run changes nothing"
+w_code=$(req -o "$tmp/w-delete-preview-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir","dryRun":true}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"kind":"dir"' "$tmp/w-delete-preview-dir.out" && grep -q '"files":1' "$tmp/w-delete-preview-dir.out" && grep -q '"folders":1' "$tmp/w-delete-preview-dir.out" && pass "delete api: dry run counts a folder's contents" || bad "delete api: dry run counts a folder's contents" "$w_code $(cat "$tmp/w-delete-preview-dir.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":""}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: the root path is 400" || bad "delete api: the root path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"/etc/passwd"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: an absolute path is 400" || bad "delete api: an absolute path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"../outside-w/secret"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a traversal path is 400" || bad "delete api: a traversal path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"missing.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "delete api: a missing path is 404" || bad "delete api: a missing path is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","recursive":"yes"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a non-boolean recursive flag is 400" || bad "delete api: a non-boolean recursive flag is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","dryRun":"yes"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a non-boolean dryRun flag is 400" || bad "delete api: a non-boolean dryRun flag is 400" "got $w_code"
+
+w_code=$(req -o "$tmp/w-delete-nonempty.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir"}' "$w_api")
+[ "$w_code" = "409" ] && grep -q '"reason":"not-empty"' "$tmp/w-delete-nonempty.out" && grep -q '"files":1' "$tmp/w-delete-nonempty.out" && grep -q '"folders":1' "$tmp/w-delete-nonempty.out" && pass "delete api: a non-empty folder without recursive is 409" || bad "delete api: a non-empty folder without recursive is 409" "$w_code $(cat "$tmp/w-delete-nonempty.out")"
+[ -f "$tmp/work/wdir/del-dir/deep/child.txt" ] && pass "delete api: a refused non-empty folder stays untouched" || bad "delete api: a refused non-empty folder stays untouched"
+[ ! -e "$tmp/w-trash" ] && pass "delete api: a refused delete prepares no trash" || bad "delete api: a refused delete prepares no trash" "$(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+w_code=$(req -o "$tmp/w-delete-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"delete-me.txt"' "$tmp/w-delete-file.out" && pass "delete api: deletes a file" || bad "delete api: deletes a file" "$w_code $(cat "$tmp/w-delete-file.out")"
+[ ! -e "$tmp/work/wdir/delete-me.txt" ] && [ "$(cat "$(trash_path delete-me.txt)")" = "delete me" ] && pass "delete api: the file moved into the injected trash" || bad "delete api: the file moved into the injected trash" "$(ls -A "$tmp/w-trash" 2>/dev/null)"
+if [ "$(uname -s)" != "Darwin" ]; then
+  grep -q '^[Trash Info]$' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^Path=/' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^DeletionDate=' "$tmp/w-trash/info/delete-me.txt.trashinfo" && pass "delete api: Linux writes a .trashinfo" || bad "delete api: Linux writes a .trashinfo" "$(cat "$tmp/w-trash/info/delete-me.txt.trashinfo" 2>/dev/null)"
+fi
+
+printf 'delete me too\n' >"$tmp/work/wdir/delete-me.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt"}' "$w_api")
+w_dup_trash=$(trash_path "delete-me 2.txt")
+[ "$w_code" = "200" ] && [ "$(cat "$w_dup_trash")" = "delete me too" ] && pass "delete api: a trash name collision avoids the existing name" || bad "delete api: a trash name collision avoids the existing name" "$w_code $(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"empty-dir"}' "$w_api")
+[ "$w_code" = "200" ] && [ ! -e "$tmp/work/wdir/empty-dir" ] && [ -d "$(trash_path empty-dir)" ] && pass "delete api: deletes an empty folder without recursive" || bad "delete api: deletes an empty folder without recursive" "got $w_code"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir","recursive":true}' "$w_api")
+[ "$w_code" = "200" ] && [ ! -e "$tmp/work/wdir/del-dir" ] && [ "$(cat "$(trash_path del-dir)/deep/child.txt")" = "inside delete" ] && pass "delete api: moves a non-empty folder with recursive=true" || bad "delete api: moves a non-empty folder with recursive=true" "got $w_code $(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+printf 'target stays\n' >"$tmp/work/outside-w/delete-target.txt"
+ln -s "$tmp/work/outside-w/delete-target.txt" "$tmp/work/wdir/delete-link.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-link.txt"}' "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/outside-w/delete-target.txt")" = "target stays" ] && [ -L "$(trash_path delete-link.txt)" ] && pass "delete api: deleting a symlink moves the link and keeps its target" || bad "delete api: deleting a symlink moves the link and keeps its target" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"escape/delete-target.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/delete-target.txt" ] && pass "delete api: a symlinked parent is refused for delete" || bad "delete api: a symlinked parent is refused for delete" "got $w_code"
+
+# A delete raises a change frame for the removed path, for other tabs to notice.
+printf 'sse delete\n' >"$tmp/work/wdir/sse-delete.txt"
+sleep 0.4
+w_sse_del="$tmp/w-delete-sse"
+: >"$w_sse_del"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=${w_dir_url##*token=}" >"$w_sse_del" &
+w_sse_del_pid=$!
+extra_pids="$extra_pids $w_sse_del_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse_del" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"sse-delete.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "delete api: delete before the SSE check succeeds" || bad "delete api: delete before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-delete.txt"' "$w_sse_del" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-delete.txt"' "$w_sse_del" && pass "delete api: a delete raises a change for the removed path" || bad "delete api: a delete raises a change for the removed path" "$(cat "$w_sse_del")"
+kill "$w_sse_del_pid" 2>/dev/null || true
 
 printf 'outside target\n' >"$tmp/work/outside-w/target.txt"
 ln -s "$tmp/work/outside-w/target.txt" "$tmp/work/wdir/link-file.txt"
@@ -2769,6 +2852,10 @@ w_code=$(code -b "$w_jar" "http://127.0.0.1:$w_port/__dirs/$w_dis_id?q=")
 [ "$w_code" = "403" ] && pass "write api: a --disable-write entry refuses directory completion with 403" || bad "write api: a --disable-write entry refuses directory completion with 403" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
 [ "$w_code" = "403" ] && [ ! -e "$tmp/work/wro/one copy.txt" ] && pass "write api: a --disable-write entry refuses duplicate with 403" || bad "write api: a --disable-write entry refuses duplicate with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && pass "write api: a --disable-write entry refuses delete with 403" || bad "write api: a --disable-write entry refuses delete with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"notes.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses delete with 403" || bad "write api: a file entry refuses delete with 403" "got $w_code"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

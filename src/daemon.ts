@@ -30,7 +30,17 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
-import { completeDirectories, createEntry, duplicateEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "./fs-ops.ts";
+import {
+  completeDirectories,
+  createEntry,
+  deleteEntry,
+  describeEntry,
+  duplicateEntry,
+  FsError,
+  fsStatusFor,
+  moveEntry,
+  renameEntry,
+} from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -691,8 +701,13 @@ const WRITE_PATH = /^\/__write\/([0-9a-z]{8})$/;
 /** A control request is tiny; anything larger is refused before parsing. */
 const WRITE_BODY_LIMIT = 64 * 1024;
 
-function writeError(status: number, kind: string, message: string): Response {
-  return json({ ok: false, error: kind, message }, status);
+function writeError(
+  status: number,
+  kind: string,
+  message: string,
+  details?: Record<string, unknown>,
+): Response {
+  return json({ ...(details ?? {}), ok: false, error: kind, message }, status);
 }
 
 /**
@@ -732,8 +747,40 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     return writeError(400, "bad-request", "The request body must be a JSON object.");
   }
   const body = parsed as Record<string, unknown>;
-  if (body.op !== "create" && body.op !== "rename" && body.op !== "move" && body.op !== "duplicate") {
+  if (
+    body.op !== "create" &&
+    body.op !== "rename" &&
+    body.op !== "move" &&
+    body.op !== "duplicate" &&
+    body.op !== "delete"
+  ) {
     return writeError(400, "bad-request", "Unsupported operation.");
+  }
+  if (body.op === "delete") {
+    if (typeof body.path !== "string") {
+      return writeError(400, "bad-request", "The path must be a relative path string.");
+    }
+    if (body.recursive !== undefined && typeof body.recursive !== "boolean") {
+      return writeError(400, "bad-request", "The recursive flag must be a boolean.");
+    }
+    if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
+      return writeError(400, "bad-request", "The dryRun flag must be a boolean.");
+    }
+    try {
+      if (body.dryRun === true) {
+        return json({ ok: true, ...describeEntry(entry.root, body.path) });
+      }
+      const deleted = deleteEntry(entry.root, {
+        path: body.path,
+        recursive: body.recursive as boolean | undefined,
+      });
+      return json({ ok: true, ...deleted });
+    } catch (error) {
+      if (error instanceof FsError) {
+        return writeError(fsStatusFor(error.kind), error.kind, error.message, error.details);
+      }
+      throw error;
+    }
   }
   if (body.op === "create") {
     if (body.kind !== "file" && body.kind !== "dir") {
@@ -753,7 +800,9 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
       });
       return json({ ok: true, ...created }, 201);
     } catch (error) {
-      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      if (error instanceof FsError) {
+        return writeError(fsStatusFor(error.kind), error.kind, error.message, error.details);
+      }
       throw error;
     }
   }
@@ -802,7 +851,9 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     });
     return json({ ok: true, ...renamed });
   } catch (error) {
-    if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+    if (error instanceof FsError) {
+      return writeError(fsStatusFor(error.kind), error.kind, error.message, error.details);
+    }
     throw error;
   }
 }
