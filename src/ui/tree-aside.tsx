@@ -20,6 +20,8 @@ export interface TreeAsideProps {
   paneName: string | null;
   paths: string[];
   query: string | null;
+  /** True only for a writable directory entry; controls render only then. */
+  writable?: boolean;
 }
 
 /** A tree path as a URL: segments encoded, slashes kept. */
@@ -27,7 +29,7 @@ function linkPath(path: string): string {
   return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
 }
 
-export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, query }: TreeAsideProps) {
+export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, query, writable = false }: TreeAsideProps) {
   const hasFile = paneName !== null;
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   // A phone folds the shelf when a file is open, and unfolds when it turns
@@ -114,6 +116,19 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               </button>
             )}
           </nav>
+          {writable ? (
+            <>
+              <div className="tree-actions" role="toolbar" aria-label="Create">
+                <button type="button" data-action="new-file">
+                  New file
+                </button>
+                <button type="button" data-action="new-folder">
+                  New folder
+                </button>
+              </div>
+              <p className="tree-write-status" role="status" aria-live="polite" hidden />
+            </>
+          ) : null}
           {/* the client reads this markup back from the DOM, whose serializer
               normalizes attributes the server wrote as-is */}
           {empty ? null : <div className="tree-host" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: treeHtml }} />}

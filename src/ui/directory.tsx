@@ -40,6 +40,8 @@ export interface DirectoryPageInput {
   token?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  /** Whether the entry is a writable directory; read-only pages render no controls. */
+  writable?: boolean;
 }
 
 /** The options both the server preload and the client hydration must share. */
@@ -429,6 +431,7 @@ export function directoryPage({
   nonce,
   token,
   theme,
+  writable = false,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -449,6 +452,7 @@ export function directoryPage({
     paneName: pane?.name ?? null,
     paths: listing.paths,
     query,
+    writable,
   };
   const asideHtml = renderToString(<TreeAside {...asideProps} />);
   const data = {
@@ -459,7 +463,16 @@ export function directoryPage({
     selected,
     query,
     // The shelf's own props, so the island hydrates the markup above.
-    aside: { empty: asideProps.empty, crumbs, label: asideProps.label, paneName: asideProps.paneName },
+    aside: {
+      empty: asideProps.empty,
+      crumbs,
+      label: asideProps.label,
+      paneName: asideProps.paneName,
+      ...(writable ? { writable: true } : {}),
+    },
+    // Read-only pages carry no write hook at all; the client reads this only
+    // when the entry can accept writes.
+    ...(writable ? { writable: true } : {}),
   };
   const script =
     `window.__openxTree=${scriptSafe(data)};\n` +
@@ -467,7 +480,7 @@ export function directoryPage({
     "\n" +
     copyScript(token) +
     "\n" +
-    streamScript({ id, path: rel, index: true });
+    streamScript({ id, path: rel, index: true, writable });
   const entries = rootListing(dir, listing.paths);
   const body = renderToStaticMarkup(
     <Page

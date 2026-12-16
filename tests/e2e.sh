@@ -2456,6 +2456,14 @@ printf '%s\n' "$w_ro_status" | grep -Fxq "write off" && pass "write: default con
 w_ro_id=$(id_of "$w_ro_url")
 w_ro_col=$(printf '%s\n' "$w_ro_status" | awk -F '\t' -v want="$w_ro_id" '$1 == want {print $7}')
 [ "$w_ro_col" = "0" ] && pass "write: an unmarked directory entry reports no read-only marker" || bad "write: an unmarked directory entry reports no read-only marker" "col=$w_ro_col"
+req -L -c "$tmp/w-ro.jar" -b "$tmp/w-ro.jar" -H 'Sec-Fetch-Dest: document' "$w_ro_url" >"$tmp/w-ro-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-ro-page.html" && bad "write: read-only page renders no New file control" || pass "write: read-only page renders no New file control"
+grep -q 'data-action="new-folder"' "$tmp/w-ro-page.html" && bad "write: read-only page renders no New folder control" || pass "write: read-only page renders no New folder control"
+grep -q '__openxOwnChanges' "$tmp/w-ro-page.html" && bad "write: read-only page carries no write script hook" || pass "write: read-only page carries no write script hook"
+w_ro_api="http://127.0.0.1:$w_ro_port/__write/$w_ro_id"
+w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses write requests with 403" || bad "write: read-only mode refuses write requests with 403" "got $w_ro_code"
+[ ! -e "$tmp/work/wdir/untitled" ] && pass "write: read-only refusal creates nothing" || bad "write: read-only refusal creates nothing"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2486,9 +2494,60 @@ w_dir_id=$(id_of "$w_dir_url")
 w_dir_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dir_id" '$1 == want {print $7}')
 [ "$w_dir_col" = "0" ] && pass "write: ls/status show a writable directory entry" || bad "write: ls/status show a writable directory entry" "col=$w_dir_col"
 
+# A write-enabled page offers New file / New folder; the write API is gated the
+# same way as every other route and only accepts relative paths under the root.
+w_jar="$tmp/w.jar"
+req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_dir_url" >"$tmp/w-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-page.html" && pass "write: writable page renders New file" || bad "write: writable page renders New file"
+grep -q 'data-action="new-folder"' "$tmp/w-page.html" && pass "write: writable page renders New folder" || bad "write: writable page renders New folder"
+grep -q '"writable":true' "$tmp/w-page.html" && pass "write: writable page carries the write hook" || bad "write: writable page carries the write hook"
+w_api="http://127.0.0.1:$w_port/__write/$w_dir_id"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "403" ] && pass "write api: no token is 403" || bad "write api: no token is 403" "got $w_code"
+w_code=$(code -b "$w_jar" "$w_api")
+[ "$w_code" = "405" ] && pass "write api: GET is 405" || bad "write api: GET is 405" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: text/plain' -d '{}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a non-JSON content type is 400" || bad "write api: a non-JSON content type is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: malformed JSON is 400" || bad "write api: malformed JSON is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an unknown op is 400" || bad "write api: an unknown op is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"symlink"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an invalid kind is 400" || bad "write api: an invalid kind is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"/etc"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute parent is 400" || bad "write api: an absolute parent is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"../outside"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: parent traversal is 400" || bad "write api: parent traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"missing"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing parent is 404" || bad "write api: a missing parent is 404" "got $w_code"
+
+mkdir -p "$tmp/work/outside-w"
+ln -s "$tmp/work/outside-w" "$tmp/work/wdir/escape"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"escape"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a symlink parent is refused" || bad "write api: a symlink parent is refused" "got $w_code"
+[ -z "$(ls -A "$tmp/work/outside-w")" ] && pass "write api: a symlink escape writes nothing outside" || bad "write api: a symlink escape writes nothing outside" "$(ls -A "$tmp/work/outside-w")"
+
+w_code=$(req -o "$tmp/w-create-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled"' "$tmp/w-create-file.out" && pass "write api: creates an untitled file" || bad "write api: creates an untitled file" "$w_code $(cat "$tmp/w-create-file.out")"
+[ -f "$tmp/work/wdir/untitled" ] && [ ! -s "$tmp/work/wdir/untitled" ] && pass "write api: the new file is empty" || bad "write api: the new file is empty"
+w_code=$(req -o "$tmp/w-create-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"dir"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled folder"' "$tmp/w-create-dir.out" && pass "write api: creates an untitled folder" || bad "write api: creates an untitled folder" "$w_code $(cat "$tmp/w-create-dir.out")"
+[ -d "$tmp/work/wdir/untitled folder" ] && pass "write api: the new folder is a directory" || bad "write api: the new folder is a directory"
+w_code=$(req -o "$tmp/w-create-nested.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"untitled folder"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled folder/untitled"' "$tmp/w-create-nested.out" && pass "write api: creates inside a folder" || bad "write api: creates inside a folder" "$w_code $(cat "$tmp/w-create-nested.out")"
+[ -f "$tmp/work/wdir/untitled folder/untitled" ] && pass "write api: the nested file exists" || bad "write api: the nested file exists"
+w_code=$(req -o "$tmp/w-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","name":"file.txt"}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: an existing name is 409" || bad "write api: an existing name is 409" "got $w_code"
+[ "$(cat "$tmp/work/wdir/file.txt")" = "inside" ] && pass "write api: a conflict leaves the existing file untouched" || bad "write api: a conflict leaves the existing file untouched"
+
 # A file entry is always read-only, even in write mode.
 w_file_url=$(w_reg notes.txt 2>/dev/null)
 w_file_id=$(id_of "$w_file_url")
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && pass "write api: a file entry is 403 even in write mode" || bad "write api: a file entry is 403 even in write mode" "got $w_code"
+req -L -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_file_url" >"$tmp/w-file-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-file-page.html" && bad "write: a file entry page renders no write controls" || pass "write: a file entry page renders no write controls"
 w_ls=$(w_cli ls 2>/dev/null)
 w_file_col=$(printf '%s\n' "$w_ls" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
 [ "$w_file_col" = "1" ] && pass "write: a file entry is always read-only" || bad "write: a file entry is always read-only" "col=$w_file_col"
@@ -2501,6 +2560,9 @@ w_dis_url=$(w_reg --disable-write wro 2>"$tmp/w-dis.err")
 rc=$?
 [ "$rc" -eq 0 ] && [ -n "$w_dis_url" ] && pass "write: --disable-write registers the path" || bad "write: --disable-write registers the path" "rc=$rc $(cat "$tmp/w-dis.err")"
 w_dis_id=$(id_of "$w_dis_url")
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && pass "write api: a --disable-write entry is 403" || bad "write api: a --disable-write entry is 403" "got $w_code"
+[ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

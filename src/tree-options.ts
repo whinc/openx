@@ -89,3 +89,22 @@ export function treeSurface(): {
     stickyFolders: false,
   };
 }
+
+/**
+ * Extra shadow-root rules for a writable tree's row menu. Only passed to the
+ * client model when the page is writable, so read-only pages carry no write
+ * styling or hooks.
+ */
+export function writeTreeCSS(): string {
+  return (
+    '.openx-tree-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column;' +
+    ' min-width: 150px; padding: 4px; border: 1px solid var(--line-strong, #d4d4d4);' +
+    ' border-radius: 6px; background: var(--card, #fff); color: var(--text, #171717);' +
+    ' box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); font: inherit; }' +
+    '.openx-tree-menu button { display: block; width: 100%; padding: 6px 10px; border: 0;' +
+    ' border-radius: 4px; background: none; color: inherit; text-align: left; font: inherit;' +
+    ' cursor: pointer; }' +
+    '.openx-tree-menu button:hover, .openx-tree-menu button:focus-visible {' +
+    ' background: var(--hover, #eef1f4); outline: none; }'
+  );
+}

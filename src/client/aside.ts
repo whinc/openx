@@ -9,6 +9,7 @@ export interface AsideData {
   crumbs: Crumb[];
   label: string;
   paneName: string | null;
+  writable?: boolean;
 }
 
 export function mountAside(data: AsideData, paths: string[], query: string | null): void {
@@ -27,6 +28,7 @@ export function mountAside(data: AsideData, paths: string[], query: string | nul
       paneName: data.paneName,
       paths,
       query,
+      writable: data.writable === true,
     }),
   );
 }

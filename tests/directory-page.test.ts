@@ -236,6 +236,30 @@ describe("directoryPage", () => {
     expect(html).toContain('<body class="split">');
   });
 
+  test("a writable directory page offers New file and New folder above the tree", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1", writable: true })!;
+    expect(html).toContain('data-action="new-file"');
+    expect(html).toContain("New file");
+    expect(html).toContain('data-action="new-folder"');
+    expect(html).toContain("New folder");
+    const data = treeData(html) as TreeData & { writable?: boolean };
+    expect(data.writable).toBe(true);
+    expect(html).toContain("__openxOwnChanges");
+  });
+
+  test("a read-only directory page renders no write controls or write data", () => {
+    put("a.txt");
+    const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+    expect(html).not.toContain("New file");
+    expect(html).not.toContain("New folder");
+    expect(html).not.toContain("new-file");
+    expect(html).not.toContain("__write");
+    expect(html).not.toContain('"writable"');
+    expect(html).not.toContain("__openxOwnChanges");
+    expect(treeData(html)).not.toHaveProperty("writable");
+  });
+
   test("the client bundle is the page's only asset", () => {
     put("a.txt");
     const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;

@@ -347,6 +347,26 @@ nav.crumbs .prompt { margin-right: 5px; }
 nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: var(--muted); }
 nav.crumbs .prompt { color: var(--text); font-weight: 600; }
+/* writable pages: creation buttons above the tree and a status line for errors */
+aside.tree .tree-actions { display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+  flex: none; }
+aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 5px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
+  cursor: pointer; }
+aside.tree .tree-actions button:hover { background: var(--hover); border-color: var(--line-strong); }
+aside.tree .tree-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (pointer: coarse) { aside.tree .tree-actions button { min-height: 44px; } }
+aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--error-text);
+  background: var(--error-bg); border-bottom: 1px solid var(--error-line);
+  font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-write-status[hidden] { display: none; }
+/* the blank-area create menu: a page-level popover with the tree menu's shape */
+.tree-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 150px;
+  padding: 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card);
+  box-shadow: var(--shadow-sheet); font: 13px/1.4 ${PAGE_FONT}; }
+.tree-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 4px;
+  background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.tree-menu button:hover, .tree-menu button:focus-visible { background: var(--hover); outline: none; }
 aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
   color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
@@ -709,6 +729,8 @@ export interface StreamScriptInput {
   path: string;
   /** A directory index hears everything under `path`; a document only its subtree and ancestors. */
   index: boolean;
+  /** Writable pages may suppress the watcher echo of their own mutations. */
+  writable?: boolean;
 }
 
 /**
@@ -717,10 +739,18 @@ export interface StreamScriptInput {
  * hidden, a probe that separates expired / gone / unreachable, and a 5 s poll
  * fallback when the daemon already holds its four streams.
  */
-export function streamScript({ id, path, index }: StreamScriptInput): string {
+const OWN_CHANGE_CHECK = `    var own = window.__openxOwnChanges;
+    if (own && Object.prototype.hasOwnProperty.call(own, payload.path)) {
+      var deadline = own[payload.path];
+      delete own[payload.path];
+      if (typeof deadline === "number" && deadline > Date.now()) return;
+    }`;
+
+export function streamScript({ id, path, index, writable = false }: StreamScriptInput): string {
   return CLIENT_CODE.replace("__ID__", JSON.stringify(id))
     .replace("__DOC__", JSON.stringify(path))
-    .replace("__INDEX__", index ? "true" : "false");
+    .replace("__INDEX__", index ? "true" : "false")
+    .replace("__OWN_CHECK__", writable ? OWN_CHANGE_CHECK : "");
 }
 
 const CLIENT_CODE = String.raw`(function () {
@@ -832,6 +862,9 @@ const CLIENT_CODE = String.raw`(function () {
       payload = JSON.parse(event.data || "{}");
     } catch (error) {}
     if (typeof payload.path !== "string") return;
+    // This tab's own mutations suppress their watcher echo: the change was
+    // already applied locally, so no reload banner is needed.
+__OWN_CHECK__
     // The event carries the path: naming it tells the reader whether the file
     // they are reading is the one that moved.
     if (concerns(payload.path)) show(payload.path.split("/").pop() + " changed on disk ·", true);

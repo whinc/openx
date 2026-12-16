@@ -2,8 +2,8 @@
 // rendered, fetches a folder's children when it is opened, and turns a file
 // selection into the page's own URL. Nothing else on the page is interactive.
 
-import { FileTree } from "@pierre/trees";
-import { treeSurface } from "../tree-options.ts";
+import { FileTree, type ContextMenuItem, type ContextMenuOpenContext } from "@pierre/trees";
+import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 
 interface TreeData {
@@ -22,6 +22,8 @@ interface TreeData {
   selected: string | null;
   /** The shelf island's props. */
   aside: AsideData;
+  /** Present only on a writable directory entry; absent on read-only pages. */
+  writable?: boolean;
 }
 
 interface ChildPage {
@@ -35,6 +37,29 @@ const EXPANDED_KEY = "openx-tree-open";
 
 function segment(path: string): string {
   return path.split("/").map((part) => encodeURIComponent(part)).join("/");
+}
+
+/** The daemon encodes this way in /__tree paths and SSE change events. */
+function encodeRelPath(path: string): string {
+  return path
+    .split("/")
+    .map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()))
+    .join("/");
+}
+
+function decodePath(path: string): string {
+  return path
+    .split("/")
+    .filter(Boolean)
+    .map((part) => decodeURIComponent(part))
+    .join("/");
+}
+
+function joinRel(...parts: string[]): string {
+  return parts
+    .flatMap((part) => part.split("/"))
+    .filter(Boolean)
+    .join("/");
 }
 
 /** The page's own URL for a file, with the slashes left readable. */
@@ -221,6 +246,149 @@ function boot(data: TreeData): void {
     }, 180);
   };
 
+  const pageDir = decodePath(data.dir);
+  let suppressSelection = false;
+  const writeStatus = document.querySelector<HTMLElement>(".tree-write-status");
+  const showWriteError = (message: string): void => {
+    if (writeStatus === null) return;
+    writeStatus.textContent = message;
+    writeStatus.hidden = false;
+  };
+  const clearWriteError = (): void => {
+    if (writeStatus === null) return;
+    writeStatus.textContent = "";
+    writeStatus.hidden = true;
+  };
+  /** Tells this page's change stream that a path came from its own action. */
+  const markOwnChange = (entryRelPath: string): void => {
+    const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
+    if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
+    bridge.__openxOwnChanges[encodeRelPath(entryRelPath)] = Date.now() + 5000;
+  };
+  const parentFor = (item: ContextMenuItem | null): string => {
+    const bare = item === null ? "" : item.path.replace(/\/+$/, "");
+    let inside = bare;
+    if (item !== null && item.kind === "file") {
+      const cut = bare.lastIndexOf("/");
+      inside = cut === -1 ? "" : bare.slice(0, cut);
+    }
+    return joinRel(pageDir, inside);
+  };
+  let creating = false;
+  async function createAt(parentEntryRel: string, kind: "file" | "dir"): Promise<void> {
+    if (creating) return;
+    creating = true;
+    clearWriteError();
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ op: "create", parent: parentEntryRel, kind }),
+      });
+      let payload: { ok?: boolean; path?: string; message?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        // a non-JSON answer falls into the generic message below
+      }
+      if (!response.ok || payload.ok !== true || typeof payload.path !== "string") {
+        showWriteError(payload.message || "Could not create the entry.");
+        return;
+      }
+      const entryPath = payload.path;
+      markOwnChange(entryPath);
+      const prefix = pageDir === "" ? "" : pageDir + "/";
+      const rel = entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
+      const treePath = rel + (kind === "dir" ? "/" : "");
+      const parts = rel.split("/").filter(Boolean);
+      let trail = "";
+      for (let index = 0; index < parts.length - 1; index++) {
+        trail += parts[index] + "/";
+        if (!known.has(trail)) {
+          known.add(trail);
+          try {
+            model.add(trail);
+          } catch {
+            // an ancestor that already exists is fine
+          }
+        }
+        const ancestor = model.getItem(trail);
+        if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
+      }
+      known.add(treePath);
+      try {
+        model.add(treePath);
+      } catch {
+        // the loader may have brought it in already
+      }
+      // The acting tab selects the new row locally; opening a file waits for
+      // the reader's next click, and inline rename arrives in a later ticket.
+      suppressSelection = true;
+      try {
+        for (const selected of model.getSelectedPaths()) {
+          if (selected !== treePath) model.getItem(selected)?.deselect();
+        }
+        const created = model.getItem(treePath);
+        created?.select();
+        created?.focus();
+      } finally {
+        suppressSelection = false;
+      }
+      model.scrollToPath(treePath, { focus: false, offset: "nearest" });
+    } catch {
+      showWriteError("Could not create the entry.");
+    } finally {
+      creating = false;
+    }
+  }
+  const menuButton = (label: string, onPick: () => void): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.textContent = label;
+    button.addEventListener("click", onPick);
+    return button;
+  };
+  const wireMenuKeys = (menu: HTMLElement, close: () => void): void => {
+    menu.addEventListener("keydown", (event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key === "Escape") {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (key !== "ArrowDown" && key !== "ArrowUp") return;
+      const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")];
+      if (buttons.length === 0) return;
+      event.preventDefault();
+      const active = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = key === "ArrowDown" ? (active + 1) % buttons.length : (active - 1 + buttons.length) % buttons.length;
+      buttons[next]!.focus();
+    });
+  };
+  function renderRowMenu(item: ContextMenuItem, context: ContextMenuOpenContext): HTMLElement {
+    const menu = document.createElement("div");
+    menu.className = "openx-tree-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Row actions");
+    const parent = parentFor(item);
+    const pick = (kind: "file" | "dir") => () => {
+      context.close({ restoreFocus: false });
+      void createAt(parent, kind);
+    };
+    menu.append(menuButton("New file", pick("file")), menuButton("New folder", pick("dir")));
+    wireMenuKeys(menu, () => context.close());
+    const rect = context.anchorRect;
+    const width = 164;
+    const height = 78;
+    const left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4));
+    const top = Math.max(4, Math.min(rect.bottom + 2, window.innerHeight - height - 4));
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+    return menu;
+  }
+
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -229,6 +397,19 @@ function boot(data: TreeData): void {
     initialSelectedPaths: data.initialSelectedPaths,
     initialSearchQuery: data.query ?? undefined,
     ...treeSurface(),
+    ...(data.writable === true
+      ? {
+          unsafeCSS: treeSurface().unsafeCSS + writeTreeCSS(),
+          composition: {
+            contextMenu: {
+              enabled: true,
+              triggerMode: "both" as const,
+              buttonVisibility: "always" as const,
+              render: renderRowMenu,
+            },
+          },
+        }
+      : {}),
     onSearchChange: (value) => applySearch(value ?? ""),
     onExpandedChange: (path, open) => {
       if (open) expanded.add(path);
@@ -238,6 +419,7 @@ function boot(data: TreeData): void {
     // A folder opens in place; a file is a page of its own, so selecting one
     // asks the daemon for the same URL with the file named.
     onSelectionChange: (paths) => {
+      if (suppressSelection) return;
       const file = paths.find((path) => !path.endsWith("/"));
       if (file === undefined) {
         // A folder opens in place; selecting it would claim the file beside it
@@ -417,6 +599,74 @@ function boot(data: TreeData): void {
     }
     return null;
   };
+
+  // Writable pages: the header buttons create in the page's own directory and
+  // a right click on blank tree space does the same where the reader clicked.
+  if (data.writable === true) {
+    const aside = document.querySelector<HTMLElement>("aside.tree");
+    aside?.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      const trigger = target?.closest?.("[data-action]");
+      if (!(trigger instanceof HTMLElement)) return;
+      const action = trigger.getAttribute("data-action");
+      if (action !== "new-file" && action !== "new-folder") return;
+      event.preventDefault();
+      void createAt(pageDir, action === "new-folder" ? "dir" : "file");
+    });
+    let blankMenu: HTMLElement | null = null;
+    const closeBlankMenu = (): void => {
+      if (blankMenu === null) return;
+      const menu = blankMenu;
+      blankMenu = null;
+      menu.remove();
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const outside = (event: Event): void => {
+      if (blankMenu !== null && event.composedPath().includes(blankMenu)) return;
+      closeBlankMenu();
+    };
+    const onKey = (event: Event): void => {
+      if ((event as KeyboardEvent).key !== "Escape") return;
+      event.preventDefault();
+      closeBlankMenu();
+    };
+    const openBlankMenu = (x: number, y: number, parent: string): void => {
+      closeBlankMenu();
+      const menu = document.createElement("div");
+      menu.className = "tree-menu";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "Create in this folder");
+      menu.append(
+        menuButton("New file", () => {
+          closeBlankMenu();
+          void createAt(parent, "file");
+        }),
+        menuButton("New folder", () => {
+          closeBlankMenu();
+          void createAt(parent, "dir");
+        }),
+      );
+      menu.style.left = Math.max(4, Math.min(x, window.innerWidth - 164)) + "px";
+      menu.style.top = Math.max(4, Math.min(y, window.innerHeight - 78)) + "px";
+      wireMenuKeys(menu, closeBlankMenu);
+      document.body.appendChild(menu);
+      blankMenu = menu;
+      document.addEventListener("pointerdown", outside, true);
+      document.addEventListener("keydown", onKey, true);
+      menu.querySelector<HTMLButtonElement>("button")?.focus();
+    };
+    const showBlankMenu = (event: Event): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("a, button, input")) return;
+      if (rowPath(event) !== null) return;
+      const mouse = event as MouseEvent;
+      event.preventDefault();
+      openBlankMenu(mouse.clientX, mouse.clientY, pageDir);
+    };
+    document.querySelector<HTMLElement>(".tree-host")?.addEventListener("contextmenu", showBlankMenu);
+    document.querySelector<HTMLElement>(".pane-empty")?.addEventListener("contextmenu", showBlankMenu);
+  }
 
   // A modified click is the reader asking for a second tab, the way every link
   // on the web works; the tree's rows are buttons, so it is served here.
