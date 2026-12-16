@@ -324,7 +324,7 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 [data-slot="dialog-content"].move-dialog,
 [data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
-  border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px;
   background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
   box-shadow: var(--shadow-sheet); }
 [data-slot="dialog-content"].help-sheet:focus,
@@ -344,14 +344,14 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 .move-form [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 500; }
 .move-form [data-slot="field-description"] { margin: 4px 0 0; color: var(--muted); }
 .move-form [data-slot="field-error"] { margin: 4px 0 0; color: var(--error-text); }
-.move-form input { width: 100%; font: inherit; padding: 6px 10px; border: 1px solid var(--line-strong);
+.move-form input { width: 100%; font: inherit; padding: 8px 12px; border: 1px solid var(--line-strong);
   border-radius: 6px; background: var(--bg); color: var(--text); }
 .move-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .move-suggestions { list-style: none; margin: 0; padding: 0; max-height: 156px; overflow: auto;
   border: 1px solid var(--line); border-radius: 6px; }
 .move-suggestions li { margin: 0; }
 .move-suggestions button { display: block; width: 100%; border: 0; border-radius: 0; background: none;
-  color: var(--text); text-align: left; font: 12px/1.5 ${PAGE_MONO}; padding: 5px 10px; }
+  color: var(--text); text-align: left; font: 12px/1.5 ${PAGE_MONO}; padding: 4px 12px; }
 .move-suggestions button:hover, .move-suggestions button:focus-visible { background: var(--hover); outline: none; }
 .move-empty { margin: 0; color: var(--muted); font: 12px/1.5 ${PAGE_FONT}; }
 .move-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
@@ -380,9 +380,9 @@ nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: var(--muted); }
 nav.crumbs .prompt { color: var(--text); font-weight: 600; }
 /* writable pages: creation buttons above the tree and a status line for errors */
-aside.tree .tree-actions { display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
   flex: none; }
-aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 5px 10px;
+aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 4px 12px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
   cursor: pointer; }
 aside.tree .tree-actions button:hover { background: var(--hover); border-color: var(--line-strong); }
@@ -399,10 +399,10 @@ section.pane header.pane-head button.edit { font: inherit; padding: 4px 0;
   border: 0; background: none; color: var(--text); cursor: pointer; }
 section.pane header.pane-head button.edit:hover { text-decoration: underline; }
 section.pane header.pane-head button.edit:disabled { color: var(--muted); cursor: default; text-decoration: none; }
-section.pane p.pane-edit-note { margin: -6px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+section.pane p.pane-edit-note { margin: -4px 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 section.pane p.pane-edit-note[hidden] { display: none; }
 section.pane.pane-editor-open > :not(header.pane-head):not(.pane-editor) { display: none !important; }
-section.pane div.pane-editor { display: flex; flex-direction: column; gap: 10px; }
+section.pane div.pane-editor { display: flex; flex-direction: column; gap: 12px; }
 section.pane .editor-bar { display: flex; align-items: center; gap: 8px; }
 section.pane .editor-state { margin-right: auto; color: var(--muted); font-size: 13px; }
 section.pane .editor-bar button, section.pane .editor-conflict button {
@@ -414,21 +414,23 @@ section.pane .editor-notice { margin: 0; color: var(--muted); font-size: 13px; l
 section.pane .editor-notice[data-kind="error"] { color: var(--error-text); }
 section.pane .editor-notice[hidden], section.pane .editor-conflict[hidden] { display: none; }
 section.pane .editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: 6px;
+  padding: 12px; border: 1px solid var(--notice-line); border-radius: 8px;
   background: var(--notice-bg); color: var(--text); font-size: 13px; line-height: 1.5; }
 section.pane .editor-conflict span { margin-right: auto; }
-section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 14px;
+section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 16px;
   border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface);
   color: var(--text); font: 13px/1.55 ${PAGE_MONO}; tab-size: 2; resize: vertical; }
 section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* the blank-area create menu: a page-level popover with the tree menu's shape */
-.tree-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 150px;
-  padding: 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card);
-  box-shadow: var(--shadow-sheet); font: 13px/1.4 ${PAGE_FONT}; }
-.tree-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 4px;
-  background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.tree-menu button:hover, .tree-menu button:focus-visible { background: var(--hover); outline: none; }
-.tree-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+/* the ui-sdk menu used by row and blank-area actions */
+[data-slot="menu-content"].tree-menu-content { position: fixed; z-index: 30; display: flex; flex-direction: column;
+  min-width: 160px; margin: 0; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--card); box-shadow: var(--shadow-sheet); color: var(--text);
+  font: 13px/1.4 ${PAGE_FONT}; }
+.tree-menu-content [data-slot="menu-item"] { display: block; width: 100%; padding: 8px 12px; border: 0;
+  border-radius: 6px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.tree-menu-content [data-slot="menu-item"][data-highlighted] { background: var(--hover); outline: none; }
+.tree-menu-content [data-slot="menu-item"][data-destructive] { color: var(--error-text); }
+.tree-menu-content [data-slot="menu-separator"] { height: 1px; margin: 4px 0; background: var(--line); }
 aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
   color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
@@ -956,6 +958,8 @@ const CLIENT_CODE = String.raw`(function () {
       payload = JSON.parse(event.data || "{}");
     } catch (error) {}
     if (typeof payload.path !== "string") return;
+    var base = payload.path.slice(payload.path.lastIndexOf("/") + 1);
+    if (base.indexOf(".openx-tmp-") === 0) return;
     // This tab's own mutations suppress their watcher echo: the change was
     // already applied locally, so no reload banner is needed.
 __OWN_CHECK__

@@ -2,14 +2,14 @@
 // Rendered to HTML on the server; the client bundle only hydrates the tree.
 
 import { readdirSync, statSync } from "node:fs";
-import { basename, extname, join, relative, sep } from "node:path";
+import { basename, extname, join } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { hasCjk } from "../html.ts";
 import type { Theme } from "../config.ts";
 import { generatedPage, streamScript } from "../page.ts";
-import { editabilityOf, type Editability } from "../fs-ops.ts";
+import { editabilityForListing, editabilityOfServedPath, type Editability } from "../fs-ops.ts";
 import { formatBytes, type PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
 import { treeSurface } from "../tree-options.ts";
@@ -26,7 +26,7 @@ export interface DirectoryPageInput {
   id: string;
   /** The absolute directory the page shows. */
   dir: string;
-  /** The page's directory relative to the entry root, percent-encoded, no leading slash. */
+  /** The page's directory relative to the served root, percent-encoded, no leading slash. */
   rel: string;
   /** The chosen file, relative to `dir`, or null for the first paint. */
   selected?: string | null;
@@ -43,8 +43,8 @@ export interface DirectoryPageInput {
   theme?: Theme;
   /** Whether the entry is a writable directory; read-only pages render no controls. */
   writable?: boolean;
-  /** The registered directory root, for resolving edit eligibility; defaults to `dir`. */
-  entryRoot?: string;
+  /** The served root, for resolving edit eligibility; defaults to `dir`. */
+  servedRoot?: string;
 }
 
 /** The options both the server preload and the client hydration must share. */
@@ -453,7 +453,7 @@ export function directoryPage({
   token,
   theme,
   writable = false,
-  entryRoot,
+  servedRoot,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -461,27 +461,12 @@ export function directoryPage({
     return null;
   }
   const listing = treeListing(dir, selected);
-  const editRoot = entryRoot ?? dir;
-  const editablePaths: string[] = [];
-  const editInfo = new Map<string, Editability>();
-  if (writable) {
-    for (const path of listing.paths) {
-      if (path.endsWith("/")) continue;
-      let rel: string;
-      try {
-        rel = relative(editRoot, join(dir, path)).split(sep).join("/");
-      } catch {
-        continue;
-      }
-      const info = editabilityOf(editRoot, rel);
-      editInfo.set(path, info);
-      if (info.editable) editablePaths.push(path);
-    }
-  }
+  const root = servedRoot ?? dir;
+  const listingEdit = writable ? editabilityForListing(root, dir, listing.paths) : null;
+  const editablePaths = listingEdit?.editable ?? [];
   const selectedEdit =
     writable && pane !== null
-      ? (editInfo.get(pane.path) ??
-        editabilityOf(editRoot, relative(editRoot, join(dir, pane.path)).split(sep).join("/")))
+      ? (listingEdit?.byPath.get(pane.path) ?? editabilityOfServedPath(root, dir, pane.path))
       : null;
   const options = treeOptions(listing.paths, listing.unloaded, listing.expanded, selected, query);
   const treeHtml =

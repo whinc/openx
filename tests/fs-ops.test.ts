@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, editabilityOf, FsError, fsStatusFor, MAX_EDIT_BYTES, moveEntry, readForEdit, renameEntry, saveForEdit } from "../src/fs-ops.ts";
+import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, editabilityForListing, editabilityOf, FsError, fsStatusFor, fsStatusForError, MAX_EDIT_BYTES, moveEntry, readForEdit, renameEntry, saveForEdit } from "../src/fs-ops.ts";
 
 let base = "";
 let root = "";
@@ -126,6 +126,9 @@ describe("createEntry", () => {
     expect(fsStatusFor("outside-root")).toBe(400);
     expect(fsStatusFor("not-found")).toBe(404);
     expect(fsStatusFor("conflict")).toBe(409);
+    expect(fsStatusFor("save-conflict")).toBe(409);
+    expect(fsStatusFor("not-editable")).toBe(415);
+    expect(fsStatusForError(new FsError("trash-failure", "x", { cause: "permission" }, 403))).toBe(403);
     expect(fsStatusFor("permission")).toBe(403);
     expect(fsStatusFor("io")).toBe(500);
   });
@@ -754,20 +757,23 @@ describe("deleteEntry", () => {
     const trashDir = join(base, "trash");
     writeFileSync(join(root, "a.txt"), "stay");
     const denied = Object.assign(new Error("denied"), { code: "EACCES" });
-
-    expect(
-      kindOf(() =>
-        deleteEntry(root, {
-          path: "a.txt",
-          trash: { platform: "linux", trashDir },
-          hooks: {
-            rename: () => {
-              throw denied;
-            },
+    let caught: FsError | undefined;
+    try {
+      deleteEntry(root, {
+        path: "a.txt",
+        trash: { platform: "linux", trashDir },
+        hooks: {
+          rename: () => {
+            throw denied;
           },
-        }),
-      ),
-    ).toBe("permission");
+        },
+      });
+    } catch (error) {
+      caught = error as FsError;
+    }
+    expect(caught?.kind).toBe("trash-failure");
+    expect(caught?.status).toBe(403);
+    expect(caught?.details?.cause).toBe("permission");
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("stay");
     expect(readdirSync(join(trashDir, "files"))).toEqual([]);
     expect(readdirSync(join(trashDir, "info"))).toEqual([]);
@@ -778,27 +784,30 @@ describe("deleteEntry", () => {
     writeFileSync(join(root, "a.txt"), "stay");
     const crossDevice = Object.assign(new Error("cross-device link"), { code: "EXDEV" });
     let removedSource = false;
-
-    expect(
-      kindOf(() =>
-        deleteEntry(root, {
-          path: "a.txt",
-          trash: { platform: "linux", trashDir },
-          hooks: {
-            rename: () => {
-              throw crossDevice;
-            },
-            copy: (_source, destination) => {
-              writeFileSync(destination, "partial");
-              throw Object.assign(new Error("disk full"), { code: "EIO" });
-            },
-            remove: () => {
-              removedSource = true;
-            },
+    let caught: FsError | undefined;
+    try {
+      deleteEntry(root, {
+        path: "a.txt",
+        trash: { platform: "linux", trashDir },
+        hooks: {
+          rename: () => {
+            throw crossDevice;
           },
-        }),
-      ),
-    ).toBe("io");
+          copy: (_source, destination) => {
+            writeFileSync(destination, "partial");
+            throw Object.assign(new Error("disk full"), { code: "EIO" });
+          },
+          remove: () => {
+            removedSource = true;
+          },
+        },
+      });
+    } catch (error) {
+      caught = error as FsError;
+    }
+    expect(caught?.kind).toBe("trash-failure");
+    expect(caught?.details?.cause).toBe("io");
+    expect(caught?.status).toBe(500);
     expect(removedSource).toBe(false);
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("stay");
     expect(readdirSync(join(trashDir, "files"))).toEqual([]);
@@ -810,25 +819,29 @@ describe("deleteEntry", () => {
     writeFileSync(join(root, "a.txt"), "copy first");
     const crossDevice = Object.assign(new Error("cross-device link"), { code: "EXDEV" });
 
-    expect(
-      kindOf(() =>
-        deleteEntry(root, {
-          path: "a.txt",
-          trash: { platform: "darwin", trashDir },
-          hooks: {
-            rename: () => {
-              throw crossDevice;
-            },
-            copy: (source, destination) => {
-              writeFileSync(destination, readFileSync(source));
-            },
-            remove: () => {
-              throw Object.assign(new Error("denied"), { code: "EACCES" });
-            },
+    let caught: FsError | undefined;
+    try {
+      deleteEntry(root, {
+        path: "a.txt",
+        trash: { platform: "darwin", trashDir },
+        hooks: {
+          rename: () => {
+            throw crossDevice;
           },
-        }),
-      ),
-    ).toBe("permission");
+          copy: (source, destination) => {
+            writeFileSync(destination, readFileSync(source));
+          },
+          remove: () => {
+            throw Object.assign(new Error("denied"), { code: "EACCES" });
+          },
+        },
+      });
+    } catch (error) {
+      caught = error as FsError;
+    }
+    expect(caught?.kind).toBe("trash-failure");
+    expect(caught?.details?.cause).toBe("permission");
+    expect(caught?.status).toBe(403);
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("copy first");
     expect(readFileSync(join(trashDir, "a.txt"), "utf8")).toBe("copy first");
   });
@@ -927,24 +940,54 @@ describe("edit load and save", () => {
     expect(readdirSync(root).filter((name) => name.startsWith(".openx-tmp-"))).toEqual([]);
   });
 
-  test("a stale baseline conflicts without writing; overwrite replaces explicitly", () => {
+  test("a stale baseline is a save conflict even with overwrite; retrying the latest baseline writes", () => {
     writeFileSync(join(root, "doc.txt"), "original");
     const loaded = readForEdit(root, "doc.txt");
     writeFileSync(join(root, "doc.txt"), "external change");
 
-    expect(
-      kindOf(() => saveForEdit(root, { path: "doc.txt", content: "local", baseline: loaded.baseline })),
-    ).toBe("conflict");
+    let conflict: FsError | undefined;
+    try {
+      saveForEdit(root, { path: "doc.txt", content: "local", baseline: loaded.baseline });
+    } catch (error) {
+      conflict = error as FsError;
+    }
+    expect(conflict?.kind).toBe("save-conflict");
+    expect(fsStatusForError(conflict!)).toBe(409);
     expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("external change");
 
-    const saved = saveForEdit(root, {
-      path: "doc.txt",
-      content: "local",
-      baseline: loaded.baseline,
-      overwrite: true,
-    });
+    expect(kindOf(() =>
+      saveForEdit(root, { path: "doc.txt", content: "local", baseline: loaded.baseline, overwrite: true }),
+    )).toBe("save-conflict");
+    expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("external change");
+
+    const latest = readForEdit(root, "doc.txt");
+    const saved = saveForEdit(root, { path: "doc.txt", content: "local", baseline: latest.baseline });
     expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("local");
     expect(saved.baseline.size).toBe(5);
+  });
+
+  test("a target replaced by a directory before save is a structured error", () => {
+    writeFileSync(join(root, "doc.txt"), "ok");
+    const loaded = readForEdit(root, "doc.txt");
+    rmSync(join(root, "doc.txt"));
+    mkdirSync(join(root, "doc.txt"));
+    expect(kindOf(() => saveForEdit(root, { path: "doc.txt", content: "x", baseline: loaded.baseline }))).toBe(
+      "not-editable",
+    );
+    expect(kindOf(() => saveForEdit(root, { path: "doc.txt", content: "x", baseline: loaded.baseline, overwrite: true }))).toBe(
+      "not-editable",
+    );
+  });
+
+  test("editability is cached by mtime and size and re-checked when the file changes", () => {
+    const file = join(root, "a.txt");
+    writeFileSync(file, "hello");
+    expect(editabilityOf(root, "a.txt")).toEqual({ editable: true });
+    expect(editabilityForListing(root, root, ["a.txt", "sub/"]).editable).toEqual(["a.txt"]);
+    writeFileSync(file, Buffer.from([0, 1, 2, 3]));
+    expect(editabilityOf(root, "a.txt").editable).toBe(false);
+    writeFileSync(file, "plain");
+    expect(editabilityOf(root, "a.txt")).toEqual({ editable: true });
   });
 
   test("refuses oversized content, bad paths and missing or non-file targets", () => {
@@ -962,5 +1005,97 @@ describe("edit load and save", () => {
     mkdirSync(join(root, "folder"));
     expect(kindOf(() => readForEdit(root, "folder"))).toBe("not-editable");
     expect(editabilityOf(root, "folder").editable).toBe(false);
+  });
+});
+
+describe("cross-device relocation", () => {
+  const exdev = () => {
+    throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+  };
+
+  test("rename of a file falls back to copy then remove on EXDEV", () => {
+    writeFileSync(join(root, "a.txt"), "portable");
+    chmodSync(join(root, "a.txt"), 0o640);
+    const result = renameEntry(root, {
+      path: "a.txt",
+      name: "b.txt",
+      hooks: { rename: exdev },
+    });
+    expect(result).toEqual({ path: "b.txt", name: "b.txt", kind: "file" });
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("portable");
+    expect(statSync(join(root, "b.txt")).mode & 0o777).toBe(0o640);
+    expect(() => lstatSync(join(root, "a.txt"))).toThrow();
+  });
+
+  test("move of a folder falls back to a recursive copy then remove on EXDEV", () => {
+    mkdirSync(join(root, "src", "deep"), { recursive: true });
+    writeFileSync(join(root, "src", "deep", "f.txt"), "inside");
+    symlinkSync("deep/f.txt", join(root, "src", "link"));
+    mkdirSync(join(root, "dest"));
+    const result = moveEntry(root, {
+      path: "src",
+      to: "dest",
+      hooks: { rename: exdev },
+    });
+    expect(result).toEqual({ path: "dest/src", name: "src", kind: "dir" });
+    expect(readFileSync(join(root, "dest", "src", "deep", "f.txt"), "utf8")).toBe("inside");
+    expect(lstatSync(join(root, "dest", "src", "link")).isSymbolicLink()).toBe(true);
+    expect(() => lstatSync(join(root, "src"))).toThrow();
+  });
+
+  test("replace over an existing destination on EXDEV swaps in the source and removes it", () => {
+    writeFileSync(join(root, "src.txt"), "source");
+    writeFileSync(join(root, "dst.txt"), "old");
+    const result = renameEntry(root, {
+      path: "src.txt",
+      name: "dst.txt",
+      replace: true,
+      hooks: { rename: exdev },
+    });
+    expect(result.path).toBe("dst.txt");
+    expect(readFileSync(join(root, "dst.txt"), "utf8")).toBe("source");
+    expect(() => lstatSync(join(root, "src.txt"))).toThrow();
+  });
+
+  test("a failed cross-device copy reports an error and leaves the source untouched", () => {
+    writeFileSync(join(root, "a.txt"), "keep");
+    const kind = kindOf(() =>
+      renameEntry(root, {
+        path: "a.txt",
+        name: "b.txt",
+        hooks: {
+          rename: exdev,
+          copy: () => {
+            throw Object.assign(new Error("disk full"), { code: "EIO" });
+          },
+        },
+      }),
+    );
+    expect(kind).toBe("io");
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("keep");
+    expect(() => lstatSync(join(root, "b.txt"))).toThrow();
+  });
+
+  test("a failed source removal is reported and never silent success", () => {
+    writeFileSync(join(root, "a.txt"), "copy first");
+    let caught: FsError | undefined;
+    try {
+      renameEntry(root, {
+        path: "a.txt",
+        name: "b.txt",
+        hooks: {
+          rename: exdev,
+          remove: () => {
+            throw Object.assign(new Error("denied"), { code: "EACCES" });
+          },
+        },
+      });
+    } catch (error) {
+      caught = error as FsError;
+    }
+    expect(caught?.kind).toBe("permission");
+    expect(caught !== undefined && fsStatusForError(caught)).toBe(403);
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("copy first");
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("copy first");
   });
 });

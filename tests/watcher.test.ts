@@ -126,6 +126,25 @@ describe("createEntryWatcher", () => {
     expect(changes).toEqual([["notes.md"]]);
   });
 
+  test("atomic-save temp names are ignored by both watching and polling", async () => {
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root: "/docs", path: "/docs", kind: "dir", exists: () => true });
+    backend.seen[0]!.listener(".openx-tmp-abc123");
+    backend.seen[0]!.listener("sub/.openx-tmp-def456");
+    backend.seen[0]!.listener("real.txt");
+    await tick();
+    expect(changes).toEqual([["real.txt"]]);
+
+    backend.failWatch = true;
+    const polled = new FakeBackend();
+    polled.failWatch = true;
+    const { changes: pollChanges } = watcher(polled, { root: "/docs", path: "/docs", kind: "dir" });
+    await tick(30);
+    polled.files.set(".openx-tmp-abc123", "f:1:1");
+    await tick(40);
+    expect(pollChanges).toEqual([]);
+  });
+
   test("a deletion is still reported when nothing in the burst exists", async () => {
     const backend = new FakeBackend();
     const { changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md", kind: "file", exists: () => false });

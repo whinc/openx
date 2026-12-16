@@ -1,12 +1,14 @@
 // Filesystem operations for writable directory entries: pure functions over
-// the registered root and client-supplied relative paths. Every component is
+// the served root and client-supplied paths relative to it. Every component is
 // checked without following symlinks and realpath'd back to the root, so no
 // write can escape the directory the user registered.
+// node:fs sync primitives stay because the atomic primitives (open/fsync/rename/lstat)
+// and the byte-level editability check must run synchronously over the same fd.
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 export type CreateKind = "file" | "dir";
 
@@ -15,17 +17,18 @@ export type FsErrorKind =
   | "outside-root"
   | "not-found"
   | "conflict"
+  | "save-conflict"
   | "not-editable"
   | "permission"
+  | "trash-failure"
   | "io";
 
-/** A failed operation with a stable kind the HTTP layer can map to a status. */
 export class FsError extends Error {
   constructor(
     readonly kind: FsErrorKind,
     message: string,
-    /** Structured details the HTTP layer can pass through to the client. */
     readonly details?: Record<string, unknown>,
+    readonly status?: number,
   ) {
     super(message);
     this.name = "FsError";
@@ -40,14 +43,20 @@ export function fsStatusFor(kind: FsErrorKind): number {
     case "not-found":
       return 404;
     case "conflict":
+    case "save-conflict":
       return 409;
     case "not-editable":
       return 415;
     case "permission":
       return 403;
+    case "trash-failure":
     case "io":
       return 500;
   }
+}
+
+export function fsStatusForError(error: FsError): number {
+  return error.status ?? fsStatusFor(error.kind);
 }
 
 export interface CreateOptions {
@@ -57,39 +66,48 @@ export interface CreateOptions {
 }
 
 export interface CreatedEntry {
-  /** Relative to the entry root, slash-separated. */
+  /** Relative to the served root, slash-separated. */
   path: string;
   kind: CreateKind;
   name: string;
 }
 
+export interface RelocateHooks {
+  /** Test seam for simulating a cross-device rename or an I/O failure. */
+  rename?: (source: string, destination: string) => void;
+  copy?: (source: string, destination: string, stat: Stats) => void;
+  remove?: (source: string) => void;
+}
+
 export interface RenameOptions {
-  /** Existing path relative to the entry root, slash-separated. */
+  /** Existing path relative to the served root, slash-separated. */
   path: string;
   /** New basename; the parent directory stays the same. */
   name: string;
   /** Replace an existing non-folder destination only after explicit confirmation. */
   replace?: boolean;
+  hooks?: RelocateHooks;
 }
 
 export interface RenamedEntry {
-  /** New path relative to the entry root, slash-separated. */
+  /** New path relative to the served root, slash-separated. */
   path: string;
   name: string;
   kind: CreateKind;
 }
 
 export interface MoveOptions {
-  /** Existing path relative to the entry root, slash-separated. */
+  /** Existing path relative to the served root, slash-separated. */
   path: string;
-  /** Existing destination folder relative to the entry root; empty means the root. */
+  /** Existing destination folder relative to the served root; empty means the root. */
   to: string;
   /** Replace an existing non-folder destination only after explicit confirmation. */
   replace?: boolean;
+  hooks?: RelocateHooks;
 }
 
 export interface MovedEntry {
-  /** New path relative to the entry root, slash-separated. */
+  /** New path relative to the served root, slash-separated. */
   path: string;
   /** Basename, unchanged by a move. */
   name: string;
@@ -97,12 +115,12 @@ export interface MovedEntry {
 }
 
 export interface DuplicateOptions {
-  /** Existing path relative to the entry root, slash-separated. */
+  /** Existing path relative to the served root, slash-separated. */
   path: string;
 }
 
 export interface DuplicatedEntry {
-  /** Path of the new copy, relative to the entry root, slash-separated. */
+  /** Path of the new copy, relative to the served root, slash-separated. */
   path: string;
   name: string;
   kind: CreateKind;
@@ -129,7 +147,7 @@ export interface DeleteHooks {
 }
 
 export interface DeleteOptions {
-  /** Existing path relative to the entry root, slash-separated. */
+  /** Existing path relative to the served root, slash-separated. */
   path: string;
   /** Required to move a non-empty folder into the trash. */
   recursive?: boolean;
@@ -171,7 +189,7 @@ export interface EditBaseline {
 }
 
 export interface EditedContent {
-  /** Relative to the entry root, slash-separated. */
+  /** Relative to the served root, slash-separated. */
   path: string;
   content: string;
   baseline: EditBaseline;
@@ -183,12 +201,12 @@ export interface Editability {
 }
 
 export interface SaveEditOptions {
-  /** Existing path relative to the entry root, slash-separated. */
+  /** Existing path relative to the served root, slash-separated. */
   path: string;
   content: string;
   /** The mtime and size returned when the file was loaded. */
   baseline: EditBaseline;
-  /** Replace a file that changed since it was loaded, after explicit user confirmation. */
+  /** Accepted for compatibility; overwrite never bypasses the baseline check. */
   overwrite?: boolean;
 }
 
@@ -213,7 +231,7 @@ function mapSystemError(error: unknown, fallback: string): FsError {
 function relativeParts(value: unknown): string[] {
   if (value === undefined || value === "") return [];
   if (typeof value !== "string" || value.includes("\0") || value.includes("\\") || value.startsWith("/")) {
-    throw new FsError("invalid-path", "Paths must be relative to the entry root.");
+    throw new FsError("invalid-path", "Paths must be relative to the served root.");
   }
   const parts = value.split("/");
   for (const part of parts) {
@@ -248,15 +266,15 @@ function realRootOf(root: string): string {
   try {
     real = realpathSync(root);
   } catch (error) {
-    throw mapSystemError(error, "The entry root is not readable.");
+    throw mapSystemError(error, "The served root is not readable.");
   }
   let stat;
   try {
     stat = statSync(real);
   } catch (error) {
-    throw mapSystemError(error, "The entry root is not readable.");
+    throw mapSystemError(error, "The served root is not readable.");
   }
-  if (!stat.isDirectory()) throw new FsError("invalid-path", "The entry root is not a directory.");
+  if (!stat.isDirectory()) throw new FsError("invalid-path", "The served root is not a directory.");
   return real;
 }
 
@@ -295,7 +313,7 @@ function resolveParent(realRoot: string, parent: unknown): { dir: string; parts:
     throw mapSystemError(error, "The parent folder does not exist.");
   }
   if (real !== current || !withinRoot(realRoot, real)) {
-    throw new FsError("outside-root", "The path resolves outside the entry root.");
+    throw new FsError("outside-root", "The path resolves outside the served root.");
   }
   return { dir: current, parts };
 }
@@ -326,7 +344,7 @@ function makeEntry(parentDir: string, name: string, kind: CreateKind, rel: strin
 }
 
 /**
- * Creates an empty file or folder under `parent` (relative to the entry root).
+ * Creates an empty file or folder under `parent` (relative to the served root).
  * Without a name the default `untitled` / `untitled folder` is used and
  * incremented with `-1`, `-2`… until a free name is found; an explicit name
  * is created exclusively and reports a conflict when anything already uses it.
@@ -449,11 +467,43 @@ export function readForEdit(root: string, value: unknown): EditedContent {
   return { path: resolved.rel, content, baseline: baselineOf(stat) };
 }
 
-/** Whether a file can be edited, with the sentence the page shows when it cannot. */
-export function editabilityOf(root: string, path: unknown): Editability {
+interface CachedEditability {
+  mtimeMs: number;
+  size: number;
+  result: Editability;
+}
+
+const EDITABILITY_CACHE = new Map<string, CachedEditability>();
+const EDITABILITY_CACHE_LIMIT = 512;
+
+function cacheEditability(target: string, stat: { mtimeMs: number; size: number }, result: Editability): Editability {
+  EDITABILITY_CACHE.delete(target);
+  EDITABILITY_CACHE.set(target, { mtimeMs: stat.mtimeMs, size: stat.size, result });
+  if (EDITABILITY_CACHE.size > EDITABILITY_CACHE_LIMIT) {
+    const oldest = EDITABILITY_CACHE.keys().next().value;
+    if (oldest !== undefined) EDITABILITY_CACHE.delete(oldest);
+  }
+  return result;
+}
+
+function editabilityAt(realRoot: string, path: unknown): Editability {
   try {
-    readForEdit(root, path);
-    return { editable: true };
+    const resolved = resolveEditableTarget(realRoot, path);
+    if (resolved.stat.size > MAX_EDIT_BYTES) {
+      return { editable: false, message: "Files larger than 2 MiB cannot be edited." };
+    }
+    const cached = EDITABILITY_CACHE.get(resolved.target);
+    if (cached !== undefined && cached.mtimeMs === resolved.stat.mtimeMs && cached.size === resolved.stat.size) {
+      return cached.result;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(resolved.target);
+    } catch (error) {
+      throw mapSystemError(error, "Could not read the file.");
+    }
+    decodeEditableText(bytes);
+    return cacheEditability(resolved.target, resolved.stat, { editable: true });
   } catch (error) {
     if (error instanceof FsError) {
       if (error.kind === "outside-root" || error.kind === "not-editable" || error.kind === "not-found") {
@@ -461,6 +511,57 @@ export function editabilityOf(root: string, path: unknown): Editability {
       }
       return { editable: false, message: error.kind === "permission" ? "Permission denied." : "This file cannot be edited." };
     }
+    return { editable: false, message: "This file cannot be edited." };
+  }
+}
+
+/** Whether a file can be edited, with the sentence the page shows when it cannot. */
+export function editabilityOf(root: string, path: unknown): Editability {
+  try {
+    return editabilityAt(realRootOf(root), path);
+  } catch {
+    return { editable: false, message: "This file cannot be edited." };
+  }
+}
+
+function relativeToServedRoot(root: string, dir: string, path: string): string | null {
+  const rel = relative(root, join(dir, path)).split(sep).join("/");
+  if (rel === "" || rel === ".." || rel.startsWith("../") || rel.startsWith("/")) return null;
+  return rel;
+}
+
+/** The single relative-path plus editability seam shared by the daemon and the page renderer. */
+export function editabilityForListing(
+  root: string,
+  dir: string,
+  paths: string[],
+): { editable: string[]; byPath: Map<string, Editability> } {
+  const editable: string[] = [];
+  const byPath = new Map<string, Editability>();
+  let realRoot: string;
+  try {
+    realRoot = realRootOf(root);
+  } catch {
+    return { editable, byPath };
+  }
+  for (const path of paths) {
+    if (path.endsWith("/")) continue;
+    const rel = relativeToServedRoot(root, dir, path);
+    if (rel === null) continue;
+    const info = editabilityAt(realRoot, rel);
+    byPath.set(path, info);
+    if (info.editable) editable.push(path);
+  }
+  return { editable, byPath };
+}
+
+export function editabilityOfServedPath(root: string, dir: string, path: string): Editability {
+  try {
+    const realRoot = realRootOf(root);
+    const rel = relativeToServedRoot(root, dir, path);
+    if (rel === null) return { editable: false, message: "This file cannot be edited." };
+    return editabilityAt(realRoot, rel);
+  } catch {
     return { editable: false, message: "This file cannot be edited." };
   }
 }
@@ -505,8 +606,8 @@ function writeTemporaryFile(dir: string, bytes: Uint8Array, mode: number): strin
  * Saves edited text through a same-directory temporary file and rename, so an
  * interrupted save never truncates the original and hard links outside the
  * root keep their old inode. The original permissions are copied to the temp
- * file before it replaces the target. A stale baseline is a conflict unless
- * overwrite is explicitly true.
+ * file before it replaces the target. A stale baseline is always a save
+ * conflict; the client retries overwrite with a freshly loaded baseline.
  */
 export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
   if (options === null || typeof options !== "object") {
@@ -538,17 +639,29 @@ export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
   const resolved = resolveEditableTarget(realRoot, options.path);
   const changed = (stat: { mtimeMs: number; size: number }): boolean =>
     stat.size !== baseline.size || stat.mtimeMs !== baseline.mtimeMs;
-  if (options.overwrite !== true && changed(resolved.stat)) {
-    throw new FsError("conflict", "The file changed on disk since it was opened.");
+  if (changed(resolved.stat)) {
+    throw new FsError("save-conflict", "The file changed on disk since it was opened.", {
+      reason: "stale-baseline",
+    });
   }
   const mode = resolved.stat.mode & 0o7777;
   const temp = writeTemporaryFile(resolved.dir, bytes, mode);
   try {
-    if (options.overwrite !== true) {
-      const now = lstatSync(resolved.target);
-      if (now.isSymbolicLink()) throw new FsError("outside-root", "Symlinks cannot be edited.");
-      if (!now.isFile()) throw new FsError("not-editable", "Only files can be edited.");
-      if (changed(now)) throw new FsError("conflict", "The file changed on disk since it was opened.");
+    let now: Stats;
+    try {
+      now = lstatSync(resolved.target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        throw new FsError("not-found", "The file no longer exists.");
+      }
+      throw mapSystemError(error, "Could not save the file.");
+    }
+    if (now.isSymbolicLink()) throw new FsError("outside-root", "Symlinks cannot be edited.");
+    if (!now.isFile()) throw new FsError("not-editable", "Only files can be edited.");
+    if (changed(now)) {
+      throw new FsError("save-conflict", "The file changed on disk since it was opened.", {
+        reason: "stale-baseline",
+      });
     }
     renameSync(temp, resolved.target);
   } catch (error) {
@@ -561,15 +674,158 @@ export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === "ENOENT") throw new FsError("not-found", "The file no longer exists.");
     if (code === "EACCES" || code === "EPERM") throw new FsError("permission", "Permission denied.");
+    if (code === "EISDIR" || code === "ENOTDIR") {
+      throw new FsError("not-editable", "Only files can be edited.");
+    }
     throw new FsError("io", "Could not save the file.");
   }
-  let stat;
+  let stat: Stats;
   try {
     stat = lstatSync(resolved.target);
   } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new FsError("not-found", "The file no longer exists.");
+    }
     throw mapSystemError(error, "Could not read the saved file.");
   }
   return { path: resolved.rel, baseline: baselineOf(stat) };
+}
+
+/**
+ * Renames a file or folder in place. The source's parent is walked without
+ * following symlinks so only an entry inside the root can move; the source
+ * entry itself may be a symlink (only the link is renamed, never its target).
+ * An existing destination is refused unless it is the same entry (a case-only
+ * rename) or the caller explicitly replaces a single non-folder destination.
+ */
+function checkRelocationDestination(
+  sourceStat: Stats,
+  destination: string,
+  destinationRel: string,
+  isDir: boolean,
+  replace: boolean | undefined,
+  verb: string,
+): { existed: boolean } {
+  let destinationStat: Stats;
+  try {
+    destinationStat = lstatSync(destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { existed: false };
+    throw mapSystemError(error, `Could not ${verb} the entry.`);
+  }
+  const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
+  if (sameEntry) return { existed: true };
+  if (replace !== true) {
+    throw new FsError("conflict", `“${destinationRel}” already exists.`);
+  }
+  if (isDir) {
+    throw new FsError("conflict", `“${destinationRel}” already exists. Folders cannot be replaced.`);
+  }
+  if (destinationStat.isDirectory()) {
+    throw new FsError("conflict", `“${destinationRel}” already exists. A file cannot replace a folder.`);
+  }
+  return { existed: true };
+}
+
+function mapRelocationError(error: unknown, verb: string, destinationRel: string): FsError {
+  if (error instanceof FsError) return error;
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT") return new FsError("not-found", "The file or folder no longer exists.");
+  if (code === "EACCES" || code === "EPERM") return new FsError("permission", "Permission denied.");
+  if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR" || code === "ENOTDIR") {
+    return new FsError("conflict", `“${destinationRel}” already exists.`);
+  }
+  if (code === "ENAMETOOLONG" || code === "EINVAL") {
+    return new FsError("invalid-path", "The name is not valid.");
+  }
+  return new FsError("io", `Could not ${verb} the entry.`);
+}
+
+function relocateAcrossDevices(
+  source: string,
+  destination: string,
+  sourceStat: Stats,
+  destinationExisted: boolean,
+  destinationRel: string,
+  hooks: RelocateHooks | undefined,
+  verb: string,
+): void {
+  const copy = hooks?.copy ?? copyTree;
+  const remove =
+    hooks?.remove ??
+    ((target: string): void => {
+      rmSync(target, { recursive: true, force: false });
+    });
+  if (destinationExisted) {
+    let temp: string | null = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidate = join(dirname(destination), `.openx-move-${randomBytes(6).toString("hex")}`);
+      if (!pathExists(candidate)) {
+        temp = candidate;
+        break;
+      }
+    }
+    if (temp === null) throw new FsError("io", `Could not ${verb} the entry.`);
+    try {
+      copy(source, temp, sourceStat);
+    } catch (error) {
+      try {
+        rmSync(temp, { recursive: true, force: true });
+      } catch {}
+      throw mapRelocationError(error, verb, destinationRel);
+    }
+    try {
+      renameSync(temp, destination);
+    } catch (error) {
+      try {
+        rmSync(temp, { recursive: true, force: true });
+      } catch {}
+      throw mapRelocationError(error, verb, destinationRel);
+    }
+    try {
+      remove(source);
+    } catch (error) {
+      throw mapRelocationError(error, verb, destinationRel);
+    }
+    return;
+  }
+  try {
+    copy(source, destination, sourceStat);
+  } catch (error) {
+    try {
+      rmSync(destination, { recursive: true, force: true });
+    } catch {}
+    throw mapRelocationError(error, verb, destinationRel);
+  }
+  try {
+    remove(source);
+  } catch (error) {
+    // Keep the destination copy: the source may already be partially removed.
+    throw mapRelocationError(error, verb, destinationRel);
+  }
+}
+
+function relocateEntry(
+  source: string,
+  destination: string,
+  sourceStat: Stats,
+  destinationRel: string,
+  isDir: boolean,
+  replace: boolean | undefined,
+  hooks: RelocateHooks | undefined,
+  verb: string,
+): void {
+  const { existed } = checkRelocationDestination(sourceStat, destination, destinationRel, isDir, replace, verb);
+  const rename = hooks?.rename ?? ((from: string, to: string): void => void renameSync(from, to));
+  try {
+    rename(source, destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "EXDEV") {
+      relocateAcrossDevices(source, destination, sourceStat, existed, destinationRel, hooks, verb);
+      return;
+    }
+    throw mapRelocationError(error, verb, destinationRel);
+  }
 }
 
 /**
@@ -592,71 +848,33 @@ export function renameEntry(root: string, options: RenameOptions): RenamedEntry 
   }
   const name = validName(options.name);
   const realRoot = realRootOf(root);
-  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
-  const sourceName = parts[parts.length - 1]!;
-  const source = join(parent.dir, sourceName);
-  let sourceStat;
-  try {
-    sourceStat = lstatSync(source);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      throw new FsError("not-found", "The file or folder no longer exists.");
-    }
-    throw mapSystemError(error, "Could not rename the entry.");
-  }
-  const isDir = sourceStat.isDirectory();
-  const destinationRel = [...parent.parts, name].join("/");
+  const resolved = resolveSource(realRoot, options.path);
+  const isDir = resolved.stat.isDirectory();
+  const destinationRel = [...resolved.parts.slice(0, -1), name].join("/");
   const result: RenamedEntry = { path: destinationRel, name, kind: isDir ? "dir" : "file" };
-  if (name === sourceName) return result;
-
-  const destination = join(parent.dir, name);
-  let destinationStat;
-  try {
-    destinationStat = lstatSync(destination);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
-      throw mapSystemError(error, "Could not rename the entry.");
-    }
-  }
-  if (destinationStat !== undefined) {
-    const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
-    if (!sameEntry) {
-      if (options.replace !== true) {
-        throw new FsError("conflict", `“${destinationRel}” already exists.`);
-      }
-      if (isDir) {
-        throw new FsError("conflict", `“${destinationRel}” already exists. Folders cannot be replaced.`);
-      }
-      if (destinationStat.isDirectory()) {
-        throw new FsError("conflict", `“${destinationRel}” already exists. A file cannot replace a folder.`);
-      }
-    }
-  }
-
-  try {
-    renameSync(source, destination);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "ENOENT") throw new FsError("not-found", "The file or folder no longer exists.");
-    if (code === "EACCES" || code === "EPERM") throw new FsError("permission", "Permission denied.");
-    if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR" || code === "ENOTDIR") {
-      throw new FsError("conflict", `“${destinationRel}” already exists.`);
-    }
-    if (code === "ENAMETOOLONG" || code === "EINVAL") {
-      throw new FsError("invalid-path", "The name is not valid.");
-    }
-    throw new FsError("io", "Could not rename the entry.");
-  }
+  if (name === resolved.name) return result;
+  const destination = join(dirname(resolved.source), name);
+  relocateEntry(
+    resolved.source,
+    destination,
+    resolved.stat,
+    destinationRel,
+    isDir,
+    options.replace,
+    options.hooks,
+    "rename",
+  );
   return result;
 }
 
 /**
- * Moves a file or folder to another existing folder under the same entry root.
- * Source and destination parents are walked without following symlinks; the
- * moved entry itself may be a symlink (only the link moves, never its target).
- * The destination folder must be a real folder, not a symlink, and a folder
- * cannot move into itself or its own subtree. Conflicts follow rename: refused
- * by default, and replace covers only a single non-folder over a non-folder.
+ * Moves a file or folder to another existing folder under the same served
+ * root. Source and destination parents are walked without following symlinks;
+ * the moved entry itself may be a symlink (only the link moves, never its
+ * target). The destination folder must be a real folder, not a symlink, and a
+ * folder cannot move into itself or its own subtree. Conflicts follow rename:
+ * refused by default, and replace covers only a single non-folder over a
+ * non-folder.
  */
 export function moveEntry(root: string, options: MoveOptions): MovedEntry {
   if (options === null || typeof options !== "object") {
@@ -671,70 +889,31 @@ export function moveEntry(root: string, options: MoveOptions): MovedEntry {
     throw new FsError("invalid-path", "The replace flag must be a boolean.");
   }
   const realRoot = realRootOf(root);
-  const parent = resolveParent(realRoot, sourceParts.slice(0, -1).join("/"));
-  const sourceName = sourceParts[sourceParts.length - 1]!;
-  const source = join(parent.dir, sourceName);
-  let sourceStat;
-  try {
-    sourceStat = lstatSync(source);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      throw new FsError("not-found", "The file or folder no longer exists.");
-    }
-    throw mapSystemError(error, "Could not move the entry.");
-  }
-  const isDir = sourceStat.isDirectory();
+  const resolved = resolveSource(realRoot, options.path);
+  const isDir = resolved.stat.isDirectory();
   if (
     isDir &&
-    targetParts.length >= sourceParts.length &&
-    sourceParts.every((part, index) => targetParts[index] === part)
+    targetParts.length >= resolved.parts.length &&
+    resolved.parts.every((part, index) => targetParts[index] === part)
   ) {
     throw new FsError("invalid-path", "A folder cannot be moved into itself.");
   }
   const target = resolveParent(realRoot, targetParts.join("/"));
-  const sourceRel = sourceParts.join("/");
-  const destinationRel = [...target.parts, sourceName].join("/");
-  const result: MovedEntry = { path: destinationRel, name: sourceName, kind: isDir ? "dir" : "file" };
+  const sourceRel = resolved.parts.join("/");
+  const destinationRel = [...target.parts, resolved.name].join("/");
+  const result: MovedEntry = { path: destinationRel, name: resolved.name, kind: isDir ? "dir" : "file" };
   if (destinationRel === sourceRel) return result;
-
-  const destination = join(target.dir, sourceName);
-  let destinationStat;
-  try {
-    destinationStat = lstatSync(destination);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
-      throw mapSystemError(error, "Could not move the entry.");
-    }
-  }
-  if (destinationStat !== undefined) {
-    const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
-    if (!sameEntry) {
-      if (options.replace !== true) {
-        throw new FsError("conflict", `“${destinationRel}” already exists.`);
-      }
-      if (isDir) {
-        throw new FsError("conflict", `“${destinationRel}” already exists. Folders cannot be replaced.`);
-      }
-      if (destinationStat.isDirectory()) {
-        throw new FsError("conflict", `“${destinationRel}” already exists. A file cannot replace a folder.`);
-      }
-    }
-  }
-
-  try {
-    renameSync(source, destination);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "ENOENT") throw new FsError("not-found", "The file or folder no longer exists.");
-    if (code === "EACCES" || code === "EPERM") throw new FsError("permission", "Permission denied.");
-    if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR" || code === "ENOTDIR") {
-      throw new FsError("conflict", `“${destinationRel}” already exists.`);
-    }
-    if (code === "ENAMETOOLONG" || code === "EINVAL") {
-      throw new FsError("invalid-path", "The name is not valid.");
-    }
-    throw new FsError("io", "Could not move the entry.");
-  }
+  const destination = join(target.dir, resolved.name);
+  relocateEntry(
+    resolved.source,
+    destination,
+    resolved.stat,
+    destinationRel,
+    isDir,
+    options.replace,
+    options.hooks,
+    "move",
+  );
   return result;
 }
 
@@ -785,7 +964,7 @@ export function completeDirectories(root: string, query: string): DirectoryCompl
     try {
       entries = readdirSync(realRoot, { withFileTypes: true });
     } catch (error) {
-      throw mapSystemError(error, "The entry root is not readable.");
+      throw mapSystemError(error, "The served root is not readable.");
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -843,49 +1022,53 @@ function duplicateCandidate(name: string, isDir: boolean, attempt: number): stri
   return base + suffix + extension;
 }
 
-function copyFileExclusive(source: string, destination: string, sourceStat: Stats): void {
-  if (sourceStat.isSymbolicLink()) {
-    symlinkSync(readlinkSync(source), destination);
-    return;
-  }
-  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+function copyTree(source: string, destination: string, sourceStat: Stats): void {
+  let created = false;
   try {
-    chmodSync(destination, sourceStat.mode & 0o777);
-  } catch {
-    // best effort: a filesystem without chmod still has the copy
-  }
-}
-
-function copyEntryExclusive(source: string, destination: string, sourceStat: Stats): void {
-  if (sourceStat.isDirectory()) {
-    // Create writable first so a read-only source folder can still receive
-    // its children; the source mode is applied once the subtree is complete.
-    mkdirSync(destination, { mode: 0o700 });
-    try {
+    if (sourceStat.isSymbolicLink()) {
+      symlinkSync(readlinkSync(source), destination);
+      created = true;
+      return;
+    }
+    if (sourceStat.isDirectory()) {
+      // Create writable first so a read-only source folder can still receive
+      // its children; the source mode is applied once the subtree is complete.
+      mkdirSync(destination, { mode: 0o700 });
+      created = true;
       for (const name of readdirSync(source)) {
         const childSource = join(source, name);
-        copyEntryExclusive(childSource, join(destination, name), lstatSync(childSource));
+        copyTree(childSource, join(destination, name), lstatSync(childSource));
       }
-      chmodSync(destination, sourceStat.mode & 0o777);
-    } catch (error) {
-      rmSync(destination, { recursive: true, force: true });
-      throw error;
+      try {
+        chmodSync(destination, sourceStat.mode & 0o7777);
+      } catch {
+        // best effort: a filesystem without chmod still has the copy
+      }
+      return;
     }
-    return;
+    if (sourceStat.isFile()) {
+      copyFileSync(source, destination, constants.COPYFILE_EXCL);
+      created = true;
+      try {
+        chmodSync(destination, sourceStat.mode & 0o7777);
+      } catch {
+        // best effort: a filesystem without chmod still has the copy
+      }
+      return;
+    }
+    throw new FsError("invalid-path", "Only regular files and folders can be copied.");
+  } catch (error) {
+    if (created) {
+      try {
+        rmSync(destination, { recursive: true, force: true });
+      } catch {
+        // the partial copy is already gone
+      }
+    }
+    throw error;
   }
-  if (sourceStat.isFile() || sourceStat.isSymbolicLink()) {
-    copyFileExclusive(source, destination, sourceStat);
-    return;
-  }
-  throw new FsError("invalid-path", "Only regular files and folders can be copied.");
 }
 
-/**
- * Copies a file or folder beside itself under a `copy` name, incrementing the
- * name until it is free so no existing entry is overwritten. The source parent
- * is walked without following symlinks, and symlinks inside the copied subtree
- * are recreated as links rather than followed.
- */
 export function duplicateEntry(root: string, options: DuplicateOptions): DuplicatedEntry {
   if (options === null || typeof options !== "object") {
     throw new FsError("invalid-path", "A duplicate request needs a path.");
@@ -913,7 +1096,7 @@ export function duplicateEntry(root: string, options: DuplicateOptions): Duplica
     const candidate = duplicateCandidate(sourceName, isDir, attempt);
     const destination = join(parent.dir, candidate);
     try {
-      copyEntryExclusive(source, destination, sourceStat);
+      copyTree(source, destination, sourceStat);
     } catch (error) {
       if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") continue;
       if (error instanceof FsError) throw error;
@@ -1048,50 +1231,14 @@ function trashInfoText(source: string, now: Date): string {
 }
 
 function mapDeleteError(error: unknown, fallback: string): FsError {
+  if (error instanceof FsError) {
+    return new FsError("trash-failure", error.message, { cause: error.kind }, fsStatusForError(error));
+  }
   const mapped = mapSystemError(error, fallback);
-  if (mapped.kind === "not-found") {
-    return new FsError("not-found", "The file or folder no longer exists.");
-  }
-  return mapped;
+  const message = mapped.kind === "not-found" ? "The file or folder no longer exists." : mapped.message;
+  return new FsError("trash-failure", message, { cause: mapped.kind }, fsStatusFor(mapped.kind));
 }
 
-function copyEntry(source: string, destination: string, stat: Stats): void {
-  if (stat.isSymbolicLink()) {
-    symlinkSync(readlinkSync(source), destination);
-    return;
-  }
-  if (stat.isDirectory()) {
-    mkdirSync(destination, { mode: 0o700 });
-    for (const entry of readdirSync(source, { withFileTypes: true })) {
-      const child = join(source, entry.name);
-      copyEntry(child, join(destination, entry.name), lstatSync(child));
-    }
-    try {
-      chmodSync(destination, stat.mode & 0o7777);
-    } catch {
-      // best effort: a filesystem without chmod still has the copy
-    }
-    return;
-  }
-  if (stat.isFile()) {
-    copyFileSync(source, destination, constants.COPYFILE_EXCL);
-    try {
-      chmodSync(destination, stat.mode & 0o7777);
-    } catch {
-      // best effort
-    }
-    return;
-  }
-  throw new FsError("io", "This kind of entry cannot be moved to the Trash.");
-}
-
-/**
- * Moves an entry into the system trash. A direct rename is tried first; when
- * the trash lives on another device (EXDEV) the entry is copied, then the
- * source removed. A failure anywhere returns an error and never falls back to
- * a permanent delete; a source that cannot be removed after its copy stays
- * alongside the trash copy instead of being silently reported as gone.
- */
 function moveIntoTrash(source: string, destination: string, stat: Stats, hooks: DeleteHooks | undefined): void {
   const rename =
     hooks?.rename ??
@@ -1106,7 +1253,7 @@ function moveIntoTrash(source: string, destination: string, stat: Stats, hooks: 
       throw mapDeleteError(error, "Could not move the entry to the Trash.");
     }
   }
-  const copy = hooks?.copy ?? copyEntry;
+  const copy = hooks?.copy ?? copyTree;
   try {
     copy(source, destination, stat);
   } catch (error) {
