@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "../src/fs-ops.ts";
+import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, editabilityOf, FsError, fsStatusFor, MAX_EDIT_BYTES, moveEntry, readForEdit, renameEntry, saveForEdit } from "../src/fs-ops.ts";
 
 let base = "";
 let root = "";
@@ -860,5 +861,106 @@ describe("deleteEntry", () => {
       "invalid-path",
     );
     expect(readFileSync(join(root, "real", "a.txt"), "utf8")).toBe("a");
+  });
+});
+describe("edit load and save", () => {
+  test("reads an editable UTF-8 file with its mtime and size baseline", () => {
+    writeFileSync(join(root, "note.txt"), "hello\n世界\n");
+    const loaded = readForEdit(root, "note.txt");
+    expect(loaded.path).toBe("note.txt");
+    expect(loaded.content).toBe("hello\n世界\n");
+    const stat = statSync(join(root, "note.txt"));
+    expect(loaded.baseline).toEqual({ mtimeMs: stat.mtimeMs, size: stat.size });
+    expect(editabilityOf(root, "note.txt")).toEqual({ editable: true });
+  });
+
+  test("refuses binary, non-UTF-8 and oversized files with a reason", () => {
+    writeFileSync(join(root, "nul.bin"), Buffer.from("abc\u0000def"));
+    writeFileSync(join(root, "bad.txt"), Buffer.from([0xc3, 0x28]));
+    writeFileSync(join(root, "big.txt"), Buffer.alloc(MAX_EDIT_BYTES + 1, 0x61));
+    for (const path of ["nul.bin", "bad.txt", "big.txt"]) {
+      expect(kindOf(() => readForEdit(root, path))).toBe("not-editable");
+      const info = editabilityOf(root, path);
+      expect(info.editable).toBe(false);
+      expect(info.message).toBeTruthy();
+    }
+    writeFileSync(join(root, "exact.txt"), Buffer.alloc(MAX_EDIT_BYTES, 0x61));
+    expect(readForEdit(root, "exact.txt").content.length).toBe(MAX_EDIT_BYTES);
+  });
+
+  test("load and save refuse symlinks and symlinked parents without touching the target", () => {
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+    expect(kindOf(() => readForEdit(root, "link.txt"))).toBe("outside-root");
+    expect(kindOf(() => saveForEdit(root, { path: "link.txt", content: "x", baseline: { mtimeMs: 0, size: 0 }, overwrite: true }))).toBe("outside-root");
+    expect(editabilityOf(root, "link.txt").editable).toBe(false);
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
+
+    mkdirSync(join(root, "real"));
+    writeFileSync(join(root, "real", "a.txt"), "a");
+    symlinkSync(join(root, "real"), join(root, "inside-link"));
+    expect(kindOf(() => readForEdit(root, "inside-link/a.txt"))).toBe("outside-root");
+    expect(kindOf(() => saveForEdit(root, { path: "inside-link/a.txt", content: "b", baseline: { mtimeMs: 0, size: 0 }, overwrite: true }))).toBe("outside-root");
+    expect(readFileSync(join(root, "real", "a.txt"), "utf8")).toBe("a");
+  });
+
+  test("saves atomically through a temp file and rename, preserving permissions", () => {
+    writeFileSync(join(root, "doc.txt"), "old\n");
+    chmodSync(join(root, "doc.txt"), 0o640);
+    linkSync(join(root, "doc.txt"), join(outside, "hardlink.txt"));
+    const loaded = readForEdit(root, "doc.txt");
+
+    const saved = saveForEdit(root, {
+      path: "doc.txt",
+      content: "new content\n",
+      baseline: loaded.baseline,
+    });
+
+    expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("new content\n");
+    expect(statSync(join(root, "doc.txt")).mode & 0o777).toBe(0o640);
+    expect(saved.baseline).toEqual({
+      mtimeMs: statSync(join(root, "doc.txt")).mtimeMs,
+      size: statSync(join(root, "doc.txt")).size,
+    });
+    expect(statSync(join(root, "doc.txt")).ino).not.toBe(statSync(join(outside, "hardlink.txt")).ino);
+    expect(readFileSync(join(outside, "hardlink.txt"), "utf8")).toBe("old\n");
+    expect(readdirSync(root).filter((name) => name.startsWith(".openx-tmp-"))).toEqual([]);
+  });
+
+  test("a stale baseline conflicts without writing; overwrite replaces explicitly", () => {
+    writeFileSync(join(root, "doc.txt"), "original");
+    const loaded = readForEdit(root, "doc.txt");
+    writeFileSync(join(root, "doc.txt"), "external change");
+
+    expect(
+      kindOf(() => saveForEdit(root, { path: "doc.txt", content: "local", baseline: loaded.baseline })),
+    ).toBe("conflict");
+    expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("external change");
+
+    const saved = saveForEdit(root, {
+      path: "doc.txt",
+      content: "local",
+      baseline: loaded.baseline,
+      overwrite: true,
+    });
+    expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("local");
+    expect(saved.baseline.size).toBe(5);
+  });
+
+  test("refuses oversized content, bad paths and missing or non-file targets", () => {
+    writeFileSync(join(root, "doc.txt"), "ok");
+    const loaded = readForEdit(root, "doc.txt");
+    expect(
+      kindOf(() => saveForEdit(root, { path: "doc.txt", content: "a".repeat(MAX_EDIT_BYTES + 1), baseline: loaded.baseline })),
+    ).toBe("not-editable");
+    for (const path of ["", "/etc/passwd", "../doc.txt", "a/../doc.txt", "./doc.txt"]) {
+      expect(kindOf(() => readForEdit(root, path))).toBe("invalid-path");
+      expect(kindOf(() => saveForEdit(root, { path, content: "x", baseline: loaded.baseline }))).toBe("invalid-path");
+    }
+    expect(kindOf(() => readForEdit(root, "missing.txt"))).toBe("not-found");
+    expect(kindOf(() => saveForEdit(root, { path: "missing.txt", content: "x", baseline: loaded.baseline }))).toBe("not-found");
+    mkdirSync(join(root, "folder"));
+    expect(kindOf(() => readForEdit(root, "folder"))).toBe("not-editable");
+    expect(editabilityOf(root, "folder").editable).toBe(false);
   });
 });

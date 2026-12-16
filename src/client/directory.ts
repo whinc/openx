@@ -33,11 +33,40 @@ interface TreeData {
   aside: AsideData;
   /** Present only on a writable directory entry; absent on read-only pages. */
   writable?: boolean;
+  /** Tree-relative file paths the server found editable; absent on read-only pages. */
+  editable?: string[];
 }
 
 interface ChildPage {
   paths: string[];
   unloadedDirectories: string[];
+  editable?: string[];
+}
+
+interface EditBaseline {
+  mtimeMs: number;
+  size: number;
+}
+
+interface EditPayload {
+  ok?: boolean;
+  content?: string;
+  baseline?: EditBaseline;
+  message?: string;
+}
+
+const EDIT_PENDING_KEY = "openx-edit-pending";
+
+function isEditBaseline(value: unknown): value is EditBaseline {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.mtimeMs === "number" &&
+    Number.isFinite(record.mtimeMs) &&
+    typeof record.size === "number" &&
+    Number.isInteger(record.size) &&
+    record.size >= 0
+  );
 }
 
 const FOCUS_KEY = "openx-tree-focus";
@@ -119,6 +148,9 @@ function boot(data: TreeData): void {
   // What the tree knows about, for the "no matches" line: the first paint's
   // paths plus every folder the reader has opened.
   const known = new Set(data.paths);
+  // Files the server said are editable, keyed the way the tree names them.
+  // The row menu offers Edit only for members of this set.
+  const editablePaths = new Set(data.editable ?? []);
   // Status lines live outside the React island: created here so hydration and
   // later shelf re-renders never overwrite them.
   const makeStatus = (className: string, textClassName: string, retryClassName: string, text: string) => {
@@ -279,9 +311,45 @@ function boot(data: TreeData): void {
   };
   /** Tells this page's change stream that a path came from its own action. */
   const markOwnChange = (entryRelPath: string): void => {
+    const encoded = encodeRelPath(entryRelPath);
+    const deadline = Date.now() + 5000;
     const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
     if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
-    bridge.__openxOwnChanges[encodeRelPath(entryRelPath)] = Date.now() + 5000;
+    bridge.__openxOwnChanges[encoded] = deadline;
+    // The save path reloads the page to show the fresh preview; storing the
+    // own-change marker in this tab's sessionStorage keeps its watcher echo
+    // suppressed across that reload without hiding other tabs' banners.
+    try {
+      const raw = sessionStorage.getItem("openx-own-changes");
+      const stored = raw === null ? {} : (JSON.parse(raw) as Record<string, number>);
+      if (stored !== null && typeof stored === "object" && !Array.isArray(stored)) {
+        const now = Date.now();
+        for (const key of Object.keys(stored)) {
+          if (typeof stored[key] !== "number" || stored[key]! <= now) delete stored[key];
+        }
+        stored[encoded] = deadline;
+        sessionStorage.setItem("openx-own-changes", JSON.stringify(stored));
+      }
+    } catch {
+      // storage may be full or disabled; the in-memory marker still works
+    }
+  };
+  const clearOwnChange = (entryRelPath: string): void => {
+    const encoded = encodeRelPath(entryRelPath);
+    const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
+    if (bridge.__openxOwnChanges !== undefined) delete bridge.__openxOwnChanges[encoded];
+    try {
+      const raw = sessionStorage.getItem("openx-own-changes");
+      if (raw !== null) {
+        const stored = JSON.parse(raw) as Record<string, number>;
+        if (stored !== null && typeof stored === "object" && !Array.isArray(stored)) {
+          delete stored[encoded];
+          sessionStorage.setItem("openx-own-changes", JSON.stringify(stored));
+        }
+      }
+    } catch {
+      // nothing to clear
+    }
   };
   /** Marks a whole copied subtree as this tab's own so its watcher burst stays quiet. */
   const markOwnSubtreeChange = (entryRelPath: string): void => {
@@ -341,6 +409,7 @@ function boot(data: TreeData): void {
         if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
       }
       known.add(treePath);
+      if (kind === "file") editablePaths.add(treePath);
       try {
         model.add(treePath);
       } catch {
@@ -644,6 +713,7 @@ function boot(data: TreeData): void {
     };
     if (replacedTarget) {
       known.delete(destinationCanonical);
+      editablePaths.delete(destinationCanonical);
       if (destinationCanonical !== sourceCanonical && model.getItem(destinationCanonical) !== null) {
         suppressSelection = true;
         try {
@@ -657,6 +727,10 @@ function boot(data: TreeData): void {
     for (const path of known) nextKnown.add(remapTree(path));
     known.clear();
     for (const path of nextKnown) known.add(path);
+    const nextEditable = new Set<string>();
+    for (const path of editablePaths) nextEditable.add(remapTree(path));
+    editablePaths.clear();
+    for (const path of nextEditable) editablePaths.add(path);
     const nextExpanded = new Set<string>();
     let expandedChanged = false;
     for (const path of expanded) {
@@ -1224,6 +1298,22 @@ function boot(data: TreeData): void {
     label: string;
     run: () => void;
   }
+  interface EditorState {
+    treePath: string;
+    entryPath: string;
+    section: HTMLElement;
+    root: HTMLElement;
+    textarea: HTMLTextAreaElement;
+    notice: HTMLParagraphElement;
+    conflict: HTMLElement;
+    conflictText: HTMLElement;
+    stateLabel: HTMLElement;
+    editButton: HTMLButtonElement | null;
+    editButtonDisplay: string;
+    baseline: EditBaseline;
+    loadedContent: string;
+    saving: boolean;
+  }
   type MenuSection = MenuAction[];
   const menuButton = (label: string, onPick: () => void): HTMLButtonElement => {
     const button = document.createElement("button");
@@ -1290,7 +1380,20 @@ function boot(data: TreeData): void {
       context.close();
       run();
     };
-    const sections: MenuSection[] = [
+    const sections: MenuSection[] = [];
+    if (item.kind === "file" && data.writable === true && editablePaths.has(item.path)) {
+      sections.push([
+        {
+          id: "edit",
+          label: "Edit",
+          run: () => {
+            context.close({ restoreFocus: false });
+            void startEditFromMenu(item.path);
+          },
+        },
+      ]);
+    }
+    sections.push(
       [
         {
           id: "rename",
@@ -1323,7 +1426,7 @@ function boot(data: TreeData): void {
         },
       ],
       ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),
-    ];
+    );
     fillMenu(menu, sections);
     wireMenuKeys(menu, () => context.close());
     const rect = context.anchorRect;
@@ -1334,6 +1437,297 @@ function boot(data: TreeData): void {
     menu.style.left = left + "px";
     menu.style.top = top + "px";
     return menu;
+  }
+
+  let editor: EditorState | null = null;
+  let allowUnload = false;
+  const isEditorDirty = (): boolean => editor !== null && editor.textarea.value !== editor.loadedContent;
+  const confirmDiscard = (): Promise<boolean> => {
+    if (!isEditorDirty()) return Promise.resolve(true);
+    return askConfirm({
+      title: "Discard unsaved changes?",
+      description: "Your edits to this file have not been saved. Discarding them cannot be undone.",
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+    });
+  };
+  const setEditorHook = (encodedPath: string | null, handler?: () => void): void => {
+    const bridge = window as unknown as { __openxEditor?: { path: string; onExternalChange?: () => void } };
+    if (encodedPath === null) delete bridge.__openxEditor;
+    else bridge.__openxEditor = { path: encodedPath, onExternalChange: handler };
+  };
+  const showPaneEditError = (message: string): void => {
+    const section = document.querySelector<HTMLElement>("section.pane");
+    const header = section?.querySelector<HTMLElement>("header.pane-head") ?? null;
+    if (section === null || header === null) return;
+    let note = section.querySelector<HTMLElement>("p.pane-edit-note.pane-edit-error");
+    if (note === null) {
+      note = document.createElement("p");
+      note.className = "pane-edit-note pane-edit-error";
+      note.setAttribute("role", "alert");
+      header.insertAdjacentElement("afterend", note);
+    }
+    note.textContent = message;
+  };
+  const clearPaneEditError = (): void => {
+    document.querySelector<HTMLElement>("section.pane p.pane-edit-note.pane-edit-error")?.remove();
+  };
+  const showEditorMessage = (state: EditorState, message: string, kind: "notice" | "error" = "notice"): void => {
+    state.notice.textContent = message;
+    state.notice.dataset.kind = kind;
+    state.notice.hidden = false;
+  };
+  const clearEditorMessage = (state: EditorState): void => {
+    state.notice.textContent = "";
+    state.notice.hidden = true;
+    delete state.notice.dataset.kind;
+  };
+  const restoreTreeSelection = (): void => {
+    if (data.selected === null) return;
+    suppressSelection = true;
+    try {
+      for (const selected of model.getSelectedPaths()) {
+        if (selected !== data.selected) model.getItem(selected)?.deselect();
+      }
+      const item = model.getItem(data.selected);
+      if (item !== null && !item.isSelected()) item.select();
+    } finally {
+      suppressSelection = false;
+    }
+  };
+  async function editRequest(entryPath: string, body: Record<string, unknown>): Promise<{ status: number; payload: EditPayload }> {
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ ...body, path: entryPath }),
+      });
+      let payload: EditPayload = {};
+      try {
+        payload = (await response.json()) as EditPayload;
+      } catch {
+        // a non-JSON answer becomes the generic message below
+      }
+      return { status: response.status, payload };
+    } catch {
+      return { status: 0, payload: { message: "Could not reach the daemon." } };
+    }
+  }
+  async function fetchEditable(
+    entryPath: string,
+  ): Promise<{ ok: true; content: string; baseline: EditBaseline } | { ok: false; message: string }> {
+    const { status, payload } = await editRequest(entryPath, { op: "edit-load" });
+    if (status === 200 && payload.ok === true && typeof payload.content === "string" && isEditBaseline(payload.baseline)) {
+      return { ok: true, content: payload.content, baseline: payload.baseline };
+    }
+    return {
+      ok: false,
+      message:
+        payload.message ||
+        (status === 403 ? "This entry is read-only." : "Could not open the file for editing."),
+    };
+  }
+  function exitEditor(reload: boolean): void {
+    const state = editor;
+    if (state === null) return;
+    editor = null;
+    state.root.remove();
+    state.section.classList.remove("pane-editor-open");
+    if (state.editButton !== null) state.editButton.style.display = state.editButtonDisplay;
+    setEditorHook(null);
+    if (reload) window.location.reload();
+  }
+  async function reloadEditorFromDisk(state: EditorState): Promise<void> {
+    const loaded = await fetchEditable(state.entryPath);
+    if (editor !== state) return;
+    if (!loaded.ok) {
+      state.conflictText.textContent = loaded.message;
+      state.conflict.hidden = false;
+      return;
+    }
+    state.textarea.value = loaded.content;
+    state.loadedContent = loaded.content;
+    state.baseline = loaded.baseline;
+    state.conflict.hidden = true;
+    state.conflictText.textContent = "";
+    clearEditorMessage(state);
+    state.stateLabel.textContent = "Editing";
+    state.textarea.focus();
+  }
+  async function saveEditor(state: EditorState, overwrite = false): Promise<void> {
+    if (state.saving || editor !== state) return;
+    state.saving = true;
+    state.conflict.hidden = true;
+    clearEditorMessage(state);
+    const content = state.textarea.value;
+    markOwnChange(state.entryPath);
+    try {
+      const { status, payload } = await editRequest(state.entryPath, {
+        op: "edit-save",
+        content,
+        baseline: state.baseline,
+        ...(overwrite ? { overwrite: true } : {}),
+      });
+      if (editor !== state) return;
+      if (status === 409) {
+        clearOwnChange(state.entryPath);
+        state.conflictText.textContent = payload.message || "The file changed on disk since it was opened.";
+        state.conflict.hidden = false;
+        return;
+      }
+      if (status === 200 && payload.ok === true && isEditBaseline(payload.baseline)) {
+        state.baseline = payload.baseline;
+        state.loadedContent = content;
+        exitEditor(true);
+        return;
+      }
+      clearOwnChange(state.entryPath);
+      showEditorMessage(state, payload.message || "Could not save the file.", "error");
+    } catch {
+      clearOwnChange(state.entryPath);
+      if (editor === state) showEditorMessage(state, "Could not save the file.", "error");
+    } finally {
+      if (editor === state) state.saving = false;
+    }
+  }
+  async function startEdit(): Promise<void> {
+    if (data.writable !== true || data.selected === null) return;
+    if (editor !== null && editor.treePath === data.selected) {
+      editor.textarea.focus();
+      return;
+    }
+    if (isEditorDirty()) {
+      if (!(await confirmDiscard())) return;
+    }
+    const treePath = data.selected;
+    const entryPath = joinRel(pageDir, treePath);
+    clearPaneEditError();
+    const loaded = await fetchEditable(entryPath);
+    if (!loaded.ok) {
+      showPaneEditError(loaded.message);
+      return;
+    }
+    if (editor !== null) exitEditor(false);
+    const section = document.querySelector<HTMLElement>("section.pane");
+    if (section === null) return;
+    const header = section.querySelector<HTMLElement>("header.pane-head");
+    const editButton = header?.querySelector<HTMLButtonElement>("button.edit") ?? null;
+    const editButtonDisplay = editButton?.style.display ?? "";
+    const root = document.createElement("div");
+    root.className = "pane-editor";
+    const bar = document.createElement("div");
+    bar.className = "editor-bar";
+    const stateLabel = document.createElement("span");
+    stateLabel.className = "editor-state";
+    stateLabel.textContent = "Editing";
+    const saveButton = document.createElement("button");
+    saveButton.type = "button";
+    saveButton.className = "editor-save";
+    saveButton.textContent = "Save";
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "editor-cancel";
+    cancelButton.textContent = "Cancel";
+    bar.append(stateLabel, saveButton, cancelButton);
+    const notice = document.createElement("p");
+    notice.className = "editor-notice";
+    notice.setAttribute("role", "status");
+    notice.hidden = true;
+    const conflict = document.createElement("div");
+    conflict.className = "editor-conflict";
+    conflict.setAttribute("role", "alert");
+    conflict.hidden = true;
+    const conflictText = document.createElement("span");
+    const reloadButton = document.createElement("button");
+    reloadButton.type = "button";
+    reloadButton.className = "editor-reload";
+    reloadButton.textContent = "Reload";
+    const overwriteButton = document.createElement("button");
+    overwriteButton.type = "button";
+    overwriteButton.className = "editor-overwrite";
+    overwriteButton.textContent = "Overwrite";
+    conflict.append(conflictText, reloadButton, overwriteButton);
+    const textarea = document.createElement("textarea");
+    textarea.className = "editor-text";
+    textarea.value = loaded.content;
+    textarea.setAttribute("aria-label", "File contents");
+    textarea.setAttribute("spellcheck", "false");
+    textarea.setAttribute("autocapitalize", "off");
+    textarea.setAttribute("autocomplete", "off");
+    textarea.setAttribute("autocorrect", "off");
+    textarea.wrap = "off";
+    root.append(bar, notice, conflict, textarea);
+    if (header !== null) header.insertAdjacentElement("afterend", root);
+    else section.prepend(root);
+    section.classList.add("pane-editor-open");
+    if (editButton !== null) editButton.style.display = "none";
+    const state: EditorState = {
+      treePath,
+      entryPath,
+      section,
+      root,
+      textarea,
+      notice,
+      conflict,
+      conflictText,
+      stateLabel,
+      editButton,
+      editButtonDisplay,
+      baseline: loaded.baseline,
+      loadedContent: loaded.content,
+      saving: false,
+    };
+    editor = state;
+    setEditorHook(encodeRelPath(entryPath), () => {
+      if (editor !== state) return;
+      showEditorMessage(state, "This file changed on disk.", "notice");
+    });
+    textarea.addEventListener("input", () => {
+      stateLabel.textContent = isEditorDirty() ? "Editing · Unsaved changes" : "Editing";
+    });
+    saveButton.addEventListener("click", () => {
+      void saveEditor(state);
+    });
+    cancelButton.addEventListener("click", () => {
+      if (isEditorDirty()) {
+        void confirmDiscard().then((ok) => {
+          if (ok && editor === state) exitEditor(false);
+        });
+        return;
+      }
+      exitEditor(false);
+    });
+    reloadButton.addEventListener("click", () => {
+      void reloadEditorFromDisk(state);
+    });
+    overwriteButton.addEventListener("click", () => {
+      void askConfirm({
+        title: "Overwrite the file on disk?",
+        description:
+          "The file changed on disk after you opened it. Overwriting replaces those changes with your version.",
+        confirmLabel: "Overwrite",
+        cancelLabel: "Cancel",
+      }).then((ok) => {
+        if (ok && editor === state) void saveEditor(state, true);
+      });
+    });
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+  }
+  async function startEditFromMenu(treePath: string): Promise<void> {
+    if (treePath === data.selected) {
+      await startEdit();
+      return;
+    }
+    if (!(await confirmDiscard())) return;
+    try {
+      sessionStorage.setItem(EDIT_PENDING_KEY, treePath);
+    } catch {
+      // without storage the file still opens, just not in edit mode
+    }
+    allowUnload = true;
+    window.location.assign(urlFor(treePath));
   }
 
   const model = new FileTree({
@@ -1448,6 +1842,23 @@ function boot(data: TreeData): void {
       if (activeQuery !== "" && !rowVisible(file)) return;
       // the click that just opened a second tab must not move this one too
       if (file === secondTab.path && Date.now() - secondTab.at < 1000) return;
+      if (isEditorDirty()) {
+        const target = file;
+        void confirmDiscard().then((ok) => {
+          if (ok) {
+            try {
+              sessionStorage.setItem(FOCUS_KEY, "1");
+            } catch {
+              // a reader with storage disabled simply lands on the page unfocused
+            }
+            allowUnload = true;
+            window.location.assign(urlFor(target));
+          } else {
+            restoreTreeSelection();
+          }
+        });
+        return;
+      }
       // The next page opens with the tree focused, so arrow keys keep walking
       // the directory instead of falling back to the browser's scrolling.
       try {
@@ -1472,6 +1883,7 @@ function boot(data: TreeData): void {
       const missingPaths = fullPaths.filter((path) => !known.has(path));
       const missing = new Set(missingPaths);
       for (const path of fullPaths) known.add(path);
+      for (const path of page.editable ?? []) editablePaths.add(directory + path);
       const missingUnloaded = page.unloadedDirectories
         .map((path) => directory + path)
         .filter((path) => missing.has(path));
@@ -1581,6 +1993,8 @@ function boot(data: TreeData): void {
       return (node as HTMLElement)?.getAttribute?.("data-slot") === "dialog-content";
     });
     if (inDialog) return;
+    // The editor owns Escape (and its textarea must keep focus while typing).
+    if (editor !== null) return;
     const hasQuery = activeQuery !== "" || new URL(window.location.href).searchParams.has("q");
     if (hasQuery) {
       if (model.isSearchOpen()) model.closeSearch();
@@ -1783,6 +2197,39 @@ function boot(data: TreeData): void {
       if (target === undefined) return;
       if (startRenaming(target)) event.preventDefault();
     });
+
+    // The pane header's Edit button opens the in-place editor for the open file.
+    document.querySelector<HTMLButtonElement>("section.pane header.pane-head button.edit")?.addEventListener("click", () => {
+      void startEdit();
+    });
+
+    // Cmd/Ctrl+S saves while editing; the browser's own save dialog stays out.
+    document.addEventListener("keydown", (event) => {
+      if (editor === null) return;
+      if (event.key.toLowerCase() !== "s") return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      void saveEditor(editor);
+    });
+
+    // A reload, a link click or closing the tab asks before discarding edits.
+    window.addEventListener("beforeunload", (event) => {
+      if (!isEditorDirty() || allowUnload) return;
+      event.preventDefault();
+      (event as BeforeUnloadEvent).returnValue = "";
+    });
+
+    // A row-menu Edit on another file navigates here with a pending marker.
+    if (data.selected !== null) {
+      let pending: string | null = null;
+      try {
+        pending = sessionStorage.getItem(EDIT_PENDING_KEY);
+        if (pending !== null) sessionStorage.removeItem(EDIT_PENDING_KEY);
+      } catch {
+        // storage disabled: the page simply opens in preview mode
+      }
+      if (pending === data.selected) void startEdit();
+    }
   }
 
   // A modified click is the reader asking for a second tab, the way every link
