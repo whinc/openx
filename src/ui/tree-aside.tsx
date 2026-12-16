@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { ConfirmHost } from "../client/confirm.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
@@ -120,14 +121,14 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
           </nav>
           {writable ? (
             <>
-              <div className="tree-actions" role="toolbar" aria-label="Create">
-                <button type="button" data-action="new-file">
+              <Toolbar className="tree-actions" aria-label="Create">
+                <ToolbarButton type="button" data-action="new-file">
                   New file
-                </button>
-                <button type="button" data-action="new-folder">
+                </ToolbarButton>
+                <ToolbarButton type="button" data-action="new-folder">
                   New folder
-                </button>
-              </div>
+                </ToolbarButton>
+              </Toolbar>
               <p className="tree-write-status" role="status" aria-live="polite" hidden />
             </>
           ) : null}

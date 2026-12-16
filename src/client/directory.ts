@@ -13,7 +13,16 @@ import {
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
+import {
+  joinRel,
+  remapEditableForDuplicate,
+  remapSelectedPath,
+  remapTreePath,
+  relativeToPage,
+  stripTrailingSlash,
+} from "./directory-helpers.ts";
 import { askMove } from "./move.tsx";
+import { openTreeMenu, type OpenTreeMenuHandle, type TreeMenuAction, type TreeMenuSection } from "./tree-menu.tsx";
 
 interface TreeData {
   id: string;
@@ -93,13 +102,6 @@ function decodePath(path: string): string {
     .join("/");
 }
 
-function joinRel(...parts: string[]): string {
-  return parts
-    .flatMap((part) => part.split("/"))
-    .filter(Boolean)
-    .join("/");
-}
-
 /** The page's own URL for a file, with the slashes left readable. */
 function urlFor(file: string): string {
   const url = new URL(window.location.href);
@@ -147,7 +149,7 @@ function boot(data: TreeData): void {
   const storageKey = `${EXPANDED_KEY}:${data.entry}:${data.dir}`;
   // What the tree knows about, for the "no matches" line: the first paint's
   // paths plus every folder the reader has opened.
-  const known = new Set(data.paths);
+  const knownTreePaths = new Set(data.paths);
   // Files the server said are editable, keyed the way the tree names them.
   // The row menu offers Edit only for members of this set.
   const editablePaths = new Set(data.editable ?? []);
@@ -248,7 +250,7 @@ function boot(data: TreeData): void {
       show(true);
       return;
     }
-    const local = [...known].some((path) => {
+    const local = [...knownTreePaths].some((path) => {
       const name = path.split("/").filter(Boolean).pop() ?? "";
       return name.toLowerCase().includes(query.toLowerCase());
     });
@@ -271,8 +273,8 @@ function boot(data: TreeData): void {
           // or the list would end up showing a search nobody asked for.
           if (ticket !== findSequence) return;
           for (const path of page.paths) {
-            if (known.has(path)) continue;
-            known.add(path);
+            if (knownTreePaths.has(path)) continue;
+            knownTreePaths.add(path);
             try {
               model.add(path);
             } catch {
@@ -290,6 +292,32 @@ function boot(data: TreeData): void {
   const pageDir = decodePath(data.dir);
   let suppressSelection = false;
   let dragActive = false;
+  const dialogOpen = (): boolean =>
+    document.querySelector('[data-slot="dialog-content"], [data-slot="alert-dialog-content"]') !== null;
+  const inDialogPath = (event: Event): boolean =>
+    event.composedPath().some((node) => {
+      const slot = (node as HTMLElement)?.getAttribute?.("data-slot");
+      return slot === "dialog-content" || slot === "alert-dialog-content";
+    });
+  const withSelectionGuard = <T,>(fn: () => T): T => {
+    suppressSelection = true;
+    try {
+      return fn();
+    } finally {
+      suppressSelection = false;
+    }
+  };
+  const selectOnly = (path: string, focus = false): void => {
+    withSelectionGuard(() => {
+      for (const selected of model.getSelectedPaths()) {
+        if (selected !== path) model.getItem(selected)?.deselect();
+      }
+      const item = model.getItem(path);
+      if (item === null) return;
+      if (!item.isSelected()) item.select();
+      if (focus) item.focus();
+    });
+  };
   const writeStatus = document.querySelector<HTMLElement>(".tree-write-status");
   const showWriteError = (message: string): void => {
     if (writeStatus === null) return;
@@ -357,6 +385,32 @@ function boot(data: TreeData): void {
     if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
     bridge.__openxOwnChanges[encodeRelPath(entryRelPath.replace(/\/+$/, "")) + "/"] = Date.now() + 5000;
   };
+  interface WriteResponse<T> {
+    ok: boolean;
+    status: number;
+    payload: T;
+  }
+  async function writeRequest<T extends { ok?: boolean; message?: string }>(
+    body: Record<string, unknown>,
+  ): Promise<WriteResponse<T>> {
+    try {
+      const response = await fetch("/__write/" + data.entry, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(body),
+      });
+      let payload = {} as T;
+      try {
+        payload = (await response.json()) as T;
+      } catch {
+        // a non-JSON answer falls into the generic message at the call site
+      }
+      return { ok: response.ok && payload.ok === true, status: response.status, payload };
+    } catch {
+      return { ok: false, status: 0, payload: {} as T };
+    }
+  }
   const parentFor = (item: ContextMenuItem | null): string => {
     const bare = item === null ? "" : item.path.replace(/\/+$/, "");
     let inside = bare;
@@ -366,70 +420,67 @@ function boot(data: TreeData): void {
     }
     return joinRel(pageDir, inside);
   };
+  const canonicalTree = (path: string, isFolder: boolean): string =>
+    isFolder ? stripTrailingSlash(path) + "/" : stripTrailingSlash(path);
+  const nameOf = (path: string): string => {
+    const bare = stripTrailingSlash(path);
+    return bare.slice(bare.lastIndexOf("/") + 1);
+  };
+  const treePathForServed = (entryPath: string): string => relativeToPage(entryPath, pageDir) ?? entryPath;
+  const servedPathForTree = (treePath: string): string => joinRel(pageDir, stripTrailingSlash(treePath));
+  const revealTreePath = (treePath: string): void => {
+    const parts = stripTrailingSlash(treePath).split("/").filter(Boolean);
+    let trail = "";
+    for (let index = 0; index < parts.length - 1; index++) {
+      trail += parts[index] + "/";
+      if (!knownTreePaths.has(trail)) {
+        knownTreePaths.add(trail);
+        try {
+          model.add(trail);
+        } catch {
+          // an ancestor that already exists is fine
+        }
+      }
+      const ancestor = model.getItem(trail);
+      if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
+    }
+    knownTreePaths.add(treePath);
+    try {
+      model.add(treePath);
+    } catch {
+      // the loader may have brought it in already
+    }
+  };
   let creating = false;
+  let pendingCreateEdit: string | null = null;
   async function createAt(parentEntryRel: string, kind: "file" | "dir"): Promise<void> {
     if (creating) return;
     creating = true;
     clearWriteError();
     try {
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ op: "create", parent: parentEntryRel, kind }),
+      const { ok, payload } = await writeRequest<{ path?: string; message?: string }>({
+        op: "create",
+        parent: parentEntryRel,
+        kind,
       });
-      let payload: { ok?: boolean; path?: string; message?: string } = {};
-      try {
-        payload = (await response.json()) as typeof payload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (!response.ok || payload.ok !== true || typeof payload.path !== "string") {
+      if (!ok || typeof payload.path !== "string") {
         showWriteError(payload.message || "Could not create the entry.");
         return;
       }
       const entryPath = payload.path;
       markOwnChange(entryPath);
-      const prefix = pageDir === "" ? "" : pageDir + "/";
-      const rel = entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
-      const treePath = rel + (kind === "dir" ? "/" : "");
-      const parts = rel.split("/").filter(Boolean);
-      let trail = "";
-      for (let index = 0; index < parts.length - 1; index++) {
-        trail += parts[index] + "/";
-        if (!known.has(trail)) {
-          known.add(trail);
-          try {
-            model.add(trail);
-          } catch {
-            // an ancestor that already exists is fine
-          }
-        }
-        const ancestor = model.getItem(trail);
-        if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
-      }
-      known.add(treePath);
+      const rel = treePathForServed(entryPath);
+      const treePath = canonicalTree(rel, kind === "dir");
+      revealTreePath(treePath);
       if (kind === "file") editablePaths.add(treePath);
-      try {
-        model.add(treePath);
-      } catch {
-        // the loader may have brought it in already
-      }
-      // The acting tab selects the new row locally; opening a file waits for
-      // the reader's next click, and the fresh name is ready to type over.
-      suppressSelection = true;
-      try {
-        for (const selected of model.getSelectedPaths()) {
-          if (selected !== treePath) model.getItem(selected)?.deselect();
-        }
-        const created = model.getItem(treePath);
-        created?.select();
-        created?.focus();
-      } finally {
-        suppressSelection = false;
-      }
+      selectOnly(treePath, true);
       model.scrollToPath(treePath, { focus: false, offset: "nearest" });
-      startRenaming(treePath);
+      if (kind === "file") {
+        pendingCreateEdit = treePath;
+        if (!startRenaming(treePath)) void finishPendingCreateEdit();
+      } else {
+        startRenaming(treePath);
+      }
     } catch {
       showWriteError("Could not create the entry.");
     } finally {
@@ -442,20 +493,12 @@ function boot(data: TreeData): void {
     duplicating = true;
     clearWriteError();
     try {
-      const entrySource = joinRel(pageDir, treeSourcePath.replace(/\/+$/, ""));
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ op: "duplicate", path: entrySource }),
+      const entrySource = joinRel(pageDir, stripTrailingSlash(treeSourcePath));
+      const { ok, payload } = await writeRequest<{ path?: string; kind?: string; message?: string }>({
+        op: "duplicate",
+        path: entrySource,
       });
-      let payload: { ok?: boolean; path?: string; kind?: string; message?: string } = {};
-      try {
-        payload = (await response.json()) as typeof payload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (!response.ok || payload.ok !== true || typeof payload.path !== "string") {
+      if (!ok || typeof payload.path !== "string") {
         showWriteError(payload.message || "Could not duplicate the entry.");
         return;
       }
@@ -463,32 +506,15 @@ function boot(data: TreeData): void {
       const kind = payload.kind === "dir" ? "dir" : "file";
       markOwnChange(entryPath);
       if (kind === "dir") markOwnSubtreeChange(entryPath);
-      const prefix = pageDir === "" ? "" : pageDir + "/";
-      const rel = entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
-      const treePath = rel + (kind === "dir" ? "/" : "");
-      const parts = rel.split("/").filter(Boolean);
-      let trail = "";
-      for (let index = 0; index < parts.length - 1; index++) {
-        trail += parts[index] + "/";
-        if (!known.has(trail)) {
-          known.add(trail);
-          try {
-            model.add(trail);
-          } catch {
-            // an ancestor that already exists is fine
-          }
-        }
-        const ancestor = model.getItem(trail);
-        if (ancestor !== null && "expand" in ancestor && !ancestor.isExpanded()) ancestor.expand();
+      const rel = treePathForServed(entryPath);
+      const treePath = canonicalTree(rel, kind === "dir");
+      const sourceBare = stripTrailingSlash(treeSourcePath);
+      const sourceCanonical = canonicalTree(sourceBare, kind === "dir");
+      const sourceEditable = editablePaths.has(canonicalTree(sourceBare, false));
+      for (const path of remapEditableForDuplicate(editablePaths, sourceCanonical, treePath, kind === "dir", sourceEditable)) {
+        editablePaths.add(path);
       }
-      known.add(treePath);
-      try {
-        model.add(treePath);
-      } catch {
-        // the loader may have brought it in already
-      }
-      // The copy has children on disk but was not listed yet: let expanding it
-      // fetch the subtree from the daemon instead of looking empty.
+      revealTreePath(treePath);
       if (kind === "dir") {
         try {
           model.markDirectoryUnloaded(treePath);
@@ -496,18 +522,7 @@ function boot(data: TreeData): void {
           // older tree model: the copy still shows as a folder
         }
       }
-      // Select the new copy locally without opening it or moving the pane.
-      suppressSelection = true;
-      try {
-        for (const selected of model.getSelectedPaths()) {
-          if (selected !== treePath) model.getItem(selected)?.deselect();
-        }
-        const copied = model.getItem(treePath);
-        copied?.select();
-        copied?.focus();
-      } finally {
-        suppressSelection = false;
-      }
+      selectOnly(treePath, true);
       model.scrollToPath(treePath, { focus: false, offset: "nearest" });
     } catch {
       showWriteError("Could not duplicate the entry.");
@@ -515,79 +530,39 @@ function boot(data: TreeData): void {
       duplicating = false;
     }
   }
-  const canonicalTree = (path: string, isFolder: boolean): string => (isFolder ? path + "/" : path);
-  const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
-  const treePathForEntry = (entryPath: string): string => {
-    const prefix = pageDir === "" ? "" : pageDir + "/";
-    return entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath;
-  };
-  const entryPathForTree = (treePath: string): string => joinRel(pageDir, treePath.replace(/\/+$/, ""));
   let lastRenaming: { path: string; isFolder: boolean } | null = null;
+  let renameDraft: string | null = null;
   let renameActive = false;
   let renameInFlight = false;
   let renameQuery: string | null = null;
   const startRenaming = (path?: string): boolean => {
-    suppressSelection = true;
-    try {
-      return model.startRenaming(path);
-    } finally {
-      suppressSelection = false;
-    }
+    renameDraft = null;
+    return withSelectionGuard(() => model.startRenaming(path));
   };
 
-  async function renameRequest(
+  async function relocationRequest(
+    op: "rename" | "move",
     entrySource: string,
-    name: string,
+    target: { name: string } | { to: string },
     replace: boolean,
   ): Promise<{ ok: true; path: string } | { ok: false; status: number; message: string }> {
-    try {
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ op: "rename", path: entrySource, name, replace }),
-      });
-      let payload: { ok?: boolean; path?: string; message?: string } = {};
-      try {
-        payload = (await response.json()) as typeof payload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (response.ok && payload.ok === true && typeof payload.path === "string") {
-        return { ok: true, path: payload.path };
-      }
-      return { ok: false, status: response.status, message: payload.message || "Could not rename the entry." };
-    } catch {
-      return { ok: false, status: 0, message: "Could not rename the entry." };
-    }
+    const { ok, status, payload } = await writeRequest<{ path?: string; message?: string }>({
+      op,
+      path: entrySource,
+      ...target,
+      replace,
+    });
+    if (ok && typeof payload.path === "string") return { ok: true, path: payload.path };
+    return {
+      ok: false,
+      status,
+      message: payload.message || `Could not ${op === "rename" ? "rename" : "move"} the entry.`,
+    };
   }
-
-  async function moveRequest(
-    entrySource: string,
-    to: string,
-    replace: boolean,
-  ): Promise<{ ok: true; path: string } | { ok: false; status: number; message: string }> {
-    try {
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ op: "move", path: entrySource, to, replace }),
-      });
-      let payload: { ok?: boolean; path?: string; message?: string } = {};
-      try {
-        payload = (await response.json()) as typeof payload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (response.ok && payload.ok === true && typeof payload.path === "string") {
-        return { ok: true, path: payload.path };
-      }
-      return { ok: false, status: response.status, message: payload.message || "Could not move the entry." };
-    } catch {
-      return { ok: false, status: 0, message: "Could not move the entry." };
-    }
-  }
+  const renameRequest = (entrySource: string, name: string, replace: boolean) =>
+    relocationRequest("rename", entrySource, { name }, replace);
+  const moveRequest = (entrySource: string, to: string, replace: boolean) =>
+    relocationRequest("move", entrySource, { to }, replace);
 
   /** Mark every path a rename may echo on the change stream as this tab's own. */
   const markOwnRename = (
@@ -600,14 +575,14 @@ function boot(data: TreeData): void {
     markOwnChange(oldEntryPath);
     if (newSelected !== null) markOwnChange(joinRel(pageDir, newSelected));
     if (!isFolder) return;
-    const prefix = canonicalTree(treePathForEntry(newEntryPath), true);
-    markOwnChange(entryPathForTree(prefix));
-    for (const path of known) {
-      if (path.startsWith(prefix)) markOwnChange(entryPathForTree(path));
+    const prefix = canonicalTree(treePathForServed(newEntryPath), true);
+    markOwnChange(servedPathForTree(prefix));
+    for (const path of knownTreePaths) {
+      if (path.startsWith(prefix)) markOwnChange(servedPathForTree(path));
     }
   };
 
-  const updatePanePath = (newSelected: string): void => {
+  const updatePaneMeta = (newSelected: string): void => {
     const base = nameOf(newSelected);
     const title = document.querySelector<HTMLElement>(".pane-title");
     if (title !== null) {
@@ -645,6 +620,42 @@ function boot(data: TreeData): void {
     if (title !== null) document.title = base + " · " + data.name;
   };
 
+  async function refreshPaneFromUrl(url: string): Promise<boolean> {
+    try {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (!response.ok) return false;
+      const html = await response.text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const nextPane = doc.querySelector<HTMLElement>("section.pane");
+      const currentPane = document.querySelector<HTMLElement>("section.pane");
+      if (nextPane === null || currentPane === null) return false;
+      const imported = document.importNode(nextPane, true);
+      currentPane.replaceWith(imported);
+      document.title = doc.title;
+      for (const script of [...imported.querySelectorAll("script")]) {
+        const clone = document.createElement("script");
+        for (const attr of script.attributes) clone.setAttribute(attr.name, attr.value);
+        clone.textContent = script.textContent;
+        script.replaceWith(clone);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function syncPaneAfterPathChange(newSelected: string): Promise<void> {
+    if (editor !== null) {
+      editor.treePath = newSelected;
+      editor.entryPath = servedPathForTree(newSelected);
+      setEditorHook(encodeRelPath(editor.entryPath), editor.onExternalChange);
+      updatePaneMeta(newSelected);
+      return;
+    }
+    const refreshed = await refreshPaneFromUrl(urlFor(newSelected));
+    if (!refreshed) updatePaneMeta(newSelected);
+  }
+
   const confirmReplace = (destinationPublic: string): Promise<boolean> => {
     const name = nameOf(destinationPublic);
     return askConfirm({
@@ -657,8 +668,8 @@ function boot(data: TreeData): void {
   const expandTreeFolder = (treeTrail: string): void => {
     if (treeTrail === "") return;
     const trail = treeTrail.endsWith("/") ? treeTrail : treeTrail + "/";
-    if (!known.has(trail)) {
-      known.add(trail);
+    if (!knownTreePaths.has(trail)) {
+      knownTreePaths.add(trail);
       if (model.getItem(trail) === null) {
         try {
           model.add(trail);
@@ -680,7 +691,7 @@ function boot(data: TreeData): void {
       expandTreeFolder(parts.slice(0, index).join("/") + "/");
     }
   };
-  const applyLocalRename = (options: {
+  const applyTreeRelocation = async (options: {
     sourcePublic: string;
     destinationPublic: string;
     isFolder: boolean;
@@ -689,7 +700,7 @@ function boot(data: TreeData): void {
     newEntryPath: string;
     revealDestination?: boolean;
     selectMoved?: boolean;
-  }): void => {
+  }): Promise<void> => {
     const {
       sourcePublic,
       destinationPublic,
@@ -703,38 +714,29 @@ function boot(data: TreeData): void {
     const sourceCanonical = canonicalTree(sourcePublic, isFolder);
     const destinationCanonical = canonicalTree(destinationPublic, isFolder);
     if (revealDestination) expandTreeAncestors(destinationCanonical);
-    const remapTree = (path: string): string => {
-      if (isFolder) {
-        return path === sourceCanonical || path.startsWith(sourceCanonical)
-          ? destinationCanonical + path.slice(sourceCanonical.length)
-          : path;
-      }
-      return path === sourceCanonical ? destinationCanonical : path;
-    };
     if (replacedTarget) {
-      known.delete(destinationCanonical);
+      knownTreePaths.delete(destinationCanonical);
       editablePaths.delete(destinationCanonical);
       if (destinationCanonical !== sourceCanonical && model.getItem(destinationCanonical) !== null) {
-        suppressSelection = true;
-        try {
-          model.remove(destinationCanonical);
-        } finally {
-          suppressSelection = false;
-        }
+        withSelectionGuard(() => model.remove(destinationCanonical));
       }
     }
     const nextKnown = new Set<string>();
-    for (const path of known) nextKnown.add(remapTree(path));
-    known.clear();
-    for (const path of nextKnown) known.add(path);
+    for (const path of knownTreePaths) {
+      nextKnown.add(remapTreePath(path, sourceCanonical, destinationCanonical, isFolder));
+    }
+    knownTreePaths.clear();
+    for (const path of nextKnown) knownTreePaths.add(path);
     const nextEditable = new Set<string>();
-    for (const path of editablePaths) nextEditable.add(remapTree(path));
+    for (const path of editablePaths) {
+      nextEditable.add(remapTreePath(path, sourceCanonical, destinationCanonical, isFolder));
+    }
     editablePaths.clear();
     for (const path of nextEditable) editablePaths.add(path);
     const nextExpanded = new Set<string>();
     let expandedChanged = false;
     for (const path of expanded) {
-      const mapped = remapTree(path);
+      const mapped = remapTreePath(path, sourceCanonical, destinationCanonical, isFolder);
       if (mapped !== path) expandedChanged = true;
       nextExpanded.add(mapped);
     }
@@ -744,62 +746,30 @@ function boot(data: TreeData): void {
       remember(storageKey, [...expanded]);
     }
     if (modelAtSource) {
-      suppressSelection = true;
-      try {
-        model.move(sourceCanonical, destinationCanonical);
-      } catch {
+      withSelectionGuard(() => {
         try {
-          model.resetPaths([...known], { initialExpandedPaths: [...expanded] });
+          model.move(sourceCanonical, destinationCanonical);
         } catch {
-          // the next load will read the server's state again
+          try {
+            model.resetPaths([...knownTreePaths], { initialExpandedPaths: [...expanded] });
+          } catch {
+            // the next load will read the server's state again
+          }
         }
-      } finally {
-        suppressSelection = false;
-      }
+      });
     }
     const oldSelected = data.selected;
-    let newSelected: string | null = null;
-    if (oldSelected !== null) {
-      let mapped = oldSelected;
-      if (isFolder && (oldSelected === sourcePublic || oldSelected.startsWith(sourcePublic + "/"))) {
-        mapped = destinationPublic + oldSelected.slice(sourcePublic.length);
-      } else if (!isFolder && oldSelected === sourcePublic) {
-        mapped = destinationPublic;
-      }
-      if (mapped !== oldSelected) newSelected = mapped;
-    }
+    const newSelected = remapSelectedPath(oldSelected, sourcePublic, destinationPublic, isFolder);
     let selectedTreePath: string | null = null;
     if (newSelected !== null) {
       data.selected = newSelected;
       selectedTreePath = canonicalTree(newSelected, false);
-      suppressSelection = true;
-      try {
-        const item = model.getItem(selectedTreePath);
-        if (item !== null) {
-          for (const selected of model.getSelectedPaths()) {
-            if (selected !== selectedTreePath) model.getItem(selected)?.deselect();
-          }
-          if (!item.isSelected()) item.select();
-        }
-      } finally {
-        suppressSelection = false;
-      }
+      selectOnly(selectedTreePath);
       history.replaceState(null, "", urlFor(newSelected));
-      updatePanePath(newSelected);
+      await syncPaneAfterPathChange(newSelected);
     } else if (selectMoved) {
       selectedTreePath = destinationCanonical;
-      suppressSelection = true;
-      try {
-        const item = model.getItem(selectedTreePath);
-        if (item !== null) {
-          for (const selected of model.getSelectedPaths()) {
-            if (selected !== selectedTreePath) model.getItem(selected)?.deselect();
-          }
-          if (!item.isSelected()) item.select();
-        }
-      } finally {
-        suppressSelection = false;
-      }
+      selectOnly(selectedTreePath);
     }
     if (revealDestination && selectedTreePath !== null) expandTreeAncestors(selectedTreePath);
     if (selectedTreePath !== null) model.scrollToPath(selectedTreePath, { focus: false, offset: "nearest" });
@@ -818,7 +788,7 @@ function boot(data: TreeData): void {
     clearWriteError();
     const result = await renameRequest(entrySource, name, false);
     if (result.ok) {
-      applyLocalRename({
+      await applyTreeRelocation({
         sourcePublic,
         destinationPublic,
         isFolder,
@@ -826,25 +796,28 @@ function boot(data: TreeData): void {
         replacedTarget: false,
         newEntryPath: result.path,
       });
+      finishPendingCreateEdit(destinationPublic);
       return;
     }
     // The tree moved the row optimistically; put it back before reporting the
     // refusal so a failed rename never leaves the local tree changed.
     if (sourceCanonical !== destinationCanonical) {
-      suppressSelection = true;
-      try {
-        model.move(destinationCanonical, sourceCanonical);
-      } catch {
-        // the next load will read the server's state again
-      } finally {
-        suppressSelection = false;
-      }
+      withSelectionGuard(() => {
+        try {
+          model.move(destinationCanonical, sourceCanonical);
+        } catch {
+          // the next load will read the server's state again
+        }
+      });
     }
     if (result.status === 409 && !isFolder) {
-      if (!(await confirmReplace(destinationPublic))) return;
+      if (!(await confirmReplace(destinationPublic))) {
+        finishPendingCreateEdit(sourcePublic);
+        return;
+      }
       const retry = await renameRequest(entrySource, name, true);
       if (retry.ok) {
-        applyLocalRename({
+        await applyTreeRelocation({
           sourcePublic,
           destinationPublic,
           isFolder,
@@ -852,40 +825,49 @@ function boot(data: TreeData): void {
           replacedTarget: true,
           newEntryPath: retry.path,
         });
+        finishPendingCreateEdit(destinationPublic);
         return;
       }
       showWriteError(retry.message);
+      finishPendingCreateEdit(sourcePublic);
       return;
     }
     showWriteError(result.message);
+    finishPendingCreateEdit(sourcePublic);
   }
 
   async function handleRenameError(message: string): Promise<void> {
     const info = lastRenaming;
-    const marker = '" already exists.';
-    if (info !== null && !info.isFolder && message.startsWith('"') && message.endsWith(marker)) {
-      const destinationPublic = message.slice(1, -marker.length);
+    const draft = renameDraft?.trim() ?? "";
+    if (info !== null && !info.isFolder && draft !== "" && !/[\\/]/.test(draft)) {
       const parent = info.path.slice(0, info.path.lastIndexOf("/") + 1);
-      const name = nameOf(destinationPublic);
-      const targetPublic = parent + name;
-      clearWriteError();
-      if (!(await confirmReplace(targetPublic))) return;
-      const retry = await renameRequest(joinRel(pageDir, info.path), name, true);
-      if (retry.ok) {
-        applyLocalRename({
-          sourcePublic: info.path,
-          destinationPublic: targetPublic,
-          isFolder: false,
-          modelAtSource: true,
-          replacedTarget: true,
-          newEntryPath: retry.path,
-        });
-      } else {
-        showWriteError(retry.message);
+      const targetPublic = parent + draft;
+      if (model.getItem(targetPublic) !== null) {
+        clearWriteError();
+        if (!(await confirmReplace(targetPublic))) {
+          finishPendingCreateEdit(info.path);
+          return;
+        }
+        const retry = await renameRequest(joinRel(pageDir, info.path), draft, true);
+        if (retry.ok) {
+          await applyTreeRelocation({
+            sourcePublic: info.path,
+            destinationPublic: targetPublic,
+            isFolder: false,
+            modelAtSource: true,
+            replacedTarget: true,
+            newEntryPath: retry.path,
+          });
+          finishPendingCreateEdit(targetPublic);
+        } else {
+          showWriteError(retry.message);
+          finishPendingCreateEdit(info.path);
+        }
+        return;
       }
-      return;
     }
     showWriteError(message);
+    finishPendingCreateEdit();
   }
 
   const countLabel = (value: number, singular: string, plural: string): string =>
@@ -908,33 +890,17 @@ function boot(data: TreeData): void {
     | { ok: true; kind: "file" | "dir"; files: number; folders: number; name: string }
     | { ok: false; message: string }
   > {
-    try {
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ op: "delete", path: entrySource, dryRun: true }),
-      });
-      let payload: DeletePayload = {};
-      try {
-        payload = (await response.json()) as DeletePayload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (
-        response.ok &&
-        payload.ok === true &&
-        (payload.kind === "file" || payload.kind === "dir") &&
-        typeof payload.files === "number" &&
-        typeof payload.folders === "number" &&
-        typeof payload.name === "string"
-      ) {
-        return { ok: true, kind: payload.kind, files: payload.files, folders: payload.folders, name: payload.name };
-      }
-      return { ok: false, message: payload.message || "Could not delete the entry." };
-    } catch {
-      return { ok: false, message: "Could not delete the entry." };
+    const { ok, payload } = await writeRequest<DeletePayload>({ op: "delete", path: entrySource, dryRun: true });
+    if (
+      ok &&
+      (payload.kind === "file" || payload.kind === "dir") &&
+      typeof payload.files === "number" &&
+      typeof payload.folders === "number" &&
+      typeof payload.name === "string"
+    ) {
+      return { ok: true, kind: payload.kind, files: payload.files, folders: payload.folders, name: payload.name };
     }
+    return { ok: false, message: payload.message || "Could not delete the entry." };
   }
 
   async function deleteRequest(
@@ -944,39 +910,23 @@ function boot(data: TreeData): void {
     | { ok: true; path: string; kind: "file" | "dir"; name: string }
     | { ok: false; status: number; reason: string | null; message: string }
   > {
-    try {
-      const body: Record<string, unknown> = { op: "delete", path: entrySource };
-      if (recursive) body.recursive = true;
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify(body),
-      });
-      let payload: DeletePayload = {};
-      try {
-        payload = (await response.json()) as DeletePayload;
-      } catch {
-        // a non-JSON answer falls into the generic message below
-      }
-      if (
-        response.ok &&
-        payload.ok === true &&
-        typeof payload.path === "string" &&
-        (payload.kind === "file" || payload.kind === "dir") &&
-        typeof payload.name === "string"
-      ) {
-        return { ok: true, path: payload.path, kind: payload.kind, name: payload.name };
-      }
-      return {
-        ok: false,
-        status: response.status,
-        reason: typeof payload.reason === "string" ? payload.reason : null,
-        message: payload.message || "Could not delete the entry.",
-      };
-    } catch {
-      return { ok: false, status: 0, reason: null, message: "Could not delete the entry." };
+    const body: Record<string, unknown> = { op: "delete", path: entrySource };
+    if (recursive) body.recursive = true;
+    const { ok, status, payload } = await writeRequest<DeletePayload>(body);
+    if (
+      ok &&
+      typeof payload.path === "string" &&
+      (payload.kind === "file" || payload.kind === "dir") &&
+      typeof payload.name === "string"
+    ) {
+      return { ok: true, path: payload.path, kind: payload.kind, name: payload.name };
     }
+    return {
+      ok: false,
+      status,
+      reason: typeof payload.reason === "string" ? payload.reason : null,
+      message: payload.message || "Could not delete the entry.",
+    };
   }
 
   /** Replace the open file's pane with a quiet "deleted" state and drop ?file=. */
@@ -1014,7 +964,7 @@ function boot(data: TreeData): void {
     markOwnChange(entryPath);
     if (isFolder) {
       const prefix = publicPath + "/";
-      for (const path of known) {
+      for (const path of knownTreePaths) {
         if (path === canonicalSource || path.startsWith(prefix)) {
           markOwnChange(joinRel(pageDir, path));
         }
@@ -1027,9 +977,9 @@ function boot(data: TreeData): void {
     if (selectedDeleted && selected !== null) {
       markOwnChange(joinRel(pageDir, selected));
     }
-    for (const path of [...known]) {
+    for (const path of [...knownTreePaths]) {
       if (path === canonicalSource || (isFolder && path.startsWith(publicPath + "/"))) {
-        known.delete(path);
+        knownTreePaths.delete(path);
         expanded.delete(path);
       }
     }
@@ -1040,14 +990,13 @@ function boot(data: TreeData): void {
       }
       remember(storageKey, [...expanded]);
     }
-    suppressSelection = true;
-    try {
-      if (model.getItem(canonicalSource) !== null) model.remove(canonicalSource, { recursive: true });
-    } catch {
-      // the next load reads the server's state again
-    } finally {
-      suppressSelection = false;
-    }
+    withSelectionGuard(() => {
+      try {
+        if (model.getItem(canonicalSource) !== null) model.remove(canonicalSource, { recursive: true });
+      } catch {
+        // the next load reads the server's state again
+      }
+    });
     if (selectedDeleted && selected !== null) showDeletedPane(selected);
     clearWriteError();
   };
@@ -1062,7 +1011,7 @@ function boot(data: TreeData): void {
       const publicPath = treePath.replace(/\/+$/, "");
       const entrySource = joinRel(pageDir, publicPath);
       if (entrySource === "") {
-        showWriteError("The entry root cannot be deleted.");
+        showWriteError("The served root cannot be deleted.");
         return;
       }
       const preview = await deletePreview(entrySource);
@@ -1108,12 +1057,7 @@ function boot(data: TreeData): void {
     }
   }
 
-  const stripTrailingSlash = (path: string): string => path.replace(/\/+$/, "");
-  const pageRelative = (entryPath: string): string | null => {
-    if (pageDir === "") return entryPath;
-    const prefix = pageDir + "/";
-    return entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : null;
-  };
+  const pageRelative = (entryPath: string): string | null => relativeToPage(entryPath, pageDir);
   const treeParentDir = (treePath: string): string => {
     const bare = stripTrailingSlash(treePath);
     const cut = bare.lastIndexOf("/");
@@ -1121,20 +1065,20 @@ function boot(data: TreeData): void {
   };
   const rollbackTreeMove = (sourceCanonical: string, destinationCanonical: string): void => {
     if (sourceCanonical === destinationCanonical) return;
-    suppressSelection = true;
-    try {
-      model.move(destinationCanonical, sourceCanonical);
-    } catch {
-      // the next load will read the server's state again
-    } finally {
-      suppressSelection = false;
-    }
+    withSelectionGuard(() => {
+      try {
+        model.move(destinationCanonical, sourceCanonical);
+      } catch {
+        // the next load will read the server's state again
+      }
+    });
   };
-  const navigateToEntryFile = (entryPath: string): void => {
+  const navigateToEntryInPlace = (entryPath: string): void => {
     const url = new URL("/d/" + data.entry + "/", window.location.origin);
     const query = new URL(window.location.href).searchParams.get("q");
     url.search = "?file=" + segment(entryPath) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
-    window.location.assign(url.toString());
+    history.replaceState(null, "", url.toString());
+    void refreshPaneFromUrl(url.toString());
   };
   const applyMoveOutsidePage = (
     sourcePublic: string,
@@ -1152,27 +1096,26 @@ function boot(data: TreeData): void {
         newSelectedEntry = destinationEntry + "/" + oldSelected.slice(sourcePublic.length + 1);
       }
     }
-    if (newSelectedEntry !== null) {
-      markOwnChange(newSelectedEntry);
-      navigateToEntryFile(newSelectedEntry);
-      return;
-    }
     const sourceCanonical = canonicalTree(sourcePublic, isFolder);
-    const affected = [...known].filter((path) => path === sourceCanonical || path.startsWith(sourceCanonical));
-    for (const path of affected) known.delete(path);
-    suppressSelection = true;
-    try {
-      model.remove(sourceCanonical, isFolder ? { recursive: true } : undefined);
-    } catch {
-      // the next load will read the server's state again
-    } finally {
-      suppressSelection = false;
-    }
+    const affected = [...knownTreePaths].filter((path) => path === sourceCanonical || path.startsWith(sourceCanonical));
+    for (const path of affected) knownTreePaths.delete(path);
+    withSelectionGuard(() => {
+      try {
+        model.remove(sourceCanonical, isFolder ? { recursive: true } : undefined);
+      } catch {
+        // the next load will read the server's state again
+      }
+    });
     let expandedChanged = false;
     for (const path of affected) {
       if (expanded.delete(path)) expandedChanged = true;
     }
     if (expandedChanged) remember(storageKey, [...expanded]);
+    if (newSelectedEntry !== null) {
+      markOwnChange(newSelectedEntry);
+      data.selected = null;
+      navigateToEntryInPlace(newSelectedEntry);
+    }
     clearWriteError();
   };
 
@@ -1180,7 +1123,7 @@ function boot(data: TreeData): void {
     sourcePublic: string,
     isFolder: boolean,
     targetEntryDir: string,
-    localState: "moved" | "at-source",
+    modelState: "destination" | "source",
   ): Promise<void> {
     const sourceName = nameOf(sourcePublic);
     const sourceEntry = joinRel(pageDir, sourcePublic);
@@ -1189,13 +1132,17 @@ function boot(data: TreeData): void {
     const sourceCanonical = canonicalTree(sourcePublic, isFolder);
     const destinationCanonical = destinationPublic === null ? null : canonicalTree(destinationPublic, isFolder);
     const rollback = (): void => {
-      if (localState === "moved" && destinationCanonical !== null) {
+      if (modelState === "destination" && destinationCanonical !== null) {
         rollbackTreeMove(sourceCanonical, destinationCanonical);
       }
     };
-    const applySuccess = (newEntryPath: string, replacedTarget: boolean, modelAtSource: boolean): void => {
+    const applySuccess = async (
+      newEntryPath: string,
+      replacedTarget: boolean,
+      modelAtSource: boolean,
+    ): Promise<void> => {
       if (destinationPublic !== null && destinationCanonical !== null) {
-        applyLocalRename({
+        await applyTreeRelocation({
           sourcePublic,
           destinationPublic,
           isFolder,
@@ -1214,8 +1161,9 @@ function boot(data: TreeData): void {
     showWriteBusy("Moving “" + sourceName + "”…");
     const first = await moveRequest(sourceEntry, targetEntryDir, false);
     if (first.ok) {
-      const replacedTarget = localState === "at-source" && destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
-      applySuccess(first.path, replacedTarget, localState === "at-source");
+      const replacedTarget =
+        modelState === "source" && destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
+      await applySuccess(first.path, replacedTarget, modelState === "source");
       return;
     }
     if (first.status === 409 && !isFolder) {
@@ -1227,7 +1175,7 @@ function boot(data: TreeData): void {
       const retry = await moveRequest(sourceEntry, targetEntryDir, true);
       if (retry.ok) {
         const replacedTarget = destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
-        applySuccess(retry.path, replacedTarget, true);
+        await applySuccess(retry.path, replacedTarget, true);
         return;
       }
       rollback();
@@ -1254,7 +1202,7 @@ function boot(data: TreeData): void {
     if (target === null) return;
     const targetDir = stripTrailingSlash(target);
     if (targetDir === currentParent) return;
-    await submitMove(sourcePublic, isFolder, targetDir, "at-source");
+    await submitMove(sourcePublic, isFolder, targetDir, "source");
   }
 
   interface DropInfo {
@@ -1282,7 +1230,7 @@ function boot(data: TreeData): void {
       showWriteError("Move one item at a time.");
       return;
     }
-    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "moved");
+    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "destination");
   }
   async function handleDropError(message: string, event: FileTreeDropContext): Promise<void> {
     const info = dropInfo(event);
@@ -1290,14 +1238,9 @@ function boot(data: TreeData): void {
       showWriteError(message);
       return;
     }
-    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "at-source");
+    await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "source");
   }
 
-  interface MenuAction {
-    id: string;
-    label: string;
-    run: () => void;
-  }
   interface EditorState {
     treePath: string;
     entryPath: string;
@@ -1313,130 +1256,83 @@ function boot(data: TreeData): void {
     baseline: EditBaseline;
     loadedContent: string;
     saving: boolean;
+    onExternalChange: () => void;
   }
-  type MenuSection = MenuAction[];
-  const menuButton = (label: string, onPick: () => void): HTMLButtonElement => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.setAttribute("role", "menuitem");
-    button.textContent = label;
-    button.addEventListener("click", onPick);
-    return button;
-  };
-  const fillMenu = (menu: HTMLElement, sections: MenuSection[]): void => {
-    sections.forEach((section, index) => {
-      if (index > 0) menu.append(document.createElement("hr"));
-      for (const action of section) {
-        const button = menuButton(action.label, action.run);
-        button.dataset.action = action.id;
-        menu.append(button);
-      }
-    });
-  };
-  const menuHeight = (sections: MenuSection[]): number =>
-    8 + sections.reduce((sum, section) => sum + section.length * 30, 0) + Math.max(0, sections.length - 1) * 9;
-  const createActions = (parentEntryRel: string): MenuSection[] => [
-    [
-      {
-        id: "new-file",
-        label: "New file",
-        run: () => {
-          void createAt(parentEntryRel, "file");
-        },
-      },
-      {
-        id: "new-folder",
-        label: "New folder",
-        run: () => {
-          void createAt(parentEntryRel, "dir");
-        },
-      },
-    ],
+  const createActions = (parentEntryRel: string): TreeMenuSection[] => [
+    {
+      actions: [
+        { id: "new-file", label: "New file", run: () => void createAt(parentEntryRel, "file") },
+        { id: "new-folder", label: "New folder", run: () => void createAt(parentEntryRel, "dir") },
+      ],
+    },
   ];
-  const wireMenuKeys = (menu: HTMLElement, close: () => void): void => {
-    menu.addEventListener("keydown", (event) => {
-      const key = (event as KeyboardEvent).key;
-      if (key === "Escape") {
-        event.preventDefault();
-        close();
-        return;
-      }
-      if (key !== "ArrowDown" && key !== "ArrowUp") return;
-      const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")];
-      if (buttons.length === 0) return;
-      event.preventDefault();
-      const active = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const next = key === "ArrowDown" ? (active + 1) % buttons.length : (active - 1 + buttons.length) % buttons.length;
-      buttons[next]!.focus();
-    });
+  let activeRowMenu: { handle: OpenTreeMenuHandle; context: ContextMenuOpenContext; closed: boolean } | null = null;
+  const closeActiveRowMenu = (): void => {
+    const active = activeRowMenu;
+    if (active === null) return;
+    activeRowMenu = null;
+    active.closed = true;
+    active.handle.close();
   };
   function renderRowMenu(item: ContextMenuItem, context: ContextMenuOpenContext): HTMLElement {
-    const menu = document.createElement("div");
-    menu.className = "openx-tree-menu";
-    menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Row actions");
-    const parent = parentFor(item);
-    const closing = (run: () => void) => () => {
-      context.close();
-      run();
-    };
-    const sections: MenuSection[] = [];
-    if (item.kind === "file" && data.writable === true && editablePaths.has(item.path)) {
-      sections.push([
-        {
-          id: "edit",
-          label: "Edit",
-          run: () => {
-            context.close({ restoreFocus: false });
-            void startEditFromMenu(item.path);
-          },
-        },
-      ]);
+    if (activeRowMenu !== null) {
+      const previous = activeRowMenu;
+      activeRowMenu = null;
+      previous.closed = true;
+      previous.handle.close();
+      previous.context.close({ restoreFocus: false });
     }
-    sections.push(
-      [
+    const holder = document.createElement("div");
+    holder.dataset.fileTreeContextMenuRoot = "true";
+    const sections: TreeMenuSection[] = [];
+    if (item.kind === "file" && data.writable === true && editablePaths.has(item.path)) {
+      sections.push({
+        actions: [
+          {
+            id: "edit",
+            label: "Edit",
+            restoreFocus: false,
+            run: () => {
+              void startEditFromMenu(item.path);
+            },
+          },
+        ],
+      });
+    }
+    sections.push({
+      actions: [
         {
           id: "rename",
           label: "Rename",
+          restoreFocus: false,
           run: () => {
-            context.close({ restoreFocus: false });
             startRenaming(item.path);
           },
         },
-        {
-          id: "move-to",
-          label: "Move to…",
-          run: closing(() => {
-            void openMoveDialog(item);
-          }),
-        },
-        {
-          id: "duplicate",
-          label: "Duplicate",
-          run: closing(() => {
-            void duplicateAt(item.path);
-          }),
-        },
-        {
-          id: "delete",
-          label: "Delete",
-          run: closing(() => {
-            void deleteAt(item.path);
-          }),
-        },
+        { id: "move-to", label: "Move to…", run: () => void openMoveDialog(item) },
+        { id: "duplicate", label: "Duplicate", run: () => void duplicateAt(item.path) },
+        { id: "delete", label: "Delete", destructive: true, run: () => void deleteAt(item.path) },
       ],
-      ...createActions(parent).map((section) => section.map((action) => ({ ...action, run: closing(action.run) }))),
-    );
-    fillMenu(menu, sections);
-    wireMenuKeys(menu, () => context.close());
-    const rect = context.anchorRect;
-    const width = 164;
-    const height = menuHeight(sections);
-    const left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4));
-    const top = Math.max(4, Math.min(rect.bottom + 2, window.innerHeight - height - 4));
-    menu.style.left = left + "px";
-    menu.style.top = top + "px";
-    return menu;
+    });
+    sections.push(...createActions(parentFor(item)));
+    const entry: { handle: OpenTreeMenuHandle; context: ContextMenuOpenContext; closed: boolean } = {
+      handle: { close: () => {} },
+      context,
+      closed: false,
+    };
+    entry.handle = openTreeMenu({
+      sections,
+      anchor: { x: context.anchorRect.left, y: context.anchorRect.bottom + 2 },
+      label: "Row actions",
+      onClose: (action) => {
+        if (entry.closed) return;
+        entry.closed = true;
+        if (activeRowMenu === entry) activeRowMenu = null;
+        context.close({ restoreFocus: action?.restoreFocus !== false });
+      },
+    });
+    activeRowMenu = entry;
+    return holder;
   }
 
   let editor: EditorState | null = null;
@@ -1483,36 +1379,17 @@ function boot(data: TreeData): void {
     delete state.notice.dataset.kind;
   };
   const restoreTreeSelection = (): void => {
-    if (data.selected === null) return;
-    suppressSelection = true;
-    try {
-      for (const selected of model.getSelectedPaths()) {
-        if (selected !== data.selected) model.getItem(selected)?.deselect();
-      }
-      const item = model.getItem(data.selected);
-      if (item !== null && !item.isSelected()) item.select();
-    } finally {
-      suppressSelection = false;
-    }
+    if (data.selected !== null) selectOnly(data.selected);
   };
-  async function editRequest(entryPath: string, body: Record<string, unknown>): Promise<{ status: number; payload: EditPayload }> {
-    try {
-      const response = await fetch("/__write/" + data.entry, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ ...body, path: entryPath }),
-      });
-      let payload: EditPayload = {};
-      try {
-        payload = (await response.json()) as EditPayload;
-      } catch {
-        // a non-JSON answer becomes the generic message below
-      }
-      return { status: response.status, payload };
-    } catch {
-      return { status: 0, payload: { message: "Could not reach the daemon." } };
-    }
+  async function editRequest(
+    entryPath: string,
+    body: Record<string, unknown>,
+  ): Promise<{ status: number; payload: EditPayload }> {
+    const { status, payload } = await writeRequest<EditPayload>({ ...body, path: entryPath });
+    return {
+      status,
+      payload: status === 0 ? { message: "Could not reach the daemon." } : payload,
+    };
   }
   async function fetchEditable(
     entryPath: string,
@@ -1555,7 +1432,7 @@ function boot(data: TreeData): void {
     state.stateLabel.textContent = "Editing";
     state.textarea.focus();
   }
-  async function saveEditor(state: EditorState, overwrite = false): Promise<void> {
+  async function saveEditor(state: EditorState): Promise<void> {
     if (state.saving || editor !== state) return;
     state.saving = true;
     state.conflict.hidden = true;
@@ -1567,7 +1444,6 @@ function boot(data: TreeData): void {
         op: "edit-save",
         content,
         baseline: state.baseline,
-        ...(overwrite ? { overwrite: true } : {}),
       });
       if (editor !== state) return;
       if (status === 409) {
@@ -1591,6 +1467,19 @@ function boot(data: TreeData): void {
       if (editor === state) state.saving = false;
     }
   }
+  async function overwriteEditor(state: EditorState): Promise<void> {
+    const { status, payload } = await editRequest(state.entryPath, { op: "edit-load" });
+    if (editor !== state) return;
+    if (status === 200 && payload.ok === true && isEditBaseline(payload.baseline)) {
+      state.baseline = payload.baseline;
+      state.conflict.hidden = true;
+      state.conflictText.textContent = "";
+      await saveEditor(state);
+      return;
+    }
+    state.conflictText.textContent = payload.message || "Could not reload the file.";
+    state.conflict.hidden = false;
+  }
   async function startEdit(): Promise<void> {
     if (data.writable !== true || data.selected === null) return;
     if (editor !== null && editor.treePath === data.selected) {
@@ -1601,7 +1490,7 @@ function boot(data: TreeData): void {
       if (!(await confirmDiscard())) return;
     }
     const treePath = data.selected;
-    const entryPath = joinRel(pageDir, treePath);
+    const entryPath = servedPathForTree(treePath);
     clearPaneEditError();
     const loaded = await fetchEditable(entryPath);
     if (!loaded.ok) {
@@ -1662,6 +1551,10 @@ function boot(data: TreeData): void {
     else section.prepend(root);
     section.classList.add("pane-editor-open");
     if (editButton !== null) editButton.style.display = "none";
+    const onExternalChange = (): void => {
+      if (editor !== state) return;
+      showEditorMessage(state, "This file changed on disk.", "notice");
+    };
     const state: EditorState = {
       treePath,
       entryPath,
@@ -1677,12 +1570,10 @@ function boot(data: TreeData): void {
       baseline: loaded.baseline,
       loadedContent: loaded.content,
       saving: false,
+      onExternalChange,
     };
     editor = state;
-    setEditorHook(encodeRelPath(entryPath), () => {
-      if (editor !== state) return;
-      showEditorMessage(state, "This file changed on disk.", "notice");
-    });
+    setEditorHook(encodeRelPath(entryPath), onExternalChange);
     textarea.addEventListener("input", () => {
       stateLabel.textContent = isEditorDirty() ? "Editing · Unsaved changes" : "Editing";
     });
@@ -1709,7 +1600,7 @@ function boot(data: TreeData): void {
         confirmLabel: "Overwrite",
         cancelLabel: "Cancel",
       }).then((ok) => {
-        if (ok && editor === state) void saveEditor(state, true);
+        if (ok && editor === state) void overwriteEditor(state);
       });
     });
     textarea.focus();
@@ -1730,6 +1621,25 @@ function boot(data: TreeData): void {
     window.location.assign(urlFor(treePath));
   }
 
+  async function openTreeFileForEdit(treePath: string): Promise<void> {
+    if (data.writable !== true) return;
+    if (isEditorDirty()) {
+      if (!(await confirmDiscard())) return;
+    }
+    if (editor !== null) exitEditor(false);
+    data.selected = treePath;
+    history.replaceState(null, "", urlFor(treePath));
+    const refreshed = await refreshPaneFromUrl(urlFor(treePath));
+    if (!refreshed) updatePaneMeta(treePath);
+    await startEdit();
+  }
+  function finishPendingCreateEdit(target?: string): void {
+    const pending = pendingCreateEdit;
+    if (pending === null) return;
+    pendingCreateEdit = null;
+    void openTreeFileForEdit(target ?? pending);
+  }
+
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -1748,6 +1658,7 @@ function boot(data: TreeData): void {
               triggerMode: "both" as const,
               buttonVisibility: "always" as const,
               render: renderRowMenu,
+              onClose: closeActiveRowMenu,
             },
           },
           dragAndDrop: {
@@ -1775,6 +1686,7 @@ function boot(data: TreeData): void {
             canRename: (item) => {
               renameActive = true;
               renameQuery = activeQuery === "" ? null : activeQuery;
+              renameDraft = null;
               lastRenaming = { path: item.path, isFolder: item.isFolder };
               return true;
             },
@@ -1880,9 +1792,9 @@ function boot(data: TreeData): void {
       // collide with the row the model already holds.
       const page = (await response.json()) as ChildPage;
       const fullPaths = page.paths.map((path) => directory + path);
-      const missingPaths = fullPaths.filter((path) => !known.has(path));
+      const missingPaths = fullPaths.filter((path) => !knownTreePaths.has(path));
       const missing = new Set(missingPaths);
-      for (const path of fullPaths) known.add(path);
+      for (const path of fullPaths) knownTreePaths.add(path);
       for (const path of page.editable ?? []) editablePaths.add(directory + path);
       const missingUnloaded = page.unloadedDirectories
         .map((path) => directory + path)
@@ -1986,13 +1898,7 @@ function boot(data: TreeData): void {
     if (event.key !== "Escape") return;
     // Escape during a composition cancels the candidate, not the filter.
     if (event.isComposing || event.keyCode === 229) return;
-    // A dialog has its own Escape: it closes the sheet and hands focus back to
-    // the button that opened it, so stay out of the way. The path is read here
-    // because the dialog may already have closed by the time this bubble runs.
-    const inDialog = event.composedPath().some((node) => {
-      return (node as HTMLElement)?.getAttribute?.("data-slot") === "dialog-content";
-    });
-    if (inDialog) return;
+    if (inDialogPath(event) || dialogOpen()) return;
     // The editor owns Escape (and its textarea must keep focus while typing).
     if (editor !== null) return;
     const hasQuery = activeQuery !== "" || new URL(window.location.href).searchParams.has("q");
@@ -2049,48 +1955,12 @@ function boot(data: TreeData): void {
       event.preventDefault();
       void createAt(pageDir, action === "new-folder" ? "dir" : "file");
     });
-    let blankMenu: HTMLElement | null = null;
-    const closeBlankMenu = (): void => {
-      if (blankMenu === null) return;
-      const menu = blankMenu;
-      blankMenu = null;
-      menu.remove();
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
-    const outside = (event: Event): void => {
-      if (blankMenu !== null && event.composedPath().includes(blankMenu)) return;
-      closeBlankMenu();
-    };
-    const onKey = (event: Event): void => {
-      if ((event as KeyboardEvent).key !== "Escape") return;
-      event.preventDefault();
-      closeBlankMenu();
-    };
     const openBlankMenu = (x: number, y: number, parent: string): void => {
-      closeBlankMenu();
-      const menu = document.createElement("div");
-      menu.className = "tree-menu";
-      menu.setAttribute("role", "menu");
-      menu.setAttribute("aria-label", "Create in this folder");
-      const sections: MenuSection[] = createActions(parent).map((section) =>
-        section.map((action) => ({
-          ...action,
-          run: () => {
-            closeBlankMenu();
-            action.run();
-          },
-        })),
-      );
-      fillMenu(menu, sections);
-      menu.style.left = Math.max(4, Math.min(x, window.innerWidth - 164)) + "px";
-      menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menuHeight(sections))) + "px";
-      wireMenuKeys(menu, closeBlankMenu);
-      document.body.appendChild(menu);
-      blankMenu = menu;
-      document.addEventListener("pointerdown", outside, true);
-      document.addEventListener("keydown", onKey, true);
-      menu.querySelector<HTMLButtonElement>("button")?.focus();
+      openTreeMenu({
+        sections: createActions(parent),
+        anchor: { x, y },
+        label: "Create in this folder",
+      });
     };
     const showBlankMenu = (event: Event): void => {
       const target = event.target as HTMLElement | null;
@@ -2127,6 +1997,17 @@ function boot(data: TreeData): void {
       true,
     );
 
+    host.shadowRoot?.addEventListener(
+      "input",
+      (event) => {
+        const target = event.composedPath()[0] as HTMLInputElement | undefined;
+        if (target?.hasAttribute?.("data-item-rename-input") === true) {
+          renameDraft = target.value;
+        }
+      },
+      true,
+    );
+
     // Escape cancels inline rename without a rename callback; release the
     // selection guard once the library has handled the key.
     host.shadowRoot?.addEventListener(
@@ -2137,6 +2018,7 @@ function boot(data: TreeData): void {
         if (target?.hasAttribute?.("data-item-rename-input") === true) {
           queueMicrotask(() => {
             renameActive = false;
+            finishPendingCreateEdit();
           });
         }
       },
@@ -2159,7 +2041,7 @@ function boot(data: TreeData): void {
         );
       });
       if (typing) return;
-      if (document.querySelector('[data-slot="dialog-content"]') !== null) return;
+      if (inDialogPath(event) || dialogOpen()) return;
       const fromEvent = rowPath(event);
       const focused = model.getFocusedPath();
       const active = document.activeElement;
@@ -2192,8 +2074,14 @@ function boot(data: TreeData): void {
         );
       });
       if (typing) return;
-      if (document.querySelector('[data-slot="dialog-content"]') !== null) return;
-      const target = model.getFocusedPath() ?? data.selected ?? model.getSelectedPaths()[0] ?? undefined;
+      if (inDialogPath(event) || dialogOpen()) return;
+      const active = document.activeElement;
+      const inTree =
+        event.composedPath().includes(host) ||
+        active === host ||
+        (host.shadowRoot?.activeElement ?? null) !== null;
+      if (!inTree) return;
+      const target = model.getFocusedPath() ?? model.getSelectedPaths()[0] ?? undefined;
       if (target === undefined) return;
       if (startRenaming(target)) event.preventDefault();
     });

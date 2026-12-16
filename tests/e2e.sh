@@ -2527,6 +2527,7 @@ req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_dir_url" >"$tmp
 grep -q 'data-action="new-file"' "$tmp/w-page.html" && pass "write: writable page renders New file" || bad "write: writable page renders New file"
 grep -q 'data-action="new-folder"' "$tmp/w-page.html" && pass "write: writable page renders New folder" || bad "write: writable page renders New folder"
 grep -q '"writable":true' "$tmp/w-page.html" && pass "write: writable page carries the write hook" || bad "write: writable page carries the write hook"
+grep -q 'data-slot="toolbar"' "$tmp/w-page.html" && grep -q 'data-slot="toolbar-button"' "$tmp/w-page.html" && pass "write: writable page renders the toolbar through ui-sdk" || bad "write: writable page renders the toolbar through ui-sdk"
 w_api="http://127.0.0.1:$w_port/__write/$w_dir_id"
 
 w_code=$(req -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
@@ -2861,10 +2862,15 @@ w_code=$(req -o "$tmp/w-edit-save.out" -w '%{http_code}' -b "$w_jar" -H 'Content
 printf 'external change' >"$tmp/work/wdir/edit-target.txt"
 w_stale_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"clobber","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
 w_code=$(req -o "$tmp/w-edit-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_stale_payload" "$w_api")
-[ "$w_code" = "409" ] && grep -q '"error":"conflict"' "$tmp/w-edit-conflict.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: a stale baseline conflicts without writing" || bad "edit api: a stale baseline conflicts without writing" "$w_code $(cat "$tmp/w-edit-conflict.out")"
+[ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-conflict.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: a stale baseline conflicts without writing" || bad "edit api: a stale baseline conflicts without writing" "$w_code $(cat "$tmp/w-edit-conflict.out")"
 w_over_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","overwrite":true,"baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
 w_code=$(req -o "$tmp/w-edit-overwrite.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_over_payload" "$w_api")
-[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: overwrite replaces an externally changed file" || bad "edit api: overwrite replaces an externally changed file" "$w_code $(cat "$tmp/w-edit-overwrite.out")"
+[ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-overwrite.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: overwrite never bypasses the baseline check" || bad "edit api: overwrite never bypasses the baseline check" "$w_code $(cat "$tmp/w-edit-overwrite.out")"
+w_code=$(req -o "$tmp/w-edit-latest.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
+w_latest_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-latest.out")
+w_retry_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","baseline":'; printf '%s' "$w_latest_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-retry.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_retry_payload" "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: overwrite retries with a fresh baseline" || bad "edit api: overwrite retries with a fresh baseline" "$w_code $(cat "$tmp/w-edit-retry.out")"
 
 w_code=$(req -o "$tmp/w-edit-binary.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-binary.bin"}' "$w_api")
 [ "$w_code" = "415" ] && grep -q '"error":"not-editable"' "$tmp/w-edit-binary.out" && pass "edit api: binary files are refused as not editable" || bad "edit api: binary files are refused as not editable" "$w_code $(cat "$tmp/w-edit-binary.out")"
@@ -2946,6 +2952,17 @@ w_rw_url=$(w_reg wro 2>/dev/null)
 w_rw_id=$(id_of "$w_rw_url")
 w_rw_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_rw_id" '$1 == want {print $7}')
 [ "$w_rw_col" = "0" ] && pass "write: close and re-register restores writability" || bad "write: close and re-register restores writability" "col=$w_rw_col"
+
+# --disable-write on a subpath inside an existing directory entry folds into
+# that container and marks the whole entry read-only (entry-level semantics).
+mkdir -p "$tmp/work/wdir/cont-inner"
+w_cont_url=$(w_reg --disable-write wdir/cont-inner 2>"$tmp/w-cont.err")
+w_cont_id=$(id_of "$w_cont_url")
+[ "$w_cont_id" = "$w_dir_id" ] && pass "write: --disable-write subpath folds into the container entry" || bad "write: --disable-write subpath folds into the container entry" "id=$w_cont_id want=$w_dir_id $(cat "$tmp/w-cont.err")"
+w_cont_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dir_id" '$1 == want {print $7}')
+[ "$w_cont_col" = "1" ] && pass "write: --disable-write subpath marks the container read-only" || bad "write: --disable-write subpath marks the container read-only" "col=$w_cont_col"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "403" ] && pass "write api: --disable-write subpath refuses writes on the container" || bad "write api: --disable-write subpath refuses writes on the container" "got $w_code"
 
 # --disable-write outside the registration command is a usage error.
 w_cli status --disable-write >/dev/null 2>"$tmp/w-usage-flag.err"

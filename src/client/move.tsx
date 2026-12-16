@@ -1,7 +1,3 @@
-// The Move to… dialog: the reader types a folder path relative to the served
-// root and picks from folders that exist on disk. ui-sdk owns the modal, focus,
-// Escape and returning focus; the client tree checks the server's answer.
-
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   createDialogController,
@@ -14,23 +10,19 @@ import {
 } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
+import { movePathProblem } from "./directory-helpers.ts";
 
 export interface MoveAsk {
-  /** The directory entry the write route is addressed by. */
   entry: string;
-  /** The item's path relative to the entry root. */
   source: string;
-  /** The item's basename. */
   name: string;
   isFolder: boolean;
-  /** The folder the item is in now, relative to the entry root. */
   currentParent: string;
 }
 
 const move = createDialogController<MoveAsk, string>();
 let opener: HTMLElement | null = null;
 
-/** Ask for a destination folder and resolve its entry-relative path, or null when cancelled. */
 export async function askMove(ask: MoveAsk): Promise<string | null> {
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const result = await move.open({ payload: ask });
@@ -47,23 +39,6 @@ export async function askMove(ask: MoveAsk): Promise<string | null> {
 interface DirAnswer {
   directories?: unknown;
   valid?: unknown;
-}
-
-function localProblem(raw: string, ask: MoveAsk): string {
-  if (raw === "") return "";
-  if (raw.startsWith("/") || raw.includes("\\") || raw.includes("\u0000")) {
-    return "Paths must be relative to the root.";
-  }
-  const trimmed = raw.replace(/\/+$/, "");
-  if (trimmed === "") return "Paths must be relative to the root.";
-  const parts = trimmed.split("/");
-  if (parts.some((part) => part === "" || part === "." || part === "..")) {
-    return "Paths must not contain . or .. segments.";
-  }
-  if (ask.isFolder && (trimmed === ask.source || trimmed.startsWith(ask.source + "/"))) {
-    return "A folder cannot be moved into itself.";
-  }
-  return "";
 }
 
 function MoveForm({ ask }: { ask: MoveAsk }) {
@@ -105,7 +80,7 @@ function MoveForm({ ask }: { ask: MoveAsk }) {
   }, [ask.entry, value]);
 
   const target = value.replace(/\/+$/, "");
-  const problem = localProblem(value, ask);
+  const problem = movePathProblem(value, ask);
   const sameFolder = problem === "" && target === ask.currentParent;
   const error = problem !== "" ? problem : checked && !valid ? "Choose an existing folder." : sameFolder ? "The item is already in that folder." : "";
   const canMove = checked && valid && problem === "" && !sameFolder && !busy;

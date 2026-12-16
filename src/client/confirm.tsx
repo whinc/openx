@@ -1,6 +1,3 @@
-// One shared confirmation dialog for tree actions. The controller is invoked
-// from the vanilla tree client; ui-sdk owns focus, Escape and the answer.
-
 import {
   AlertDialog,
   AlertDialogBackdrop,

@@ -97,16 +97,6 @@ export function treeSurface(): {
  */
 export function writeTreeCSS(): string {
   return (
-    '.openx-tree-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column;' +
-    ' min-width: 150px; padding: 4px; border: 1px solid var(--line-strong, #d4d4d4);' +
-    ' border-radius: 6px; background: var(--card, #fff); color: var(--text, #171717);' +
-    ' box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45); font: inherit; }' +
-    '.openx-tree-menu button { display: block; width: 100%; padding: 6px 10px; border: 0;' +
-    ' border-radius: 4px; background: none; color: inherit; text-align: left; font: inherit;' +
-    ' cursor: pointer; }' +
-    '.openx-tree-menu button:hover, .openx-tree-menu button:focus-visible {' +
-    ' background: var(--hover, #eef1f4); outline: none; }' +
-    '.openx-tree-menu hr { border: 0; border-top: 1px solid var(--line, #e5e5e5); margin: 4px 2px; }' +
     '[data-item-drag-target="true"] { outline: 2px solid var(--focus, #a3a3a3); outline-offset: -2px; }' +
     '[role="treeitem"][draggable="true"] { cursor: grab; }'
   );
