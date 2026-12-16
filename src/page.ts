@@ -318,13 +318,22 @@ nav.crumbs .fold:hover, nav.crumbs .help:hover { color: var(--text); }
 nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
   color: var(--muted); cursor: pointer; font: inherit; }
 /* ui-sdk's Dialog ships no styles: the backdrop and the sheet are placed here */
-[data-slot="dialog-backdrop"] { position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
-[data-slot="dialog-content"].help-sheet { position: fixed; inset: 50% auto auto 50%; z-index: 21;
+[data-slot="dialog-backdrop"], [data-slot="alert-dialog-backdrop"] {
+  position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
+[data-slot="dialog-content"].help-sheet,
+[data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
   border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
   background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
   box-shadow: var(--shadow-sheet); }
-[data-slot="dialog-content"].help-sheet:focus { outline: none; }
+[data-slot="dialog-content"].help-sheet:focus,
+[data-slot="alert-dialog-content"].confirm-dialog:focus { outline: none; }
+.confirm-dialog [data-slot="alert-dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
+.confirm-dialog [data-slot="alert-dialog-description"] { margin: 0 0 16px; color: var(--muted); }
+.confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
+.confirm-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--text); cursor: pointer; }
+.confirm-dialog button[data-variant="solid"] { background: var(--text); border-color: var(--text); color: var(--card); }
 .help-sheet [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
 .help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
@@ -367,6 +376,7 @@ aside.tree p.tree-write-status[hidden] { display: none; }
 .tree-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 4px;
   background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .tree-menu button:hover, .tree-menu button:focus-visible { background: var(--hover); outline: none; }
+.tree-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
   color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
 /* finding nothing is not a warning: yellow is kept for what the disk did */

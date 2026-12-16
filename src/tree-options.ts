@@ -105,6 +105,7 @@ export function writeTreeCSS(): string {
     ' border-radius: 4px; background: none; color: inherit; text-align: left; font: inherit;' +
     ' cursor: pointer; }' +
     '.openx-tree-menu button:hover, .openx-tree-menu button:focus-visible {' +
-    ' background: var(--hover, #eef1f4); outline: none; }'
+    ' background: var(--hover, #eef1f4); outline: none; }' +
+    '.openx-tree-menu hr { border: 0; border-top: 1px solid var(--line, #e5e5e5); margin: 4px 2px; }'
   );
 }

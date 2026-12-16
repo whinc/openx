@@ -257,6 +257,8 @@ describe("directoryPage", () => {
     expect(html).not.toContain("__write");
     expect(html).not.toContain('"writable"');
     expect(html).not.toContain("__openxOwnChanges");
+    expect(html).not.toContain("Row actions");
+    expect(html).not.toContain("Rename");
     expect(treeData(html)).not.toHaveProperty("writable");
   });
 

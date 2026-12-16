@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { ConfirmHost } from "../client/confirm.tsx";
 import { HelpSheet } from "../client/help.tsx";
 
 export interface Crumb {
@@ -153,6 +154,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
           </p>
         </CollapsiblePanel>
       </Collapsible>
+      {writable ? <ConfirmHost /> : null}
       <HelpSheet />
     </aside>
   );
