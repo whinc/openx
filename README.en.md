@@ -65,6 +65,7 @@ openx docs/ chart.png      # one URL per path, in argument order; only the first
 openx --lan report.md      # print the LAN address a phone can open
 openx --no-open report.md  # print the URL only
 openx --idle 0 report.md   # keep the daemon up for a long read
+openx --disable-write docs/ # register the path read-only even when write mode is on
 openx examples/            # the repository's samples, one file per supported type
 ```
 
@@ -89,14 +90,16 @@ The optional TOML config file lives at `~/.openx/config.toml`; when it is absent
 ```toml
 idle = 600
 theme = "auto"
+write = false
 ```
 
 | Key | Description | Default |
 | --- | --- | --- |
 | `idle` | Seconds without activity before the daemon exits and retires its links; `0` disables idle exit | `600` |
 | `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
+| `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
 
-`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default.
+`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config file at start-up, so run `openx restart` after editing it.
 
 ## Worth knowing
 
@@ -104,6 +107,8 @@ One background daemon serves every path on the fixed port 8087, and it exits aft
 minutes by default, which retires the links handed out so far; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to keep one alive.
 A link carries a token, so it can go to someone on the same network, not somewhere public.
 `openx ~/notes/x.md` is served through `~/notes`, so do not open a directory that holds keys.
+
+Write mode is off by default: a directory entry becomes writable only after `write = true` is in the config and the daemon has been restarted. Mark one entry read-only with `openx --disable-write <path>`; the marker survives restart, plain `openx <path>` keeps it, and restoring writes means `openx close <id>` then registering again. File entries are always read-only. Writes stay inside the registered directory root: source, destination and parent directories are checked with realpath, symlinks are not followed, edits replace through a same-directory temp file and rename, and deletes move to the system trash. A writable daemon bound to a non-loopback address prints a start-up warning on stderr: anyone on the network can modify files over plaintext HTTP, and a same-origin served HTML page shares the origin token and can call the write endpoints — the reason write mode must be opted into.
 
 To host a real site, or to get HTTPS or cache headers, use `caddy` or `nginx`. openx only turns
 one local file into a link you can open.

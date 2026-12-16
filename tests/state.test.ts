@@ -7,6 +7,7 @@ import {
   readPersistedState,
   removePersistedState,
   stateFileFor,
+  toPersistedEntry,
   writePersistedState,
   type PersistedState,
 } from "../src/state.ts";
@@ -41,6 +42,7 @@ function sample(over: Partial<PersistedState> = {}): PersistedState {
         reused: [],
         registeredAt: "2026-01-01T00:00:00.000Z",
         counter: 3,
+        readOnly: false,
       },
     ],
     ...over,
@@ -121,6 +123,31 @@ describe("readPersistedState", () => {
     expect(state?.entries[0]!.id).toBe("abcd1234");
     expect(state?.entries[0]!.reused).toEqual(["/tmp/b"]);
     expect(state?.entries[0]!.counter).toBe(0);
+    expect(state?.entries[0]!.readOnly).toBe(false);
+  });
+
+  test("a read-only entry keeps its flag across a saved-state round trip", () => {
+    const file = join(temp(), "state.json");
+    const base = sample();
+    const state: PersistedState = {
+      ...base,
+      entries: [{ ...base.entries[0]!, readOnly: true }],
+    };
+    writePersistedState(file, state);
+    expect(readPersistedState(file)?.entries[0]!.readOnly).toBe(true);
+  });
+});
+
+describe("toPersistedEntry", () => {
+  test("carries the read-only flag and defaults absent flags to false", () => {
+    const base = {
+      id: "abcd1234",
+      path: "/tmp/dir",
+      root: "/tmp/dir",
+      kind: "dir" as const,
+    };
+    expect(toPersistedEntry({ ...base, readOnly: true }).readOnly).toBe(true);
+    expect(toPersistedEntry(base).readOnly).toBe(false);
   });
 });
 

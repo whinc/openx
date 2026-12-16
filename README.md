@@ -57,6 +57,7 @@ openx docs/ chart.png      # 每个路径一条 URL，按参数顺序，浏览�
 openx --lan report.md      # 打印局域网地址，手机扫过去的链接就能看
 openx --no-open report.md  # 只打印 URL，不打开浏览器
 openx --idle 0 report.md   # 守护进程不自动退出，适合长时间阅读
+openx --disable-write docs/ # 登记为只读条目，即使开启写模式也不能改
 openx examples/            # 仓库自带的样例，每种支持的类型各一个文件
 ```
 
@@ -81,18 +82,22 @@ stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到
 ```toml
 idle = 600
 theme = "auto"
+write = false
 ```
 
 | 配置项 | 描述 | 默认值 |
 | --- | --- | --- |
 | `idle` | 守护进程无活动多少秒后退出，之前的链接随之失效；`0` 表示不自动退出 | `600` |
 | `theme` | 页面默认主题：`light` 亮色、`dark` 深色、`auto` 跟随系统 | `auto` |
+| `write` | 是否允许在目录页里修改文件（重命名、移动、删除、新建、复制、编辑）；默认只读，开启前请读下面的写风险 | `false` |
 
-命令行 `--idle` 和 `OPENX_IDLE` 优先于配置文件；配置值非法时会在 stderr 提示并回退默认值。
+命令行 `--idle` 和 `OPENX_IDLE` 优先于配置文件；配置值非法时会在 stderr 提示并回退默认值。配置文件在守护进程启动时读取，改完执行 `openx restart` 生效。
 
 ## 要知道的
 
 所有路径共用一个后台守护进程，端口固定 8087；默认空闲 10 分钟没有活动就退出，之前发出去的链接随之失效，可在 `~/.openx/config.toml` 调整 `idle`，或临时用 `--idle 0`。链接里带 token，可以发给同一网络里的人，别发到公开的地方。`openx ~/notes/x.md` 是经由 `~/notes` 提供的，所以别拿它打开放着密钥的目录。
+
+写模式默认关闭：只有把 `write = true` 写进配置并 `openx restart` 后，目录条目才可写；单个条目可用 `openx --disable-write <path>` 保持只读，重启后仍然保留，重跑普通 `openx <path>` 不会解除标记（需先 `openx close <id>` 再重新登记）。文件条目始终只读。写操作严格限制在所登记目录根内：源、目标和父目录都经 realpath 校验，不跟随符号链接，编辑用同目录临时文件原子替换，删除移到系统废纸篓。写模式开启时，绑定非 loopback 地址会在启动时向 stderr 打印警告：明文网络上的任何人都能改文件；并且同源打开的 HTML 页面共享 origin 的 token，可以调用写接口——这正是写模式必须明确开启的原因。
 
 要托管真正的站点、要 HTTPS 或缓存头，用 `caddy`、`nginx`。openx 只负责把本机的一个文件变成一条能打开的链接。
 

@@ -31,10 +31,33 @@ describe("config", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("idle and theme are read from the TOML file", () => {
-    writeConfig('idle = 120\ntheme = "dark"\n');
+  test("write mode is off by default", () => {
     const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
-    expect(config).toEqual({ idle: 120, theme: "dark" });
+    expect(config.write).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+
+  test("idle, theme and write are read from the TOML file", () => {
+    writeConfig('idle = 120\ntheme = "dark"\nwrite = true\n');
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config).toEqual({ idle: 120, theme: "dark", write: true });
+    expect(warnings).toEqual([]);
+  });
+
+  test("a non-boolean write value is ignored with a warning and stays read-only", () => {
+    for (const raw of ['write = "true"', "write = 1", "write = [true]"]) {
+      writeConfig(raw + "\n");
+      const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+      expect(config.write).toBe(false);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("write");
+    }
+  });
+
+  test("write = false is accepted explicitly", () => {
+    writeConfig("write = false\n");
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.write).toBe(false);
     expect(warnings).toEqual([]);
   });
 
