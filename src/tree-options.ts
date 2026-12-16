@@ -106,6 +106,8 @@ export function writeTreeCSS(): string {
     ' cursor: pointer; }' +
     '.openx-tree-menu button:hover, .openx-tree-menu button:focus-visible {' +
     ' background: var(--hover, #eef1f4); outline: none; }' +
-    '.openx-tree-menu hr { border: 0; border-top: 1px solid var(--line, #e5e5e5); margin: 4px 2px; }'
+    '.openx-tree-menu hr { border: 0; border-top: 1px solid var(--line, #e5e5e5); margin: 4px 2px; }' +
+    '[data-item-drag-target="true"] { outline: 2px solid var(--focus, #a3a3a3); outline-offset: -2px; }' +
+    '[role="treeitem"][draggable="true"] { cursor: grab; }'
   );
 }

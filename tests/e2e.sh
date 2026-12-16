@@ -2467,6 +2467,13 @@ w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 
 w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"file.txt","name":"renamed.txt"}' "$w_ro_api")
 [ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses rename with 403" || bad "write: read-only mode refuses rename with 403" "got $w_ro_code"
 [ -f "$tmp/work/wdir/file.txt" ] && [ ! -e "$tmp/work/wdir/renamed.txt" ] && pass "write: read-only rename changes nothing" || bad "write: read-only rename changes nothing"
+printf 'stay\n' >"$tmp/work/wdir/stay.txt"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"stay.txt","to":""}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses move with 403" || bad "write: read-only mode refuses move with 403" "got $w_ro_code"
+[ -f "$tmp/work/wdir/stay.txt" ] && pass "write: read-only move changes nothing" || bad "write: read-only move changes nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" "http://127.0.0.1:$w_ro_port/__dirs/$w_ro_id?q=")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses directory completion with 403" || bad "write: read-only mode refuses directory completion with 403" "got $w_ro_code"
+rm -f "$tmp/work/wdir/stay.txt"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2602,6 +2609,69 @@ printf 'outside file\n' >"$tmp/work/outside-w/inside-escape.txt"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"escape/inside-escape.txt","name":"moved.txt"}' "$w_api")
 [ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/inside-escape.txt" ] && [ ! -e "$tmp/work/outside-w/moved.txt" ] && pass "write api: a symlinked parent is refused for rename" || bad "write api: a symlinked parent is refused for rename" "got $w_code"
 
+# move: relative paths only, existing real folders only, conflicts follow rename.
+mkdir -p "$tmp/work/wdir/move-dest/deep" "$tmp/work/wdir/move-folder/inner"
+printf 'move me\n' >"$tmp/work/wdir/move-src.txt"
+printf 'nested\n' >"$tmp/work/wdir/move-folder/inner/x.txt"
+ln -s "$tmp/work/outside-w" "$tmp/work/wdir/move-link-dir"
+ln -s "$tmp/work/outside-w/target.txt" "$tmp/work/wdir/move-link-entry"
+w_code=$(req -o "$tmp/w-move-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-src.txt","to":"move-dest/deep"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-dest/deep/move-src.txt"' "$tmp/w-move-file.out" && pass "write api: move moves a file into a folder" || bad "write api: move moves a file into a folder" "$w_code $(cat "$tmp/w-move-file.out")"
+[ "$(cat "$tmp/work/wdir/move-dest/deep/move-src.txt" 2>/dev/null)" = "move me" ] && [ ! -e "$tmp/work/wdir/move-src.txt" ] && pass "write api: move preserves the file and removes the old path" || bad "write api: move preserves the file and removes the old path"
+w_code=$(req -o "$tmp/w-move-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-folder","to":"move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-dest/move-folder"' "$tmp/w-move-dir.out" && pass "write api: move moves a folder with its subtree" || bad "write api: move moves a folder with its subtree" "$w_code $(cat "$tmp/w-move-dir.out")"
+[ "$(cat "$tmp/work/wdir/move-dest/move-folder/inner/x.txt" 2>/dev/null)" = "nested" ] && [ ! -e "$tmp/work/wdir/move-folder" ] && pass "write api: folder move keeps its contents" || bad "write api: folder move keeps its contents"
+w_code=$(req -o "$tmp/w-move-back.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/move-folder","to":""}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-folder"' "$tmp/w-move-back.out" && pass "write api: move back to the root" || bad "write api: move back to the root" "$w_code $(cat "$tmp/w-move-back.out")"
+[ -f "$tmp/work/wdir/move-folder/inner/x.txt" ] && [ ! -e "$tmp/work/wdir/move-dest/move-folder" ] && pass "write api: moving to the root keeps the folder" || bad "write api: moving to the root keeps the folder"
+
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"absent-move.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing move source is 404" || bad "write api: a missing move source is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"missing-dest"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing move target is 404" || bad "write api: a missing move target is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"file.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a file move target is 400" || bad "write api: a file move target is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"move-link-dir"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a symlink move target is refused" || bad "write api: a symlink move target is refused" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"../outside"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a move target traversal is 400" || bad "write api: a move target traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"../outside/target.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute or traversing move source is 400" || bad "write api: an absolute or traversing move source is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-folder","to":"move-folder/inner"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/wdir/move-folder/inner/x.txt" ] && pass "write api: a folder cannot move into its own subtree" || bad "write api: a folder cannot move into its own subtree" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"escape/inside-escape.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/inside-escape.txt" ] && pass "write api: a symlinked parent is refused for move" || bad "write api: a symlinked parent is refused for move" "got $w_code"
+
+mkdir -p "$tmp/work/wdir/mc-dest"
+printf 'source\n' >"$tmp/work/wdir/mc-src.txt"
+printf 'existing\n' >"$tmp/work/wdir/mc-dest/mc-src.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"mc-src.txt","to":"mc-dest"}' "$w_api")
+[ "$w_code" = "409" ] && [ "$(cat "$tmp/work/wdir/mc-src.txt")" = "source" ] && [ "$(cat "$tmp/work/wdir/mc-dest/mc-src.txt")" = "existing" ] && pass "write api: a move conflict is 409 and changes nothing" || bad "write api: a move conflict is 409 and changes nothing" "got $w_code"
+w_code=$(req -o "$tmp/w-move-replace.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"mc-src.txt","to":"mc-dest","replace":true}' "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/mc-dest/mc-src.txt")" = "source" ] && [ ! -e "$tmp/work/wdir/mc-src.txt" ] && pass "write api: a single file move replaces with replace=true" || bad "write api: a single file move replaces with replace=true" "$w_code"
+mkdir -p "$tmp/work/wdir/md-src" "$tmp/work/wdir/md-dest/md-src"
+printf 'L\n' >"$tmp/work/wdir/md-src/l.txt"
+printf 'R\n' >"$tmp/work/wdir/md-dest/md-src/r.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"md-src","to":"md-dest","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && [ "$(cat "$tmp/work/wdir/md-src/l.txt")" = "L" ] && [ "$(cat "$tmp/work/wdir/md-dest/md-src/r.txt")" = "R" ] && pass "write api: a folder move conflict stays 409 even with replace" || bad "write api: a folder move conflict stays 409 even with replace" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-link-entry","to":"mc-dest"}' "$w_api")
+[ "$w_code" = "200" ] && [ -L "$tmp/work/wdir/mc-dest/move-link-entry" ] && [ ! -e "$tmp/work/wdir/move-link-entry" ] && [ "$(cat "$tmp/work/outside-w/target.txt")" = "outside target" ] && pass "write api: a symlink entry itself can be moved" || bad "write api: a symlink entry itself can be moved" "got $w_code"
+
+# Directory completion: only existing real folders under a writable entry.
+w_dirs="http://127.0.0.1:$w_port/__dirs/$w_dir_id"
+w_code=$(code "$w_dirs?q=move")
+[ "$w_code" = "403" ] && pass "write api: directory completion needs auth" || bad "write api: directory completion needs auth" "got $w_code"
+w_code=$(req -o "$tmp/w-dirs.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-de")
+[ "$w_code" = "200" ] && grep -q '"directories":\["move-dest","move-dest/deep"\]' "$tmp/w-dirs.out" && grep -q '"valid":false' "$tmp/w-dirs.out" && pass "write api: directory completion lists matching real folders" || bad "write api: directory completion lists matching real folders" "$w_code $(cat "$tmp/w-dirs.out")"
+w_code=$(req -o "$tmp/w-dirs-valid.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-dest")
+[ "$w_code" = "200" ] && grep -q '"valid":true' "$tmp/w-dirs-valid.out" && pass "write api: directory completion marks an existing folder valid" || bad "write api: directory completion marks an existing folder valid" "$w_code $(cat "$tmp/w-dirs-valid.out")"
+w_code=$(req -o "$tmp/w-dirs-link.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-link")
+[ "$w_code" = "200" ] && grep -q '"directories":\[\]' "$tmp/w-dirs-link.out" && grep -q '"valid":false' "$tmp/w-dirs-link.out" && pass "write api: directory completion never offers symlinks" || bad "write api: directory completion never offers symlinks" "$w_code $(cat "$tmp/w-dirs-link.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: move before the SSE check succeeds" || bad "write api: move before the SSE check succeeds" "got $w_code"
+req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=move-dest/move-src.txt" >"$tmp/w-moved-url.html"
+grep -q '"selected":"move-dest/move-src.txt"' "$tmp/w-moved-url.html" && grep -q 'id="pane-title" title="move-dest/move-src.txt"' "$tmp/w-moved-url.html" && pass "write api: the moved path opens through ?file= on the page" || bad "write api: the moved path opens through ?file= on the page" "$(grep -o '"selected":"[^"]*"' "$tmp/w-moved-url.html" | head -1)"
+
 # A rename raises one change frame for the new path, for other tabs to notice.
 printf 'sse\n' >"$tmp/work/wdir/sse-old.txt"
 sleep 0.4
@@ -2619,6 +2689,13 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"
 i=0
 while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 grep -q '"path":"sse-new.txt"' "$w_sse" && pass "write api: a rename raises a change for the new path" || bad "write api: a rename raises a change for the new path" "$(cat "$w_sse")"
+printf 'sse move\n' >"$tmp/work/wdir/sse-move.txt"
+mkdir -p "$tmp/work/wdir/sse-move-dest"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"sse-move.txt","to":"sse-move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: move raises a change frame" || bad "write api: move raises a change frame" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-move-dest/sse-move.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-move-dest/sse-move.txt"' "$w_sse" && pass "write api: a move raises a change for the new path" || bad "write api: a move raises a change for the new path" "$(cat "$w_sse")"
 kill "$w_sse_pid" 2>/dev/null || true
 
 # A file entry is always read-only, even in write mode.
@@ -2628,6 +2705,10 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create"
 [ "$w_code" = "403" ] && pass "write api: a file entry is 403 even in write mode" || bad "write api: a file entry is 403 even in write mode" "got $w_code"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"notes.txt","name":"renamed.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
 [ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses rename with 403" || bad "write api: a file entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"notes.txt","to":""}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses move with 403" || bad "write api: a file entry refuses move with 403" "got $w_code"
+w_code=$(code -b "$w_jar" "http://127.0.0.1:$w_port/__dirs/$w_file_id?q=")
+[ "$w_code" = "403" ] && pass "write api: a file entry refuses directory completion with 403" || bad "write api: a file entry refuses directory completion with 403" "got $w_code"
 req -L -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_file_url" >"$tmp/w-file-page.html"
 grep -q 'data-action="new-file"' "$tmp/w-file-page.html" && bad "write: a file entry page renders no write controls" || pass "write: a file entry page renders no write controls"
 w_ls=$(w_cli ls 2>/dev/null)
@@ -2647,6 +2728,10 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create"
 [ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"one.txt","name":"two.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
 [ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && [ ! -e "$tmp/work/wro/two.txt" ] && pass "write api: a --disable-write entry refuses rename with 403" || bad "write api: a --disable-write entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"one.txt","to":""}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && pass "write api: a --disable-write entry refuses move with 403" || bad "write api: a --disable-write entry refuses move with 403" "got $w_code"
+w_code=$(code -b "$w_jar" "http://127.0.0.1:$w_port/__dirs/$w_dis_id?q=")
+[ "$w_code" = "403" ] && pass "write api: a --disable-write entry refuses directory completion with 403" || bad "write api: a --disable-write entry refuses directory completion with 403" "got $w_code"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

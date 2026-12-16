@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEntry, FsError, fsStatusFor, renameEntry } from "../src/fs-ops.ts";
+import { completeDirectories, createEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "../src/fs-ops.ts";
 
 let base = "";
 let root = "";
@@ -272,5 +272,183 @@ describe("renameEntry", () => {
 
   test("a root path cannot be renamed", () => {
     expect(kindOf(() => renameEntry(root, { path: "", name: "new" }))).toBe("invalid-path");
+  });
+});
+
+describe("moveEntry", () => {
+  test("moves a file to a nested folder, preserving its content and permissions", () => {
+    writeFileSync(join(root, "file.txt"), "keep me");
+    chmodSync(join(root, "file.txt"), 0o640);
+    mkdirSync(join(root, "notes", "deep"), { recursive: true });
+
+    const result = moveEntry(root, { path: "file.txt", to: "notes/deep" });
+
+    expect(result).toEqual({ path: "notes/deep/file.txt", name: "file.txt", kind: "file" });
+    expect(readFileSync(join(root, "notes", "deep", "file.txt"), "utf8")).toBe("keep me");
+    expect(statSync(join(root, "notes", "deep", "file.txt")).mode & 0o777).toBe(0o640);
+    expect((() => { try { lstatSync(join(root, "file.txt")); return "present"; } catch { return "absent"; } })()).toBe("absent");
+  });
+
+  test("moves a folder and its subtree into another folder and back to the root", () => {
+    mkdirSync(join(root, "old", "deep"), { recursive: true });
+    writeFileSync(join(root, "old", "deep", "file.txt"), "inside");
+    mkdirSync(join(root, "target"));
+
+    const moved = moveEntry(root, { path: "old", to: "target" });
+    expect(moved).toEqual({ path: "target/old", name: "old", kind: "dir" });
+    expect(readFileSync(join(root, "target", "old", "deep", "file.txt"), "utf8")).toBe("inside");
+
+    const back = moveEntry(root, { path: "target/old", to: "" });
+    expect(back).toEqual({ path: "old", name: "old", kind: "dir" });
+    expect(readFileSync(join(root, "old", "deep", "file.txt"), "utf8")).toBe("inside");
+    expect((() => { try { lstatSync(join(root, "target", "old")); return "present"; } catch { return "absent"; } })()).toBe("absent");
+  });
+
+  test("accepts a single trailing slash on the destination folder", () => {
+    writeFileSync(join(root, "file.txt"), "x");
+    mkdirSync(join(root, "dest"));
+    expect(moveEntry(root, { path: "file.txt", to: "dest/" })).toEqual({
+      path: "dest/file.txt",
+      name: "file.txt",
+      kind: "file",
+    });
+    expect(readFileSync(join(root, "dest", "file.txt"), "utf8")).toBe("x");
+  });
+
+  test("moving into the same folder is a no-op", () => {
+    writeFileSync(join(root, "file.txt"), "x");
+    expect(moveEntry(root, { path: "file.txt", to: "" })).toEqual({
+      path: "file.txt",
+      name: "file.txt",
+      kind: "file",
+    });
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("x");
+  });
+
+  test("refuses invalid sources, targets and types", () => {
+    writeFileSync(join(root, "file.txt"), "x");
+    writeFileSync(join(root, "target.txt"), "y");
+    mkdirSync(join(root, "folder"));
+    expect(kindOf(() => moveEntry(root, { path: "missing.txt", to: "" }))).toBe("not-found");
+    expect(kindOf(() => moveEntry(root, { path: "file.txt", to: "missing" }))).toBe("not-found");
+    expect(kindOf(() => moveEntry(root, { path: "file.txt", to: "target.txt" }))).toBe("invalid-path");
+    for (const to of ["/etc", "../outside", "a/../b", "./a", "a//b", "a\\b", "a\u0000b"]) {
+      expect(kindOf(() => moveEntry(root, { path: "file.txt", to }))).toBe("invalid-path");
+    }
+    for (const path of ["", "/file.txt", "../file.txt", "a/../file.txt", "./file.txt", "missing//x", "a\\b"]) {
+      expect(kindOf(() => moveEntry(root, { path, to: "folder" }))).toBe("invalid-path");
+    }
+    expect(kindOf(() => moveEntry(root, { path: "file.txt", to: "folder", replace: "yes" as unknown as boolean }))).toBe("invalid-path");
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("x");
+  });
+
+  test("refuses moving a folder into itself or one of its descendants", () => {
+    mkdirSync(join(root, "outer", "inner"), { recursive: true });
+    writeFileSync(join(root, "outer", "inner", "file.txt"), "x");
+
+    expect(kindOf(() => moveEntry(root, { path: "outer", to: "outer" }))).toBe("invalid-path");
+    expect(kindOf(() => moveEntry(root, { path: "outer", to: "outer/inner" }))).toBe("invalid-path");
+    expect(readFileSync(join(root, "outer", "inner", "file.txt"), "utf8")).toBe("x");
+  });
+
+  test("an existing destination is a conflict unless a single file is replaced", () => {
+    writeFileSync(join(root, "source.txt"), "source");
+    chmodSync(join(root, "source.txt"), 0o640);
+    writeFileSync(join(root, "target.txt"), "target");
+    mkdirSync(join(root, "dest"));
+    writeFileSync(join(root, "dest", "source.txt"), "existing");
+
+    expect(kindOf(() => moveEntry(root, { path: "source.txt", to: "dest" }))).toBe("conflict");
+    expect(readFileSync(join(root, "source.txt"), "utf8")).toBe("source");
+    expect(readFileSync(join(root, "dest", "source.txt"), "utf8")).toBe("existing");
+
+    const replaced = moveEntry(root, { path: "source.txt", to: "dest", replace: true });
+    expect(replaced).toEqual({ path: "dest/source.txt", name: "source.txt", kind: "file" });
+    expect(readFileSync(join(root, "dest", "source.txt"), "utf8")).toBe("source");
+    expect(statSync(join(root, "dest", "source.txt")).mode & 0o777).toBe(0o640);
+    expect((() => { try { lstatSync(join(root, "source.txt")); return "present"; } catch { return "absent"; } })()).toBe("absent");
+  });
+
+  test("a folder conflict aborts even with replace and a file cannot replace a folder", () => {
+    mkdirSync(join(root, "left"));
+    writeFileSync(join(root, "left", "a.txt"), "left");
+    mkdirSync(join(root, "dest", "left"), { recursive: true });
+    writeFileSync(join(root, "dest", "left", "b.txt"), "right");
+    writeFileSync(join(root, "plain.txt"), "plain");
+    mkdirSync(join(root, "dest", "plain.txt"));
+
+    expect(kindOf(() => moveEntry(root, { path: "left", to: "dest", replace: true }))).toBe("conflict");
+    expect(kindOf(() => moveEntry(root, { path: "plain.txt", to: "dest", replace: true }))).toBe("conflict");
+    expect(readFileSync(join(root, "left", "a.txt"), "utf8")).toBe("left");
+    expect(readFileSync(join(root, "dest", "left", "b.txt"), "utf8")).toBe("right");
+    expect(readFileSync(join(root, "plain.txt"), "utf8")).toBe("plain");
+  });
+
+  test("a symlinked parent or target is never followed", () => {
+    mkdirSync(join(root, "real"));
+    writeFileSync(join(root, "real", "file.txt"), "x");
+    symlinkSync(join(root, "real"), join(root, "inside-link"));
+    symlinkSync(outside, join(root, "outside-link"));
+    writeFileSync(join(outside, "file.txt"), "outside");
+
+    expect(kindOf(() => moveEntry(root, { path: "inside-link/file.txt", to: "real" }))).toBe("outside-root");
+    expect(kindOf(() => moveEntry(root, { path: "real/file.txt", to: "inside-link" }))).toBe("outside-root");
+    expect(kindOf(() => moveEntry(root, { path: "real/file.txt", to: "outside-link" }))).toBe("outside-root");
+    expect(readFileSync(join(root, "real", "file.txt"), "utf8")).toBe("x");
+    expect(readFileSync(join(outside, "file.txt"), "utf8")).toBe("outside");
+  });
+
+  test("moves a symlink entry itself without touching its target", () => {
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+    mkdirSync(join(root, "dest"));
+
+    const result = moveEntry(root, { path: "link.txt", to: "dest" });
+    expect(result).toEqual({ path: "dest/link.txt", name: "link.txt", kind: "file" });
+    expect(lstatSync(join(root, "dest", "link.txt")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
+  });
+});
+
+describe("completeDirectories", () => {
+  test("lists matching existing folders as relative paths without symlinks", () => {
+    mkdirSync(join(root, "docs", "guide"), { recursive: true });
+    mkdirSync(join(root, "downloads"));
+    mkdirSync(join(outside, "outside-dir"));
+    symlinkSync(join(outside, "outside-dir"), join(root, "docs-link"));
+    symlinkSync(join(root, "docs"), join(root, "docs-alias"));
+
+    expect(completeDirectories(root, "do")).toEqual({
+      directories: ["docs", "docs/guide", "downloads"],
+      valid: false,
+    });
+    expect(completeDirectories(root, "docs")).toEqual({
+      directories: ["docs", "docs/guide"],
+      valid: true,
+    });
+    expect(completeDirectories(root, "docs-")).toEqual({ directories: [], valid: false });
+    expect(completeDirectories(root, "docs/gu")).toEqual({
+      directories: ["docs/guide"],
+      valid: false,
+    });
+    expect(completeDirectories(root, "docs/guide/")).toEqual({
+      directories: ["docs/guide"],
+      valid: true,
+    });
+  });
+
+  test("empty query lists top-level folders and means the root", () => {
+    mkdirSync(join(root, "a", "b"), { recursive: true });
+    writeFileSync(join(root, "file.txt"), "x");
+    expect(completeDirectories(root, "")).toEqual({ directories: ["a"], valid: true });
+  });
+
+  test("rejects paths leaving the root or malformed paths as invalid", () => {
+    mkdirSync(join(root, "docs"));
+    for (const query of ["/etc", "../outside", "docs/../x", "./docs", "docs//x", "docs//", "docs\\x", "docs\u0000x"]) {
+      expect(completeDirectories(root, query)).toEqual({ directories: [], valid: false });
+    }
+    expect(completeDirectories(root, "missing")).toEqual({ directories: [], valid: false });
+    expect(kindOf(() => completeDirectories(root, 7 as unknown as string))).toBe("invalid-path");
   });
 });

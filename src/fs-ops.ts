@@ -3,7 +3,7 @@
 // checked without following symlinks and realpath'd back to the root, so no
 // write can escape the directory the user registered.
 
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
 export type CreateKind = "file" | "dir";
@@ -72,6 +72,30 @@ export interface RenamedEntry {
   kind: CreateKind;
 }
 
+export interface MoveOptions {
+  /** Existing path relative to the entry root, slash-separated. */
+  path: string;
+  /** Existing destination folder relative to the entry root; empty means the root. */
+  to: string;
+  /** Replace an existing non-folder destination only after explicit confirmation. */
+  replace?: boolean;
+}
+
+export interface MovedEntry {
+  /** New path relative to the entry root, slash-separated. */
+  path: string;
+  /** Basename, unchanged by a move. */
+  name: string;
+  kind: CreateKind;
+}
+
+export interface DirectoryCompletion {
+  /** Existing real folders under the root matching the query, relative to the root. */
+  directories: string[];
+  /** Whether the query names an existing real folder, with the empty query naming the root. */
+  valid: boolean;
+}
+
 const DEFAULT_NAMES: Record<CreateKind, string> = { file: "untitled", dir: "untitled folder" };
 const MAX_DEFAULT_ATTEMPTS = 10_000;
 
@@ -100,6 +124,15 @@ function relativeParts(value: unknown): string[] {
     }
   }
   return parts;
+}
+
+/** Like relativeParts, but one trailing slash on a folder path is allowed. */
+function relativeDirParts(value: unknown): string[] {
+  let candidate = value;
+  if (typeof candidate === "string" && candidate.endsWith("/") && candidate.length > 1) {
+    candidate = candidate.slice(0, -1);
+  }
+  return relativeParts(candidate);
 }
 
 function validName(value: unknown): string {
@@ -305,4 +338,182 @@ export function renameEntry(root: string, options: RenameOptions): RenamedEntry 
     throw new FsError("io", "Could not rename the entry.");
   }
   return result;
+}
+
+/**
+ * Moves a file or folder to another existing folder under the same entry root.
+ * Source and destination parents are walked without following symlinks; the
+ * moved entry itself may be a symlink (only the link moves, never its target).
+ * The destination folder must be a real folder, not a symlink, and a folder
+ * cannot move into itself or its own subtree. Conflicts follow rename: refused
+ * by default, and replace covers only a single non-folder over a non-folder.
+ */
+export function moveEntry(root: string, options: MoveOptions): MovedEntry {
+  if (options === null || typeof options !== "object") {
+    throw new FsError("invalid-path", "A move request needs a path and a target folder.");
+  }
+  const sourceParts = relativeParts(options.path);
+  if (sourceParts.length === 0) {
+    throw new FsError("invalid-path", "Choose a file or folder to move.");
+  }
+  const targetParts = relativeDirParts(options.to);
+  if (options.replace !== undefined && typeof options.replace !== "boolean") {
+    throw new FsError("invalid-path", "The replace flag must be a boolean.");
+  }
+  const realRoot = realRootOf(root);
+  const parent = resolveParent(realRoot, sourceParts.slice(0, -1).join("/"));
+  const sourceName = sourceParts[sourceParts.length - 1]!;
+  const source = join(parent.dir, sourceName);
+  let sourceStat;
+  try {
+    sourceStat = lstatSync(source);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw new FsError("not-found", "The file or folder no longer exists.");
+    }
+    throw mapSystemError(error, "Could not move the entry.");
+  }
+  const isDir = sourceStat.isDirectory();
+  if (
+    isDir &&
+    targetParts.length >= sourceParts.length &&
+    sourceParts.every((part, index) => targetParts[index] === part)
+  ) {
+    throw new FsError("invalid-path", "A folder cannot be moved into itself.");
+  }
+  const target = resolveParent(realRoot, targetParts.join("/"));
+  const sourceRel = sourceParts.join("/");
+  const destinationRel = [...target.parts, sourceName].join("/");
+  const result: MovedEntry = { path: destinationRel, name: sourceName, kind: isDir ? "dir" : "file" };
+  if (destinationRel === sourceRel) return result;
+
+  const destination = join(target.dir, sourceName);
+  let destinationStat;
+  try {
+    destinationStat = lstatSync(destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      throw mapSystemError(error, "Could not move the entry.");
+    }
+  }
+  if (destinationStat !== undefined) {
+    const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
+    if (!sameEntry) {
+      if (options.replace !== true) {
+        throw new FsError("conflict", `“${destinationRel}” already exists.`);
+      }
+      if (isDir) {
+        throw new FsError("conflict", `“${destinationRel}” already exists. Folders cannot be replaced.`);
+      }
+      if (destinationStat.isDirectory()) {
+        throw new FsError("conflict", `“${destinationRel}” already exists. A file cannot replace a folder.`);
+      }
+    }
+  }
+
+  try {
+    renameSync(source, destination);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") throw new FsError("not-found", "The file or folder no longer exists.");
+    if (code === "EACCES" || code === "EPERM") throw new FsError("permission", "Permission denied.");
+    if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR" || code === "ENOTDIR") {
+      throw new FsError("conflict", `“${destinationRel}” already exists.`);
+    }
+    if (code === "ENAMETOOLONG" || code === "EINVAL") {
+      throw new FsError("invalid-path", "The name is not valid.");
+    }
+    throw new FsError("io", "Could not move the entry.");
+  }
+  return result;
+}
+
+function directoryQueryParts(value: string): string[] {
+  if (value === "") return [];
+  return relativeDirParts(value);
+}
+
+/** True when every segment is a real directory (never a symlink) under the real root. */
+function isRealDirectoryPath(realRoot: string, parts: string[]): boolean {
+  let current = realRoot;
+  for (const part of parts) {
+    const next = join(current, part);
+    let stat;
+    try {
+      stat = lstatSync(next);
+    } catch {
+      return false;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    current = next;
+  }
+  return true;
+}
+
+/**
+ * Suggests existing real folders for the Move to dialog. Symlinks are never
+ * listed or followed, so every suggestion is a target moveEntry can accept.
+ */
+export function completeDirectories(root: string, query: string): DirectoryCompletion {
+  if (typeof query !== "string") {
+    throw new FsError("invalid-path", "The query must be a string.");
+  }
+  const realRoot = realRootOf(root);
+  let parts: string[];
+  try {
+    parts = directoryQueryParts(query);
+  } catch {
+    return { directories: [], valid: false };
+  }
+  const normalized = parts.join("/");
+  const valid = isRealDirectoryPath(realRoot, parts);
+  const limit = 50;
+  const scanLimit = 10_000;
+  if (normalized === "") {
+    const directories: string[] = [];
+    let entries;
+    try {
+      entries = readdirSync(realRoot, { withFileTypes: true });
+    } catch (error) {
+      throw mapSystemError(error, "The entry root is not readable.");
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      directories.push(entry.name);
+      if (directories.length >= limit) break;
+    }
+    directories.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    return { directories, valid };
+  }
+
+  const matched: string[] = [];
+  let scanned = 0;
+  const stack: { dir: string; rel: string[] }[] = [{ dir: realRoot, rel: [] }];
+  while (stack.length > 0 && scanned < scanLimit) {
+    const current = stack.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const rel = [...current.rel, entry.name];
+      const relPath = rel.join("/");
+      const matches = relPath.startsWith(normalized);
+      const ancestor = normalized.startsWith(relPath + "/");
+      if (matches) {
+        matched.push(relPath);
+        if (matched.length >= limit * 4) break;
+      }
+      if ((matches || ancestor) && scanned < scanLimit) {
+        scanned += 1;
+        stack.push({ dir: join(current.dir, entry.name), rel });
+      }
+    }
+    if (matched.length >= limit * 4) break;
+  }
+  matched.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return { directories: matched.slice(0, limit), valid };
 }

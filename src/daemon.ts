@@ -30,7 +30,7 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
-import { createEntry, FsError, fsStatusFor, renameEntry } from "./fs-ops.ts";
+import { completeDirectories, createEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -326,6 +326,7 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
 
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
     if (url.pathname.startsWith("/__tree/")) return serveTree(req, state, url.pathname);
+    if (url.pathname.startsWith("/__dirs/")) return serveDirs(req, state, url.pathname, url);
     if (isWrite) return serveWrite(req, state, url.pathname);
 
     // The change stream sits inside the auth gate like every other route, and
@@ -659,6 +660,33 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   return json({ paths: listing.paths, unloadedDirectories: listing.unloaded });
 }
 
+const DIRS_PATH = /^\/__dirs\/([0-9a-z]{8})$/;
+
+/**
+ * Folder suggestions for the Move to dialog: only existing real folders inside
+ * a writable directory entry's root, never symlinks. The same write-mode and
+ * read-only gates as the write surface apply, so a read-only page cannot use it.
+ */
+function serveDirs(req: Request, state: State, pathname: string, url: URL): Response {
+  if (req.method !== "GET") return writeError(405, "method-not-allowed", "Use GET.");
+  const match = DIRS_PATH.exec(pathname);
+  if (match === null) return writeError(404, "not-found", "No such entry.");
+  const entry = state.entries.get(match[1]!);
+  if (entry === undefined) return writeError(404, "not-found", "No such entry.");
+  if (!state.write) return writeError(403, "forbidden", "Write mode is off.");
+  if (entry.kind !== "dir") return writeError(403, "forbidden", "File entries are read-only.");
+  if (entry.readOnly) return writeError(403, "forbidden", "This entry is read-only.");
+  const query = url.searchParams.get("q") ?? "";
+  if (query.length > 1024) return writeError(400, "bad-request", "The query is too long.");
+  try {
+    const result = completeDirectories(entry.root, query);
+    return json({ ok: true, ...result });
+  } catch (error) {
+    if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+    throw error;
+  }
+}
+
 const WRITE_PATH = /^\/__write\/([0-9a-z]{8})$/;
 /** A control request is tiny; anything larger is refused before parsing. */
 const WRITE_BODY_LIMIT = 64 * 1024;
@@ -704,7 +732,7 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     return writeError(400, "bad-request", "The request body must be a JSON object.");
   }
   const body = parsed as Record<string, unknown>;
-  if (body.op !== "create" && body.op !== "rename") {
+  if (body.op !== "create" && body.op !== "rename" && body.op !== "move") {
     return writeError(400, "bad-request", "Unsupported operation.");
   }
   if (body.op === "create") {
@@ -731,6 +759,25 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
   }
   if (typeof body.path !== "string") {
     return writeError(400, "bad-request", "The path must be a relative path string.");
+  }
+  if (body.op === "move") {
+    if (typeof body.to !== "string") {
+      return writeError(400, "bad-request", "The target folder must be a relative path string.");
+    }
+    if (body.replace !== undefined && typeof body.replace !== "boolean") {
+      return writeError(400, "bad-request", "The replace flag must be a boolean.");
+    }
+    try {
+      const moved = moveEntry(entry.root, {
+        path: body.path,
+        to: body.to,
+        replace: body.replace as boolean | undefined,
+      });
+      return json({ ok: true, ...moved });
+    } catch (error) {
+      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      throw error;
+    }
   }
   if (typeof body.name !== "string") {
     return writeError(400, "bad-request", "The name must be a string.");
