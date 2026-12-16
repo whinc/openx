@@ -30,7 +30,7 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
-import { completeDirectories, createEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "./fs-ops.ts";
+import { completeDirectories, createEntry, duplicateEntry, FsError, fsStatusFor, moveEntry, renameEntry } from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -732,7 +732,7 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     return writeError(400, "bad-request", "The request body must be a JSON object.");
   }
   const body = parsed as Record<string, unknown>;
-  if (body.op !== "create" && body.op !== "rename" && body.op !== "move") {
+  if (body.op !== "create" && body.op !== "rename" && body.op !== "move" && body.op !== "duplicate") {
     return writeError(400, "bad-request", "Unsupported operation.");
   }
   if (body.op === "create") {
@@ -774,6 +774,15 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
         replace: body.replace as boolean | undefined,
       });
       return json({ ok: true, ...moved });
+    } catch (error) {
+      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      throw error;
+    }
+  }
+  if (body.op === "duplicate") {
+    try {
+      const duplicated = duplicateEntry(entry.root, { path: body.path });
+      return json({ ok: true, ...duplicated });
     } catch (error) {
       if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
       throw error;
