@@ -30,7 +30,16 @@ import {
 } from "./page.ts";
 import type { PaneView } from "./pane.ts";
 import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
-import { createEntry, FsError, fsStatusFor, renameEntry } from "./fs-ops.ts";
+import {
+  createEntry,
+  editabilityOf,
+  FsError,
+  fsStatusFor,
+  readForEdit,
+  renameEntry,
+  saveForEdit,
+  type EditBaseline,
+} from "./fs-ops.ts";
 import { childListing, findListing, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
@@ -567,6 +576,7 @@ function serveIndex(
     token,
     theme,
     writable,
+    entryRoot: entry.root,
   });
   if (html === null) return miss(req, "not-found", 404, undefined, theme);
   const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
@@ -651,20 +661,59 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   } catch {
     return plain("Not Found", 404);
   }
+  const writable = state.write && !entry.readOnly;
   // A filter is asked of the daemon because the tree has only loaded the levels
   // the reader opened: a name three folders down is not in its model yet.
   const query = new URL(req.url).searchParams.get("q");
-  if (query !== null) return json(findListing(dir, query));
+  if (query !== null) {
+    const found = findListing(dir, query);
+    return json({ ...found, ...(writable ? { editable: editableIn(entry.root, dir, found.paths) } : {}) });
+  }
   const listing = childListing(dir, "");
-  return json({ paths: listing.paths, unloadedDirectories: listing.unloaded });
+  return json({
+    paths: listing.paths,
+    unloadedDirectories: listing.unloaded,
+    ...(writable ? { editable: editableIn(entry.root, dir, listing.paths) } : {}),
+  });
+}
+
+/** Files under `dir` that the editor can open, named like the listing paths. */
+function editableIn(root: string, dir: string, paths: string[]): string[] {
+  const editable: string[] = [];
+  for (const path of paths) {
+    if (path.endsWith("/")) continue;
+    let rel: string;
+    try {
+      rel = relative(root, join(dir, path)).split(sep).join("/");
+    } catch {
+      continue;
+    }
+    if (editabilityOf(root, rel).editable) editable.push(path);
+  }
+  return editable;
 }
 
 const WRITE_PATH = /^\/__write\/([0-9a-z]{8})$/;
-/** A control request is tiny; anything larger is refused before parsing. */
-const WRITE_BODY_LIMIT = 64 * 1024;
+/** A save carries a text file up to 2 MiB, with room for JSON escaping. */
+const WRITE_BODY_LIMIT = 9 * 1024 * 1024;
 
 function writeError(status: number, kind: string, message: string): Response {
   return json({ ok: false, error: kind, message }, status);
+}
+
+function parseBaseline(value: unknown): EditBaseline | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.mtimeMs !== "number" ||
+    !Number.isFinite(record.mtimeMs) ||
+    typeof record.size !== "number" ||
+    !Number.isInteger(record.size) ||
+    record.size < 0
+  ) {
+    return null;
+  }
+  return { mtimeMs: record.mtimeMs, size: record.size };
 }
 
 /**
@@ -704,6 +753,45 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
     return writeError(400, "bad-request", "The request body must be a JSON object.");
   }
   const body = parsed as Record<string, unknown>;
+  if (body.op === "edit-load") {
+    if (typeof body.path !== "string") {
+      return writeError(400, "bad-request", "The path must be a relative path string.");
+    }
+    try {
+      const loaded = readForEdit(entry.root, body.path);
+      return json({ ok: true, ...loaded });
+    } catch (error) {
+      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      throw error;
+    }
+  }
+  if (body.op === "edit-save") {
+    if (typeof body.path !== "string") {
+      return writeError(400, "bad-request", "The path must be a relative path string.");
+    }
+    if (typeof body.content !== "string") {
+      return writeError(400, "bad-request", "The content must be text.");
+    }
+    if (body.overwrite !== undefined && typeof body.overwrite !== "boolean") {
+      return writeError(400, "bad-request", "The overwrite flag must be a boolean.");
+    }
+    const baseline = parseBaseline(body.baseline);
+    if (baseline === null) {
+      return writeError(400, "bad-request", "The baseline must carry mtimeMs and size.");
+    }
+    try {
+      const saved = saveForEdit(entry.root, {
+        path: body.path,
+        content: body.content,
+        baseline,
+        overwrite: body.overwrite as boolean | undefined,
+      });
+      return json({ ok: true, ...saved });
+    } catch (error) {
+      if (error instanceof FsError) return writeError(fsStatusFor(error.kind), error.kind, error.message);
+      throw error;
+    }
+  }
   if (body.op !== "create" && body.op !== "rename") {
     return writeError(400, "bad-request", "Unsupported operation.");
   }

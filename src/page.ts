@@ -369,6 +369,33 @@ aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--erro
   background: var(--error-bg); border-bottom: 1px solid var(--error-line);
   font: 12px/1.5 ${PAGE_FONT}; }
 aside.tree p.tree-write-status[hidden] { display: none; }
+/* editable file pane: header Edit button, ineligible note and native textarea */
+section.pane header.pane-head button.edit { font: inherit; padding: 4px 0;
+  border: 0; background: none; color: var(--text); cursor: pointer; }
+section.pane header.pane-head button.edit:hover { text-decoration: underline; }
+section.pane header.pane-head button.edit:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+section.pane p.pane-edit-note { margin: -6px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+section.pane p.pane-edit-note[hidden] { display: none; }
+section.pane.pane-editor-open > :not(header.pane-head):not(.pane-editor) { display: none !important; }
+section.pane div.pane-editor { display: flex; flex-direction: column; gap: 10px; }
+section.pane .editor-bar { display: flex; align-items: center; gap: 8px; }
+section.pane .editor-state { margin-right: auto; color: var(--muted); font-size: 13px; }
+section.pane .editor-bar button, section.pane .editor-conflict button {
+  font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+section.pane .editor-bar button:hover, section.pane .editor-conflict button:hover { background: var(--hover); }
+section.pane .editor-save { background: var(--text) !important; border-color: var(--text) !important; color: var(--card) !important; }
+section.pane .editor-notice { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+section.pane .editor-notice[data-kind="error"] { color: var(--error-text); }
+section.pane .editor-notice[hidden], section.pane .editor-conflict[hidden] { display: none; }
+section.pane .editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: 6px;
+  background: var(--notice-bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+section.pane .editor-conflict span { margin-right: auto; }
+section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 14px;
+  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface);
+  color: var(--text); font: 13px/1.55 ${PAGE_MONO}; tab-size: 2; resize: vertical; }
+section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* the blank-area create menu: a page-level popover with the tree menu's shape */
 .tree-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 150px;
   padding: 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card);
@@ -600,6 +627,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
    both directions; inline prose links keep their line box. */
 @media (pointer: coarse), (max-width: 900px) {
   section.pane header.pane-head button.copy,
+  section.pane header.pane-head button.edit,
   section.pane header.pane-head .pane-tools a,
   section.pane header.pane-head .help-inline,
   nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
@@ -614,8 +642,10 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 44px; min-width: 44px;
   }
-  section.pane header.pane-head button.copy { padding: 0 12px; }
+  section.pane header.pane-head button.copy,
+  section.pane header.pane-head button.edit { padding: 0 12px; }
   section.pane header.pane-head .pane-tools a { padding: 0 6px; }
+  section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
   section.pane header.pane-head .help-inline { padding: 0 12px; }
   nav.crumbs .fold, nav.crumbs .help { padding: 0 12px; }
   aside.tree .tree-handle { padding: 0 12px; }
@@ -749,11 +779,31 @@ export interface StreamScriptInput {
  * hidden, a probe that separates expired / gone / unreachable, and a 5 s poll
  * fallback when the daemon already holds its four streams.
  */
-const OWN_CHANGE_CHECK = `    var own = window.__openxOwnChanges;
+const OWN_CHANGE_CHECK = `    var ownTaken = false;
+    var ownDeadline;
+    var own = window.__openxOwnChanges;
     if (own && Object.prototype.hasOwnProperty.call(own, payload.path)) {
-      var deadline = own[payload.path];
+      ownDeadline = own[payload.path];
       delete own[payload.path];
-      if (typeof deadline === "number" && deadline > Date.now()) return;
+      ownTaken = true;
+    }
+    try {
+      var ownRaw = sessionStorage.getItem("openx-own-changes");
+      if (ownRaw) {
+        var ownStored = JSON.parse(ownRaw);
+        if (ownStored && Object.prototype.hasOwnProperty.call(ownStored, payload.path)) {
+          if (!ownTaken) ownDeadline = ownStored[payload.path];
+          delete ownStored[payload.path];
+          sessionStorage.setItem("openx-own-changes", JSON.stringify(ownStored));
+          ownTaken = true;
+        }
+      }
+    } catch (error) {}
+    if (ownTaken && typeof ownDeadline === "number" && ownDeadline > Date.now()) return;
+    var editor = window.__openxEditor;
+    if (editor && editor.path === payload.path) {
+      if (typeof editor.onExternalChange === "function") editor.onExternalChange(payload.path);
+      return;
     }`;
 
 export function streamScript({ id, path, index, writable = false }: StreamScriptInput): string {

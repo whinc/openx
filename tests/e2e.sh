@@ -2467,6 +2467,8 @@ w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 
 w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"file.txt","name":"renamed.txt"}' "$w_ro_api")
 [ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses rename with 403" || bad "write: read-only mode refuses rename with 403" "got $w_ro_code"
 [ -f "$tmp/work/wdir/file.txt" ] && [ ! -e "$tmp/work/wdir/renamed.txt" ] && pass "write: read-only rename changes nothing" || bad "write: read-only rename changes nothing"
+w_ro_code=$(code -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "edit api: read-only mode refuses edit-load with 403" || bad "edit api: read-only mode refuses edit-load with 403" "got $w_ro_code"
 HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
 
 # Default + --lan must not print the writable-listener warning.
@@ -2637,6 +2639,67 @@ w_status=$(w_cli status 2>/dev/null)
 w_file_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
 [ "$w_file_status_col" = "1" ] && pass "write: status marks a file entry read-only" || bad "write: status marks a file entry read-only" "col=$w_file_status_col"
 
+# --- in-page text editing ------------------------------------------------
+printf 'line one\nline two\n' >"$tmp/work/wdir/edit-target.txt"
+chmod 640 "$tmp/work/wdir/edit-target.txt"
+printf '\000\001\002BINARY' >"$tmp/work/wdir/edit-binary.bin"
+w_edit_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-target.txt")
+printf '%s' "$w_edit_page" | grep -q 'class="edit"' && pass "edit: an editable file's pane shows Edit" || bad "edit: an editable file's pane shows Edit"
+printf '%s' "$w_edit_page" | grep -q '"editable":.*"edit-target.txt"' && pass "edit: the tree payload marks editable files" || bad "edit: the tree payload marks editable files"
+printf '%s' "$w_edit_page" | grep -q '__openxEditor' && pass "edit: a writable page carries the editor SSE hook" || bad "edit: a writable page carries the editor SSE hook"
+w_bin_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-binary.bin")
+printf '%s' "$w_bin_page" | grep -q 'class="edit"' && bad "edit: a binary file shows no Edit" || pass "edit: a binary file shows no Edit"
+printf '%s' "$w_bin_page" | grep -q 'Binary files cannot be edited.' && pass "edit: an ineligible file explains why" || bad "edit: an ineligible file explains why"
+
+w_code=$(req -o "$tmp/w-edit-load.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -Fq '"content":"line one\nline two\n"' "$tmp/w-edit-load.out" && grep -q '"baseline":{"mtimeMs":' "$tmp/w-edit-load.out" && pass "edit api: loads text with its mtime+size baseline" || bad "edit api: loads text with its mtime+size baseline" "$w_code $(cat "$tmp/w-edit-load.out")"
+w_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-load.out")
+w_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"updated text","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-save.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_payload" "$w_api")
+[ "$w_code" = "200" ] && grep -q '"baseline":{"mtimeMs":' "$tmp/w-edit-save.out" && pass "edit api: saves and returns a new baseline" || bad "edit api: saves and returns a new baseline" "$w_code $(cat "$tmp/w-edit-save.out")"
+[ "$(cat "$tmp/work/wdir/edit-target.txt")" = "updated text" ] && [ "$(stat -c %a "$tmp/work/wdir/edit-target.txt" 2>/dev/null || stat -f %Lp "$tmp/work/wdir/edit-target.txt")" = "640" ] && pass "edit api: save preserves content and permissions" || bad "edit api: save preserves content and permissions" "$(cat "$tmp/work/wdir/edit-target.txt" 2>/dev/null)"
+
+printf 'external change' >"$tmp/work/wdir/edit-target.txt"
+w_stale_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"clobber","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_stale_payload" "$w_api")
+[ "$w_code" = "409" ] && grep -q '"error":"conflict"' "$tmp/w-edit-conflict.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: a stale baseline conflicts without writing" || bad "edit api: a stale baseline conflicts without writing" "$w_code $(cat "$tmp/w-edit-conflict.out")"
+w_over_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","overwrite":true,"baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-overwrite.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_over_payload" "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: overwrite replaces an externally changed file" || bad "edit api: overwrite replaces an externally changed file" "$w_code $(cat "$tmp/w-edit-overwrite.out")"
+
+w_code=$(req -o "$tmp/w-edit-binary.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-binary.bin"}' "$w_api")
+[ "$w_code" = "415" ] && grep -q '"error":"not-editable"' "$tmp/w-edit-binary.out" && pass "edit api: binary files are refused as not editable" || bad "edit api: binary files are refused as not editable" "$w_code $(cat "$tmp/w-edit-binary.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"../outside-w/target.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: path traversal is 400" || bad "edit api: path traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-save","path":"edit-target.txt","content":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: a save without a baseline is 400" || bad "edit api: a save without a baseline is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"moved-link.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: a symlink is refused" || bad "edit api: a symlink is refused" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && pass "edit api: a file entry refuses edit-load with 403" || bad "edit api: a file entry refuses edit-load with 403" "got $w_code"
+
+# A save raises a change frame on the stream for other tabs; the editing tab
+# carries its own-change suppression in the shared stream script.
+printf 'sse edit\n' >"$tmp/work/wdir/edit-sse.txt"
+sleep 0.4
+w_sse2="$tmp/w-edit-sse"
+: >"$w_sse2"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=$w_tok" >"$w_sse2" &
+w_sse2_pid=$!
+extra_pids="$extra_pids $w_sse2_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse2" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(req -o "$tmp/w-edit-sse-load.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-sse.txt"}' "$w_api")
+w_sse_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-sse-load.out")
+w_sse_payload=$(printf '%s' '{"op":"edit-save","path":"edit-sse.txt","content":"saved sse edit","baseline":'; printf '%s' "$w_sse_baseline"; printf '%s' '}')
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_sse_payload" "$w_api")
+[ "$w_code" = "200" ] && pass "edit api: save before the SSE check succeeds" || bad "edit api: save before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"edit-sse.txt"' "$w_sse2" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"edit-sse.txt"' "$w_sse2" && pass "edit api: a save raises a change frame for the file" || bad "edit api: a save raises a change frame for the file" "$(cat "$w_sse2")"
+kill "$w_sse2_pid" 2>/dev/null || true
+
 # --disable-write marks the entry read-only and survives reuse and restart.
 w_dis_url=$(w_reg --disable-write wro 2>"$tmp/w-dis.err")
 rc=$?
@@ -2647,6 +2710,8 @@ w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create"
 [ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"one.txt","name":"two.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
 [ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && [ ! -e "$tmp/work/wro/two.txt" ] && pass "write api: a --disable-write entry refuses rename with 403" || bad "write api: a --disable-write entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && pass "edit api: a --disable-write entry refuses edit-load with 403" || bad "edit api: a --disable-write entry refuses edit-load with 403" "got $w_code"
 w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
 [ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
 w_status=$(w_cli status 2>/dev/null)

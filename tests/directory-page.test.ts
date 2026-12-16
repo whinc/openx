@@ -248,6 +248,58 @@ describe("directoryPage", () => {
     expect(html).toContain("__openxOwnChanges");
   });
 
+  test("a writable page offers Edit only for editable files and explains ineligible ones", () => {
+    put("note.txt", "hello");
+    writeFileSync(join(root, "data.bin"), Buffer.from([0, 1, 2]));
+    const paneNote = (name: string) => ({
+      name,
+      path: name,
+      url: name,
+      meta: "File · 5 B",
+      kind: "note" as const,
+      content: "No preview.",
+    });
+    const editable = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      selected: "note.txt",
+      pane: paneNote("note.txt"),
+      nonce: "n1",
+      writable: true,
+    })!;
+    expect(editable).toContain('class="edit"');
+    expect(editable).toContain(">Edit</button>");
+    const editableData = treeData(editable) as TreeData & { editable?: string[] };
+    expect(editableData.editable).toEqual(["note.txt"]);
+
+    const binary = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      selected: "data.bin",
+      pane: paneNote("data.bin"),
+      nonce: "n1",
+      writable: true,
+    })!;
+    expect(binary).not.toContain('class="edit"');
+    expect(binary).toContain("Binary files cannot be edited.");
+    const binaryData = treeData(binary) as TreeData & { editable?: string[] };
+    expect(binaryData.editable).toEqual(["note.txt"]);
+
+    const readOnly = directoryPage({
+      id: ID,
+      dir: root,
+      rel: "",
+      selected: "note.txt",
+      pane: paneNote("note.txt"),
+      nonce: "n1",
+    })!;
+    expect(readOnly).not.toContain('class="edit"');
+    expect(readOnly).not.toContain("Editable");
+    expect(treeData(readOnly)).not.toHaveProperty("editable");
+  });
+
   test("a read-only directory page renders no write controls or write data", () => {
     put("a.txt");
     const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;

@@ -2,13 +2,14 @@
 // Rendered to HTML on the server; the client bundle only hydrates the tree.
 
 import { readdirSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { hasCjk } from "../html.ts";
 import type { Theme } from "../config.ts";
 import { generatedPage, streamScript } from "../page.ts";
+import { editabilityOf, type Editability } from "../fs-ops.ts";
 import { formatBytes, type PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
 import { treeSurface } from "../tree-options.ts";
@@ -42,6 +43,8 @@ export interface DirectoryPageInput {
   theme?: Theme;
   /** Whether the entry is a writable directory; read-only pages render no controls. */
   writable?: boolean;
+  /** The registered directory root, for resolving edit eligibility; defaults to `dir`. */
+  entryRoot?: string;
 }
 
 /** The options both the server preload and the client hydration must share. */
@@ -209,6 +212,8 @@ function Pane({
   fileCount,
   folder,
   query,
+  writable,
+  edit,
 }: {
   pane: PaneView | null;
   empty: boolean;
@@ -222,6 +227,8 @@ function Pane({
   folder: string;
   /** The tree's filter, so the way back to the folder keeps it. */
   query: string | null;
+  writable: boolean;
+  edit: Editability | null;
 }): ReactElement {
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   if (notice !== null) {
@@ -333,6 +340,11 @@ function Pane({
           </div>
         </div>
         <span className="pane-tools">
+          {writable && edit?.editable === true ? (
+            <button type="button" className="edit">
+              Edit
+            </button>
+          ) : null}
           <button type="button" className="copy" aria-live="polite">
             Copy link
           </button>
@@ -352,6 +364,11 @@ function Pane({
           </button>
         </span>
       </header>
+      {writable && edit !== null && !edit.editable ? (
+        <p className="pane-edit-note" role="note">
+          {edit.message ?? "This file cannot be edited."}
+        </p>
+      ) : null}
       {body}
     </>
   );
@@ -369,6 +386,8 @@ interface PageProps {
   entries: ListingEntry[];
   /** The filter the address carries, kept by the links back to the folder. */
   query?: string | null;
+  writable: boolean;
+  edit: Editability | null;
 }
 
 /** A tree path as a URL: segments encoded, slashes kept. */
@@ -381,7 +400,7 @@ function handleLabel(crumbs: Crumb[]): string {
   return crumbs.length === 0 ? "Files" : crumbs[crumbs.length - 1]!.name;
 }
 
-function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = null }: PageProps): ReactElement {
+function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = null, writable, edit }: PageProps): ReactElement {
   // Counts describe the folder even when the opening listing is hidden.
   const files = paths.filter((path) => !path.endsWith("/"));
   // The folder the reader is in, as a link: with a file open it is the way back
@@ -404,6 +423,8 @@ function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = 
           fileCount={files.length}
           folder={handleLabel(crumbs)}
           query={query}
+          writable={writable}
+          edit={edit}
         />
       </section>
     </div>
@@ -432,6 +453,7 @@ export function directoryPage({
   token,
   theme,
   writable = false,
+  entryRoot,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -439,6 +461,28 @@ export function directoryPage({
     return null;
   }
   const listing = treeListing(dir, selected);
+  const editRoot = entryRoot ?? dir;
+  const editablePaths: string[] = [];
+  const editInfo = new Map<string, Editability>();
+  if (writable) {
+    for (const path of listing.paths) {
+      if (path.endsWith("/")) continue;
+      let rel: string;
+      try {
+        rel = relative(editRoot, join(dir, path)).split(sep).join("/");
+      } catch {
+        continue;
+      }
+      const info = editabilityOf(editRoot, rel);
+      editInfo.set(path, info);
+      if (info.editable) editablePaths.push(path);
+    }
+  }
+  const selectedEdit =
+    writable && pane !== null
+      ? (editInfo.get(pane.path) ??
+        editabilityOf(editRoot, relative(editRoot, join(dir, pane.path)).split(sep).join("/")))
+      : null;
   const options = treeOptions(listing.paths, listing.unloaded, listing.expanded, selected, query);
   const treeHtml =
     listing.paths.length === 0
@@ -472,7 +516,7 @@ export function directoryPage({
     },
     // Read-only pages carry no write hook at all; the client reads this only
     // when the entry can accept writes.
-    ...(writable ? { writable: true } : {}),
+    ...(writable ? { writable: true, editable: editablePaths } : {}),
   };
   const script =
     `window.__openxTree=${scriptSafe(data)};\n` +
@@ -492,6 +536,8 @@ export function directoryPage({
       paths={listing.paths}
       entries={entries}
       query={query}
+      writable={writable}
+      edit={selectedEdit}
     />,
   );
   return generatedPage({
