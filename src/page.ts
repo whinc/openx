@@ -322,6 +322,7 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
 [data-slot="dialog-content"].help-sheet,
 [data-slot="dialog-content"].move-dialog,
+[data-slot="dialog-content"].info-dialog,
 [data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
   border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px;
@@ -329,7 +330,17 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   box-shadow: var(--shadow-sheet); }
 [data-slot="dialog-content"].help-sheet:focus,
 [data-slot="dialog-content"].move-dialog:focus,
+[data-slot="dialog-content"].info-dialog:focus,
 [data-slot="alert-dialog-content"].confirm-dialog:focus { outline: none; }
+[data-slot="dialog-content"].info-dialog { width: min(480px, calc(100vw - 32px)); }
+.info-dialog [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
+.info-dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px;
+  margin: 0 0 16px; }
+.info-dialog dt { font: 600 12px/1.6 ${PAGE_MONO}; }
+.info-dialog dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.info-dialog .info-actions { margin: 0; text-align: right; }
+.info-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--text); cursor: pointer; }
 .confirm-dialog [data-slot="alert-dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
 .confirm-dialog [data-slot="alert-dialog-description"] { margin: 0 0 16px; color: var(--muted); }
 .confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
@@ -586,8 +597,10 @@ section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px
    halfway across the page, so the heading keeps only its weight. Scoped to the
    document body, so a pane's own headings keep whatever rule they are given. */
 section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
-section.pane .pane-heading { display: flex; gap: 4px 10px; align-items: baseline;
-  flex-wrap: wrap; min-width: 0; }
+/* The filename and its meta moved into the View info dialog; the heading stays
+   in the document for the pane's accessible name without taking a row. */
+section.pane .pane-heading { position: absolute; width: 1px; height: 1px; padding: 0;
+  margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 section.pane .pane-title { margin: 0; padding: 0; border: 0;
   font: 450 24px/32px ${PAGE_FONT}; letter-spacing: -0.04em; color: var(--text);
   word-break: normal; overflow-wrap: anywhere; }

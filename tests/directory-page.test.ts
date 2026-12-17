@@ -121,6 +121,8 @@ describe("directoryPage", () => {
     expect(markup).toContain('data-relative="note.md"');
     expect(markup).toContain('class="pane-path-copy"');
     expect(markup).toContain('class="pane-path-toggle"');
+    expect(markup).toContain('class="pane-path-info"');
+    expect(markup).toContain("View info");
     expect(markup).toContain("<h1>hi</h1>");
 
     // The page's address has lost its token to a cookie; a copied link has to

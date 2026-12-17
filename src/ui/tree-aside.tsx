@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { ConfirmHost } from "../client/confirm.tsx";
+import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
 
@@ -163,6 +164,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
         </>
       ) : null}
       <HelpSheet />
+      <FileInfoDialog />
     </aside>
   );
 }

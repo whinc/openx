@@ -199,6 +199,9 @@ function PanePath({
         >
           Absolute path
         </button>
+        <button type="button" className="pane-path-info">
+          View info
+        </button>
       </span>
     </div>
   );
