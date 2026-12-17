@@ -86,6 +86,25 @@ describe("directoryPage", () => {
     expect(html).toContain('<span class="here">b</span>');
   });
 
+  test("the pane path is complete relative to the served root and can show its absolute path", () => {
+    mkdirSync(join(root, "a"));
+    put("a/note.md", "# hi");
+    const html = directoryPage({
+      id: ID,
+      dir: join(root, "a"),
+      rel: "a",
+      servedRoot: root,
+      nonce: "n1",
+      pane: { name: "note.md", path: "note.md", url: "note.md", meta: "Markdown · 4 B", kind: "html", content: "<h1>hi</h1>" },
+    })!;
+
+    expect(html).toContain('data-relative="a/note.md"');
+    expect(html).toContain(`data-absolute="${join(root, "a", "note.md")}"`);
+    expect(html).toContain('<a class="pane-dir" href="?" title="Back to the folder">a/note.md</a>');
+    expect(html).toContain("Show absolute path");
+    expect(JSON.parse(html.match(/window\.__openxTree=(.*?);/)![1]!).rootPath).toBe(root);
+  });
+
   test("the pane is the file: markup, an image, a frame or a sentence", () => {
     put("note.md", "# hi");
 
@@ -99,6 +118,9 @@ describe("directoryPage", () => {
     expect(markup).toContain('<h1 class="pane-title" id="pane-title" title="note.md">note.md</h1>');
     expect(markup).toContain('<a href="note.md" target="_blank" rel="noopener">Open without the tree</a>');
     expect(markup).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
+    expect(markup).toContain('data-relative="note.md"');
+    expect(markup).toContain('class="pane-path-copy"');
+    expect(markup).toContain('class="pane-path-toggle"');
     expect(markup).toContain("<h1>hi</h1>");
 
     // The page's address has lost its token to a cookie; a copied link has to

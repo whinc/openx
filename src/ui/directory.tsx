@@ -2,7 +2,7 @@
 // Rendered to HTML on the server; the client bundle only hydrates the tree.
 
 import { readdirSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
@@ -68,14 +68,12 @@ export function treeOptions(
 }
 
 /**
- * Copy the address the reader is on. The chosen file is part of this page's
- * URL, so the address bar already is the file's link; the button only makes
- * that fact visible.
+ * Page actions: copy the address the reader is on (the chosen file is part of
+ * its URL), copy the pane's path, and toggle that path between relative and
+ * absolute.
  */
 function copyScript(token?: string): string {
   return `addEventListener("DOMContentLoaded", function () {
-  var button = document.querySelector(".pane-head button.copy");
-  if (!button) return;
   // The page's own address has had its token turned into a cookie, so a link
   // handed to another browser needs the token put back.
   var token = ${JSON.stringify(token ?? "")};
@@ -84,42 +82,36 @@ function copyScript(token?: string): string {
     if (token) link.searchParams.set("token", token);
     return link.toString();
   };
-  var done = function () {
-    button.textContent = "Copied";
-    setTimeout(function () { button.textContent = "Copy link"; }, 1500);
-  };
-  // A refused clipboard must not look like a copy that worked.
-  var failed = function () {
-    button.textContent = "Copy failed \u00b7 use the address";
-    setTimeout(function () { button.textContent = "Copy link"; }, 2500);
+  var flash = function (button, text, rest, ms) {
+    button.textContent = text;
+    setTimeout(function () { button.textContent = rest; }, ms);
   };
   // The async clipboard is the first move: it leaves the page's selection and
   // focus alone. The selection trick is the fallback for a browser without it,
   // a denied permission, or a prompt that never answers — a button that stays
   // mute reads as broken.
-  var settled = false;
-  var finish = function (copied) {
-    if (settled) return;
-    settled = true;
-    if (copied) done();
-    else failed();
-  };
-  button.addEventListener("click", function () {
-    settled = false;
+  var copy = function (value, button, rest, failedText) {
+    var settled = false;
+    var finish = function (copied) {
+      if (settled) return;
+      settled = true;
+      if (copied) flash(button, "Copied", rest, 1500);
+      else flash(button, failedText, rest, 2500);
+    };
     if (!navigator.clipboard) {
-      finish(legacy());
+      finish(legacy(value));
       return;
     }
-    navigator.clipboard.writeText(address()).then(
+    navigator.clipboard.writeText(value).then(
       function () { finish(true); },
-      function () { finish(legacy()); },
+      function () { finish(legacy(value)); },
     );
-    setTimeout(function () { if (!settled) finish(legacy()); }, 800);
-  });
-  function legacy() {
+    setTimeout(function () { if (!settled) finish(legacy(value)); }, 800);
+  };
+  var legacy = function (value) {
     var active = document.activeElement;
     var field = document.createElement("textarea");
-    field.value = address();
+    field.value = value;
     field.setAttribute("readonly", "");
     field.style.position = "fixed";
     field.style.opacity = "0";
@@ -137,18 +129,78 @@ function copyScript(token?: string): string {
       if (active && typeof active.focus === "function") active.focus();
     }
     return copied;
-  }
+  };
+  var showPath = function (row, absolute) {
+    var relativePath = row.getAttribute("data-relative") || "";
+    var absolutePath = row.getAttribute("data-absolute") || "";
+    var display = row.querySelector(".pane-dir");
+    if (display) display.textContent = absolute ? absolutePath : relativePath;
+    row.setAttribute("data-mode", absolute ? "absolute" : "relative");
+    var toggle = row.querySelector(".pane-path-toggle");
+    if (toggle) {
+      toggle.textContent = absolute ? "Relative path" : "Absolute path";
+      toggle.setAttribute("aria-label", absolute ? "Show relative path" : "Show absolute path");
+      toggle.setAttribute("aria-pressed", absolute ? "true" : "false");
+    }
+  };
+  // Delegated so a pane refreshed in place keeps both actions alive.
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var linkButton = target.closest(".pane-head button.copy");
+    if (linkButton) {
+      copy(address(), linkButton, "Copy link", "Copy failed \\u00b7 use the address");
+      return;
+    }
+    var row = target.closest(".pane-path");
+    if (!row) return;
+    if (target.closest(".pane-path-toggle")) {
+      showPath(row, row.getAttribute("data-mode") !== "absolute");
+      return;
+    }
+    var pathButton = target.closest(".pane-path-copy");
+    if (!pathButton) return;
+    var display = row.querySelector(".pane-dir");
+    if (!display) return;
+    copy(display.textContent || "", pathButton, "Copy path", "Copy failed");
+  });
 });`;
 }
 
-/** The folders a path lives under: context above the file name, and the way back. */
-function ParentPath({ path, back }: { path: string; back: string }): ReactElement | null {
-  const cut = path.lastIndexOf("/");
-  if (cut === -1) return null;
+/** The full path relative to the served root: context above the file name, and the way back. */
+function PanePath({
+  relativePath,
+  absolutePath,
+  back,
+}: {
+  relativePath: string;
+  absolutePath: string;
+  back: string;
+}): ReactElement {
   return (
-    <a className="pane-dir" href={back} title="Back to the folder">
-      {path.slice(0, cut + 1)}
-    </a>
+    <div
+      className="pane-path"
+      data-relative={relativePath}
+      data-absolute={absolutePath}
+      data-mode="relative"
+    >
+      <a className="pane-dir" href={back} title="Back to the folder">
+        {relativePath}
+      </a>
+      <span className="pane-path-actions">
+        <button type="button" className="pane-path-copy" aria-live="polite">
+          Copy path
+        </button>
+        <button
+          type="button"
+          className="pane-path-toggle"
+          aria-label="Show absolute path"
+          aria-pressed="false"
+        >
+          Absolute path
+        </button>
+      </span>
+    </div>
   );
 }
 
@@ -214,6 +266,8 @@ function Pane({
   query,
   writable,
   edit,
+  pathRelative,
+  pathAbsolute,
 }: {
   pane: PaneView | null;
   empty: boolean;
@@ -229,6 +283,10 @@ function Pane({
   query: string | null;
   writable: boolean;
   edit: Editability | null;
+  /** The open file's path relative to the served root. */
+  pathRelative: string;
+  /** The open file's absolute path. */
+  pathAbsolute: string;
 }): ReactElement {
   const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
   if (notice !== null) {
@@ -331,7 +389,7 @@ function Pane({
     <>
       <header className="pane-head">
         <div className="pane-file">
-          <ParentPath path={pane.path} back={back} />
+          <PanePath relativePath={pathRelative} absolutePath={pathAbsolute} back={back} />
           <div className="pane-heading">
             <h1 className="pane-title" id="pane-title" title={pane.path}>
               {pane.name}
@@ -379,6 +437,8 @@ interface PageProps {
   empty: boolean;
   crumbs: Crumb[];
   pane: PaneView | null;
+  paneRelativePath: string;
+  paneAbsolutePath: string;
   notice: PageNotice | null;
   /** The current level, for a reader whose browser runs no script. */
   paths: string[];
@@ -400,7 +460,20 @@ function handleLabel(crumbs: Crumb[]): string {
   return crumbs.length === 0 ? "Files" : crumbs[crumbs.length - 1]!.name;
 }
 
-function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = null, writable, edit }: PageProps): ReactElement {
+function Page({
+  asideHtml,
+  empty,
+  crumbs,
+  pane,
+  paneRelativePath,
+  paneAbsolutePath,
+  notice,
+  paths,
+  entries,
+  query = null,
+  writable,
+  edit,
+}: PageProps): ReactElement {
   // Counts describe the folder even when the opening listing is hidden.
   const files = paths.filter((path) => !path.endsWith("/"));
   // The folder the reader is in, as a link: with a file open it is the way back
@@ -425,6 +498,8 @@ function Page({ asideHtml, empty, crumbs, pane, notice, paths, entries, query = 
           query={query}
           writable={writable}
           edit={edit}
+          pathRelative={paneRelativePath}
+          pathAbsolute={paneAbsolutePath}
         />
       </section>
     </div>
@@ -462,6 +537,9 @@ export function directoryPage({
   }
   const listing = treeListing(dir, selected);
   const root = servedRoot ?? dir;
+  const paneRelativePath =
+    pane === null ? "" : relative(root, join(dir, pane.path)).split(sep).join("/");
+  const paneAbsolutePath = pane === null ? "" : join(dir, pane.path);
   const listingEdit = writable ? editabilityForListing(root, dir, listing.paths) : null;
   const editablePaths = listingEdit?.editable ?? [];
   const selectedEdit =
@@ -488,6 +566,7 @@ export function directoryPage({
     ...options,
     entry: id,
     dir: rel,
+    rootPath: root,
     name: basename(dir),
     selected,
     query,
@@ -517,6 +596,8 @@ export function directoryPage({
       empty={listing.paths.length === 0}
       crumbs={crumbs}
       pane={pane}
+      paneRelativePath={paneRelativePath}
+      paneAbsolutePath={paneAbsolutePath}
       notice={notice}
       paths={listing.paths}
       entries={entries}

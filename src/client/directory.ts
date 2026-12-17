@@ -33,6 +33,8 @@ interface TreeData {
   entry: string;
   /** The page's directory, entry-relative and already percent-encoded. */
   dir: string;
+  /** The served root as an absolute path, for the pane's absolute-path toggle. */
+  rootPath: string;
   /** The folder's own name, for the tree's accessible name. */
   name: string;
   /** The filter the address carried, restored on the first paint. */
@@ -589,23 +591,19 @@ function boot(data: TreeData): void {
       title.textContent = base;
       title.title = newSelected;
     }
-    const cut = newSelected.lastIndexOf("/");
-    const dirLink = document.querySelector<HTMLElement>(".pane-dir");
-    if (cut === -1) {
-      dirLink?.remove();
-    } else if (dirLink !== null) {
-      dirLink.textContent = newSelected.slice(0, cut + 1);
-    } else {
-      const paneFile = document.querySelector<HTMLElement>(".pane-file");
-      if (paneFile !== null) {
-        const parentLink = document.createElement("a");
-        parentLink.className = "pane-dir";
-        parentLink.title = "Back to the folder";
-        const query = new URL(window.location.href).searchParams.get("q");
-        parentLink.href = query === null || query === "" ? "?" : "?q=" + encodeURIComponent(query);
-        parentLink.textContent = newSelected.slice(0, cut + 1);
-        const heading = paneFile.querySelector<HTMLElement>(".pane-heading");
-        paneFile.insertBefore(parentLink, heading ?? paneFile.firstChild);
+    const pathRow = document.querySelector<HTMLElement>(".pane-path");
+    if (pathRow !== null) {
+      const relative = joinRel(pageDir, newSelected);
+      const rootPath = data.rootPath;
+      const absolute =
+        rootPath === "" || rootPath === "/"
+          ? rootPath + relative
+          : rootPath.replace(/\/+$/, "") + "/" + relative;
+      pathRow.dataset.relative = relative;
+      pathRow.dataset.absolute = absolute;
+      const display = pathRow.querySelector<HTMLElement>(".pane-dir");
+      if (display !== null) {
+        display.textContent = pathRow.dataset.mode === "absolute" ? absolute : relative;
       }
     }
     const encoded = encodeRelPath(newSelected);
@@ -1656,7 +1654,7 @@ function boot(data: TreeData): void {
             contextMenu: {
               enabled: true,
               triggerMode: "both" as const,
-              buttonVisibility: "always" as const,
+              buttonVisibility: "when-needed" as const,
               render: renderRowMenu,
               onClose: closeActiveRowMenu,
             },

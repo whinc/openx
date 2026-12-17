@@ -572,7 +572,13 @@ section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: basel
 section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
 /* The path is context above the filename, set in the mono face a path belongs to. */
 section.pane .pane-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-section.pane .pane-dir { color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; overflow-wrap: anywhere; }
+section.pane .pane-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+section.pane .pane-dir { color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; overflow-wrap: anywhere; min-width: 0; }
+section.pane .pane-path-actions { display: inline-flex; flex: none; gap: 8px; align-items: baseline;
+  font: 400 12px/1.5 ${PAGE_FONT}; white-space: nowrap; }
+section.pane .pane-path button { font: inherit; padding: 4px 0; border: 0; background: none;
+  color: var(--muted); cursor: pointer; }
+section.pane .pane-path button:hover { color: var(--text); text-decoration: underline; }
 section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px;
   white-space: nowrap; }
 /* a document's h1 sits inside the 38rem prose column while its tables use the
@@ -660,6 +666,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
   aside.tree .tree-handle,
   section.pane .pane-dir,
+  section.pane .pane-path button,
   section.pane table.listing td.name a,
   section.pane table.listing td.name .folder,
   section.pane div.pane-empty p.hint a,
