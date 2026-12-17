@@ -587,9 +587,23 @@ function boot(data: TreeData): void {
   const updatePaneMeta = (newSelected: string): void => {
     const base = nameOf(newSelected);
     const title = document.querySelector<HTMLElement>(".pane-title");
+    const previousName = title?.textContent ?? "";
     if (title !== null) {
       title.textContent = base;
       title.title = newSelected;
+    }
+    // This fallback update has no server MIME: a rename that changes the
+    // extension must drop the old Type and size rather than let View info
+    // show it for the new name.
+    if (title !== null && previousName !== base) {
+      const extension = (name: string): string => {
+        const cut = name.lastIndexOf(".");
+        return cut <= 0 ? "" : name.slice(cut + 1).toLowerCase();
+      };
+      if (extension(previousName) !== extension(base)) {
+        const meta = document.querySelector<HTMLElement>(".pane-meta");
+        if (meta !== null) meta.textContent = "";
+      }
     }
     const pathRow = document.querySelector<HTMLElement>(".pane-path");
     if (pathRow !== null) {
