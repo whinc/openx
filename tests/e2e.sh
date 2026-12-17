@@ -2,6 +2,11 @@
 # End-to-end: the real CLI against an isolated runtime directory and a port the
 # OS handed out, asserting through stdout and HTTP only.
 #
+# Shards run concurrently by default, each in its own temp directory: core,
+# attach, stalled, cli, idle, locks, serving, gitignore, streams, restart, write.
+# E2E_SHARD=<name> runs one shard inline; E2E_ONLY=attach,gitignore runs only the
+# named shards (in parallel). Slow idle/timeout waits still belong to their shard.
+#
 # The CLI under test is the working tree by default; tests/channels.sh sets
 # OPENX_E2E_CLI to the compiled binary or to an npm-tarball install and runs the
 # same file against it, so no assertion here may assume src/main.ts.
@@ -32,6 +37,68 @@ free_port() {
 
 req() { curl -sS --noproxy '*' --max-time 5 "$@"; }
 code() { req -o /dev/null -w '%{http_code}' "$@"; }
+id_of() {
+  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
+}
+url_path() {
+  printf '%s' "$1" | sed 's/?.*//'
+}
+changes_in() {
+  n=$(grep -c '^event: change' "$1" 2>/dev/null) || n=0
+  [ -n "$n" ] || n=0
+  printf '%s' "$n"
+}
+wait_changes() {  # file count tries
+  i=0
+  while [ "$i" -lt "$3" ]; do
+    [ "$(changes_in "$1")" -ge "$2" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+want() { [ "${E2E_SHARD:-}" = "$1" ]; }
+
+# Drivers only: a child runs one shard in its own temp directory; the driver
+# spawns every selected shard and prints their logs in a fixed order.
+all_shards="core attach stalled cli idle locks serving gitignore streams restart write"
+if [ -z "${E2E_SHARD:-}" ]; then
+  wanted=$(printf '%s' "${E2E_ONLY:-$all_shards}" | tr ',' ' ')
+  selected=""
+  for w in $wanted; do
+    case " $all_shards " in *" $w "*) ;; *)
+      echo "openx e2e: unknown E2E_ONLY shard: $w (known: $all_shards)" >&2
+      exit 2 ;;
+    esac
+  done
+  for s in $all_shards; do
+    case " $wanted " in *" $s "*) selected="$selected $s" ;; esac
+  done
+  selected=${selected# }
+  if [ "$(printf '%s' "$selected" | wc -w | tr -d ' ')" -gt 1 ]; then
+    logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT INT TERM
+    for s in $selected; do
+      E2E_SHARD="$s" E2E_CHILD=1 sh "$0" >"$logs/$s.log" 2>&1 &
+      eval "pid_$s=$!"
+    done
+    fail=0
+    for s in $selected; do
+      eval "pid=\$pid_$s"
+      rc=0
+      wait "$pid" || rc=$?
+      cat "$logs/$s.log"
+      n=$(grep -c '^not ok' "$logs/$s.log" 2>/dev/null) || n=0
+      if [ "$rc" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
+      fail=$((fail + n))
+    done
+    printf '\n%s failure(s)\n' "$fail"
+    [ "$fail" -eq 0 ]
+    exit $?
+  fi
+  E2E_SHARD=$selected
+fi
 
 mkdir -p "$tmp/work" "$tmp/rt" "$tmp/rt-idle" "$tmp/bin"
 chmod 700 "$tmp/rt" "$tmp/rt-idle"
@@ -60,6 +127,7 @@ port=$(free_port)
 origin="http://127.0.0.1:$port"
 cd "$tmp/work" || exit 1
 
+if want core; then
 # --- cold start prints one bare URL per path -------------------------------
 out=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" notes.txt 2>"$tmp/start.err")
 rc=$?
@@ -1154,6 +1222,8 @@ grep -q 'Binding belongs to the daemon' "$tmp/help.out" \
   && pass "help discloses that binding belongs to the daemon" \
   || bad "help discloses that binding belongs to the daemon"
 
+fi
+if want attach; then
 # --- attach and the log ---------------------------------------------------
 mkdir -p "$tmp/rt-attach"
 chmod 700 "$tmp/rt-attach"
@@ -1232,6 +1302,8 @@ rc=$?
 [ "$rc" -eq 1 ] && pass "attach with no daemon exits 1" || bad "attach with no daemon exits 1" "rc=$rc"
 grep -q "no daemon is running" "$tmp/attachnd.err" && pass "attach with no daemon says so" || bad "attach with no daemon says so" "$(cat "$tmp/attachnd.err")"
 
+fi
+if want stalled; then
 # --- a stalled daemon is reported, never killed ---------------------------
 # ping answers at once and every other op stalls 12 s, so both timeout
 # wordings are reachable without a genuinely slow render.
@@ -1266,6 +1338,8 @@ grep -q "busy" "$tmp/slowreg.err" && bad "a stalled register is never called bus
 kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out register does not kill the daemon" || bad "a timed-out register does not kill the daemon"
 kill "$slow_pid" 2>/dev/null
 
+fi
+if want cli; then
 # --- a register that lost its daemon is retried once ----------------------
 # The fixture answers ping and then goes away instead of answering register,
 # which is what a daemon reaching its idle window between the probe and the
@@ -1301,6 +1375,8 @@ vanish_daemon=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-vanish/server.js
 OPENX_RUNTIME_DIR="$tmp/rt-vanish" "$cli_bin" stop >/dev/null 2>&1
 kill "$vanish_pid" 2>/dev/null
 
+fi
+if want core; then
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
@@ -1349,6 +1425,8 @@ OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt
 sleep 0.5
 [ -f "$tmp/opened" ] && bad "--no-open does not launch the opener" || pass "--no-open does not launch the opener"
 
+fi
+if want idle; then
 # --- idle exit and a stale link -------------------------------------------
 port2=$(free_port)
 old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
@@ -1372,6 +1450,8 @@ sleep 2
 if kill -0 "$pid3" 2>/dev/null; then pass "--idle 0 keeps the daemon alive"; else bad "--idle 0 keeps the daemon alive"; fi
 OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want core; then
 # --- stop -----------------------------------------------------------------
 OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" stop >/dev/null 2>&1
 rc=$?
@@ -1380,6 +1460,8 @@ sleep 0.3
 kill -0 "$daemon_pid" 2>/dev/null && bad "stop ends the daemon" || pass "stop ends the daemon"
 
 
+fi
+if want cli; then
 # --- two cold starts race into one daemon ---------------------------------
 mkdir -p "$tmp/rt-race"
 chmod 700 "$tmp/rt-race"
@@ -1438,6 +1520,8 @@ kill_old=$(req -o /dev/null -w '%{http_code}' "$kill_url")
 [ "$kill_old" = "403" ] && pass "the pre-SIGKILL URL is 403 after the restart" || bad "the pre-SIGKILL URL is 403 after the restart" "got $kill_old"
 OPENX_RUNTIME_DIR="$tmp/rt-kill" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want locks; then
 # --- a live lock holder is waited for, never displaced ---------------------
 mkdir -p "$tmp/rt-lock-live"
 chmod 700 "$tmp/rt-lock-live"
@@ -1489,6 +1573,8 @@ take_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-take/server.json")
   && pass "the takeover records the new daemon" || bad "the takeover records the new daemon"
 OPENX_RUNTIME_DIR="$tmp/rt-take" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want cli; then
 # --- a runtime directory another account can read is a hard failure ------
 # The token lives in that directory, so a wrong mode is refused by name and by
 # found mode, and refused at once instead of hanging — the successor to the
@@ -1523,6 +1609,8 @@ grep -q 'point OPENX_RUNTIME_DIR' "$tmp/rtignored.err" \
   || pass "an ignored variable is not blamed for the directory"
 chmod 700 "$tmp/xdg/openx"
 
+fi
+if want cli; then
 # --- port collisions: four different stories ------------------------------
 # 1. a program that is not openx
 mkdir -p "$tmp/rt-foreign"
@@ -1599,6 +1687,8 @@ grep -q "different runtime directory" "$tmp/other.err" && grep -q "OPENX_RUNTIME
 kill "$other_pid" 2>/dev/null
 OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want cli; then
 # --- a protocol mismatch is fatal, and stop still works via the pid --------
 mkdir -p "$tmp/rt-old"
 chmod 700 "$tmp/rt-old"
@@ -1643,6 +1733,8 @@ i=0
 while [ "$i" -lt 50 ] && kill -0 "$gate_pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 kill -0 "$gate_pid" 2>/dev/null && bad "an exempt stop still ends the daemon" || pass "an exempt stop still ends the daemon"
 
+fi
+if want serving; then
 # --- live reload ----------------------------------------------------------
 # A tree of its own, so these registrations start cold and the watcher is the
 # only thing under test.
@@ -1667,22 +1759,6 @@ sse_open() {  # file [last]
       "$live_origin/__events/$live_id?token=$live_tok" >"$1" &
   fi
   extra_pids="$extra_pids $!"
-}
-
-changes_in() {
-  n=$(grep -c '^event: change' "$1" 2>/dev/null) || n=0
-  [ -n "$n" ] || n=0
-  printf '%s' "$n"
-}
-
-wait_changes() {  # file count tries
-  i=0
-  while [ "$i" -lt "$3" ]; do
-    [ "$(changes_in "$1")" -ge "$2" ] && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
 }
 
 got=$(code "$live_origin/__events/$live_id")
@@ -1774,6 +1850,8 @@ grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with c
 got=$(code "$live_origin/d/$live_id/?token=$live_tok")
 [ "$got" = "404" ] && pass "a closed entry is 404" || bad "a closed entry is 404" "got $got"
 
+fi
+if want gitignore; then
 # --- .gitignore filtering --------------------------------------------------
 # A directory's .gitignore silences change events for the paths it ignores,
 # while the tree and the opening listing still show them.
@@ -1907,8 +1985,11 @@ sleep 0.5
   || bad "gitignore: a normal file entry still raises a change" "$(cat "$sse_note")"
 gi_cli stop >/dev/null 2>&1
 
+fi
+if want streams; then
 # --- idle with streams ----------------------------------------------------
-mkdir -p "$tmp/rt-live-idle"
+mkdir -p "$tmp/live" "$tmp/rt-live-idle"
+printf '# live\n' >"$tmp/live/doc.md"
 chmod 700 "$tmp/rt-live-idle"
 portI=$(free_port)
 idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
@@ -1952,7 +2033,8 @@ kill -0 "$hold_pid" 2>/dev/null && pass "closing the last stream leaves a full i
 i=0
 while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
 kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
-
+fi
+if want serving; then
 # close --all revokes every entry the daemon still holds, and only those
 close_all_out=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" close --all 2>"$tmp/close-all.err")
 rc=$?
@@ -1962,6 +2044,8 @@ printf '%s' "$close_all_out" | grep -Fq "closed $solo_id" && pass "close --all n
 
 OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want serving; then
 # --- network scope --------------------------------------------------------
 # The default is loopback-only; a LAN listener is announced where it is used,
 # and every explicit start-up flag a running daemon cannot honour fails with
@@ -2276,6 +2360,8 @@ printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists 
 OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
 
 
+fi
+if want restart; then
 # --- restart keeps the links; persistence keeps them across daemons ---------
 mkdir -p "$tmp/work/state" "$tmp/rt-state" "$tmp/state"
 chmod 700 "$tmp/rt-state" "$tmp/state"
@@ -2396,6 +2482,8 @@ HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" stop >/dev/nul
 p_version=$(OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --version 2>/dev/null)
 [ "$(printf '%s\n' "$p_version" | sed -n '2p')" = "daemon not running" ] && pass "version says when no daemon runs" || bad "version says when no daemon runs" "$p_version"
 
+fi
+if want serving; then
 # --- configuration file ---------------------------------------------------
 mkdir -p "$tmp/cfg-home/.openx" "$tmp/rt-cfg"
 chmod 700 "$tmp/rt-cfg"
@@ -2434,6 +2522,8 @@ case "$cfg_warn" in
 esac
 cfg_cli stop >/dev/null 2>&1
 
+fi
+if want write; then
 # --- write mode and per-entry read-only -----------------------------------
 help_out=$("$cli_bin" --help 2>/dev/null)
 printf '%s' "$help_out" | grep -Fq -- '--disable-write' && pass "help: documents --disable-write" || bad "help: documents --disable-write"
@@ -2996,5 +3086,8 @@ fi
 HOME="$tmp/wlan-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
 w_cli stop >/dev/null 2>&1
 
-printf '\n%s failure(s)\n' "$fail"
+fi
+if [ -z "${E2E_CHILD:-}" ]; then
+  printf '\n%s failure(s)\n' "$fail"
+fi
 [ "$fail" -eq 0 ]
