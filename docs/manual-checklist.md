@@ -4,11 +4,13 @@ The page script is deliberately outside the automated seams: driving
 `visibilitychange`, a dismissed banner and a browser's connection pool needs a
 real browser, and a headless harness would cost more than the behaviour it
 protects. Everything else about the stream — frames, counters, replay, the four
-stream cap, close — is asserted by `tests/e2e.sh`.
+stream cap, close — is asserted by `tests/e2e.sh`, and the probe timeout (item 8)
+by `tests/stream-probe.test.ts`.
 
-Run these ten checks by hand after changing `src/page.ts` or the
-`/__events` route. Start with a directory entry whose page is tall enough to
-scroll and whose tree has a nested file:
+Run these ten checks after changing `src/page.ts` or the
+`/__events` route. Item 8 is automated by `bun test tests/stream-probe.test.ts`;
+the other nine still need a browser. Start with a directory entry whose page is
+tall enough to scroll and whose tree has a nested file:
 
 ```sh
 openx --no-open --idle 600 --port 8087 ~/notes
@@ -35,9 +37,13 @@ openx --no-open --idle 600 --port 8087 ~/notes
 7. **A closed entry shows `gone`.** From another terminal run
    `openx close <id>`: the open page shows `Entry closed` immediately, and a
    reload answers 404 (`no longer served`).
-8. **A probe that times out shows the same `unreachable` state.** Freeze the
-   daemon (`kill -STOP <pid>`): the probe gets no answer, and after 3 s the bar
-   reads `server stopped`. `kill -CONT <pid>` afterwards.
+8. **A probe that times out shows the same `unreachable` state (automated).**
+   Run `bun test tests/stream-probe.test.ts`: it boots the emitted page script
+   with a failing stream and a `fetch` probe that never answers, advances the
+   fake clock 3 s, and asserts the bar reads `server stopped · re-run the openx
+   command` without retrying. To observe it by hand, freeze the daemon
+   (`kill -STOP <pid>`), make the stream fail (hide and show the tab with
+   `/__events` blocked), wait 3 s, then `kill -CONT <pid>`.
 9. **Reload keeps the scroll position.** Scroll halfway down, press `Reload`:
    the page reloads and comes back at the same offset.
 10. **A seventh page still opens.** Open six tabs on generated pages: the first

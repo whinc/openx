@@ -15,6 +15,10 @@ set -u
 repo=$(cd "$(dirname "$0")/.." && pwd)
 bun_bin=$(command -v bun) || { echo "bun not found" >&2; exit 1; }
 tmp=$(mktemp -d)
+# Isolate the default HOME so a real ~/.openx/config.toml cannot change what
+# the suite asserts; tests that need their own HOME set it explicitly.
+mkdir -p "$tmp/e2e-home"
+export HOME="$tmp/e2e-home"
 trap 'cleanup' EXIT INT TERM
 fail=0
 pass() { printf 'ok %s\n' "$1"; }

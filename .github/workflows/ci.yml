@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: "1.4.5"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install the dependencies
+        run: bun install --frozen-lockfile
+      - name: Vendored assets match their build record
+        run: bun scripts/vendor-assets.ts --check
+      - name: The curl installer parses
+        run: sh -n scripts/install.sh
+      - name: Types
+        run: bun run typecheck
+      - name: Unit tests
+        run: bun test
+      - name: End to end
+        run: sh tests/e2e.sh
+      - name: Packaging (tarball install and a compiled binary)
+        run: sh tests/package.sh
+      - name: Both channels (the whole suite against each artifact)
+        run: sh tests/channels.sh

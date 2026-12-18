@@ -48,15 +48,32 @@ is public, where the only repair is moving a tag that may already have shipped.
 
 ```sh
 set -eu
-bun install --frozen-lockfile
-bun scripts/vendor-assets.ts --check
-sh -n scripts/install.sh
-bun run typecheck && bun test && sh tests/e2e.sh
-bun run test:package && bun run test:channels
-for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
-  bun build --compile --target="bun-$t" --outfile "/tmp/openx-$t" src/main.ts || exit 1
-done
-rm -f /tmp/openx-*
+log=/tmp/openx-gate.log
+: > "$log"
+set +e
+(
+  set -eu
+  bun install --frozen-lockfile
+  bun scripts/vendor-assets.ts --check
+  sh -n scripts/install.sh
+  bun run typecheck
+  bun test
+  sh tests/e2e.sh
+  bun run test:package
+  bun run test:channels
+  for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+    bun build --compile --target="bun-$t" --outfile "/tmp/openx-$t" src/main.ts || exit 1
+  done
+) >> "$log" 2>&1
+code=$?
+set -e
+rm -f /tmp/openx-darwin-arm64 /tmp/openx-darwin-x64 /tmp/openx-linux-arm64 /tmp/openx-linux-x64
+if [ "$code" -ne 0 ]; then
+  printf 'gate failed (exit %s); last lines of %s:\n' "$code" "$log" >&2
+  tail -n 120 "$log" >&2
+  exit "$code"
+fi
+echo GATE_OK
 ```
 
 The tests install the npm tarball and run the whole e2e suite against each published

@@ -1,0 +1,187 @@
+import { describe, expect, test } from "bun:test";
+import { setLanguage } from "../src/i18n.ts";
+import { streamScript } from "../src/page.ts";
+
+type Listener = (event: any) => void;
+
+class FakeClassList {
+  private names = new Set<string>();
+  add(...names: string[]) {
+    for (const name of names) this.names.add(name);
+  }
+  remove(...names: string[]) {
+    for (const name of names) this.names.delete(name);
+  }
+  contains(name: string) {
+    return this.names.has(name);
+  }
+}
+
+class FakeNode {
+  id = "";
+  textContent = "";
+  type = "";
+  style: Record<string, string> = {};
+  classList = new FakeClassList();
+  children: FakeNode[] = [];
+  private attrs = new Map<string, string>();
+  private listeners = new Map<string, Listener[]>();
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  setAttribute(name: string, value: string) {
+    this.attrs.set(name, value);
+  }
+  appendChild(child: FakeNode) {
+    this.children.push(child);
+    return child;
+  }
+  insertBefore(child: FakeNode, before: FakeNode | null) {
+    const index = before === null ? -1 : this.children.indexOf(before);
+    if (index >= 0) this.children.splice(index, 0, child);
+    else this.children.unshift(child);
+    return child;
+  }
+  addEventListener(type: string, fn: Listener) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+}
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  closed = false;
+  private listeners = new Map<string, Listener[]>();
+  constructor(public url: string) {
+    FakeEventSource.instances.push(this);
+  }
+  addEventListener(type: string, fn: Listener) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  emit(type: string, event: any = {}) {
+    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+function bootPageScript() {
+  const body = new FakeNode();
+  const documentStub = {
+    readyState: "complete",
+    visibilityState: "visible",
+    body,
+    createElement: (_tag: string) => new FakeNode(),
+    querySelector: (_selector: string) => null,
+    addEventListener: (_type: string, _fn: Listener) => {},
+  };
+  const locationStub = {
+    href: "http://127.0.0.1:8087/f/abc12345/a.md?token=t",
+    pathname: "/f/abc12345/a.md",
+    search: "",
+    reload: () => {},
+  };
+  const storage = new Map<string, string>();
+  const sessionStorageStub = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storage.set(key, value);
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
+  };
+  const windowStub = {
+    scrollY: 0,
+    scrollTo: (_x: number, _y: number) => {},
+    addEventListener: (_type: string, _fn: Listener) => {},
+  };
+  let now = 0;
+  let nextTimer = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const setTimeoutStub = (fn: () => void, ms = 0) => {
+    const id = nextTimer++;
+    timers.set(id, { at: now + ms, fn });
+    return id;
+  };
+  const clearTimeoutStub = (id: unknown) => {
+    timers.delete(id as number);
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    while (true) {
+      const due = [...timers.entries()]
+        .filter(([, timer]) => timer.at <= now)
+        .sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) return;
+      timers.delete(due[0]);
+      due[1].fn();
+    }
+  };
+  const fetchCalls: { url: string; options: unknown }[] = [];
+  const fetchStub = (url: string, options: unknown) => {
+    fetchCalls.push({ url, options });
+    return new Promise<Response>(() => {});
+  };
+
+  FakeEventSource.instances = [];
+  setLanguage("en");
+  const script = streamScript({ id: "abc12345", path: "a.md", index: false });
+  new Function(
+    "window",
+    "document",
+    "location",
+    "sessionStorage",
+    "EventSource",
+    "fetch",
+    "setTimeout",
+    "clearTimeout",
+    script,
+  )(
+    windowStub,
+    documentStub,
+    locationStub,
+    sessionStorageStub,
+    FakeEventSource,
+    fetchStub,
+    setTimeoutStub,
+    clearTimeoutStub,
+  );
+
+  const bar = body.firstChild!;
+  const message = bar.children[0]!;
+  return { bar, message, fetchCalls, advance, FakeEventSource };
+}
+
+describe("the change-stream probe", () => {
+  test("a hung probe shows the unreachable state after 3 s and does not retry", () => {
+    const page = bootPageScript();
+    expect(page.FakeEventSource.instances).toHaveLength(1);
+    expect(page.FakeEventSource.instances[0]!.url).toBe("/__events/abc12345");
+
+    page.FakeEventSource.instances[0]!.emit("error");
+    expect(page.fetchCalls).toEqual([
+      {
+        url: "http://127.0.0.1:8087/f/abc12345/a.md?token=t",
+        options: { cache: "no-store", credentials: "same-origin", redirect: "follow" },
+      },
+    ]);
+    expect(page.message.textContent).toBe("");
+    expect(page.bar.classList.contains("show")).toBe(false);
+
+    page.advance(2999);
+    expect(page.message.textContent).toBe("");
+    expect(page.bar.classList.contains("show")).toBe(false);
+
+    page.advance(1);
+    expect(page.message.textContent).toBe("server stopped · re-run the openx command");
+    expect(page.bar.classList.contains("show")).toBe(true);
+    expect(page.bar.children[1]!.style.display).toBe("none");
+    expect(page.FakeEventSource.instances).toHaveLength(1);
+    expect(page.fetchCalls).toHaveLength(1);
+  });
+});

@@ -40,8 +40,9 @@ commands and recovery steps; this file is the consolidated release gate.
       the write sandbox again. Also check a 390px viewport has no horizontal
       overflow and there are no console errors or warnings.
 - [ ] If the range touches `src/page.ts` or the `/__events` route in
-      `src/daemon.ts`, all ten checks in `docs/manual-checklist.md` were run and
-      their outcomes recorded in the ledger.
+      `src/daemon.ts`, all ten checks in `docs/manual-checklist.md` were run
+      (item 8 is the scripted `bun test tests/stream-probe.test.ts`) and their
+      outcomes recorded in the ledger.
 - [ ] Edge-case ledger: record in the release commit message body (not in the
       tag message or changelog) `change -> case -> evidence (test name, or command
       + observed result)`. Map the categories: CLI output covers TTY and pipe
