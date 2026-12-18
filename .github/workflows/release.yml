@@ -104,6 +104,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      - name: Install the dependencies
+        run: bun install --frozen-lockfile
       - name: Compile the four targets
         run: |
           mkdir -p dist
@@ -151,6 +153,8 @@ jobs:
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
+      - name: Install the dependencies
+        run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
           name: openx-binaries
