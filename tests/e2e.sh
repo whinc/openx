@@ -2368,6 +2368,26 @@ printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists 
 # to the old "a foreign prefix still 404"
 [ "$(code "${p_origin}/notes.md?token=$p_tok")" = "404" ] && pass "foreign prefix still 404" || bad "foreign prefix still 404"
 
+# --- README opens by default ---------------------------------------------
+mkdir -p "$tmp/readme-root" "$tmp/rt-readme"
+chmod 700 "$tmp/rt-readme"
+printf '# Read me first\n' >"$tmp/readme-root/README.md"
+printf '# Other notes\n' >"$tmp/readme-root/notes.md"
+r_port=$(free_port)
+r_url=$(OPENX_RUNTIME_DIR="$tmp/rt-readme" "$cli_bin" --no-open --port "$r_port" "$tmp/readme-root" 2>/dev/null | head -n 1)
+r_path=${r_url%%\?*}
+r_jar=$tmp/readme.jar
+r_page=$(req -L -c "$r_jar" -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_url")
+printf '%s' "$r_page" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "the directory page opens README by default" || bad "the directory page opens README by default" "$(printf '%s' "$r_page" | grep -o 'class="pane-[^"]*"' | head -1)"
+printf '%s' "$r_page" | grep -q '<h2>Read me first</h2>' && pass "the default README is rendered" || bad "the default README is rendered"
+r_headers=$(req -D - -o /dev/null -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_path" | tr -d '\r')
+printf '%s' "$r_headers" | grep -qi '^location:' && bad "the default README keeps the directory URL" "$(printf '%s' "$r_headers" | grep -i '^location:')" || pass "the default README keeps the directory URL"
+r_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=notes.md")
+printf '%s' "$r_chosen" | grep -q '<h2>Other notes</h2>' && ! printf '%s' "$r_chosen" | grep -q 'Read me first' && pass "an explicit ?file= still wins over README" || bad "an explicit ?file= still wins over README"
+r_stale=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=missing.md")
+printf '%s' "$r_stale" | grep -q 'class="pane-notice"' && ! printf '%s' "$r_stale" | grep -q 'Read me first' && pass "a stale ?file= does not fall back to README" || bad "a stale ?file= does not fall back to README"
+OPENX_RUNTIME_DIR="$tmp/rt-readme" "$cli_bin" stop >/dev/null 2>&1
+
 OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
 
 

@@ -46,7 +46,7 @@ import {
   saveForEdit,
   type EditBaseline,
 } from "./fs-ops.ts";
-import { childListing, findListing, treePath } from "./tree.ts";
+import { childListing, findListing, readmePath, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
 import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
@@ -552,18 +552,16 @@ function serveIndex(
 
   // The pane's file is named by the page's own query, relative to this
   // directory. A file that has gone missing leaves the pane empty rather than
-  // costing the reader the tree.
+  // costing the reader the tree. Without one, the directory opens on its README.
   const chosen = url.searchParams.get("file");
   let file: string | null = null;
   let notice: PageNotice | null = null;
   if (chosen !== null && chosen !== "") {
-    const candidate = treePath(dir, chosen);
-    try {
-      if (candidate !== null && statSync(candidate).isFile()) file = candidate;
-    } catch {
-      // a path that vanished between the two calls is simply not shown
-    }
+    file = fileInTree(dir, chosen);
     if (file === null) notice = staleFile(dir, chosen);
+  } else {
+    const readme = readmePath(dir);
+    if (readme !== null) file = fileInTree(dir, readme);
   }
   const selected = file === null ? null : relative(dir, file).split(sep).join("/");
   const pane = file === null ? null : paneForFile(dir, file);
@@ -601,6 +599,18 @@ function serveIndex(
     yield after;
   }
   return serveGenerated(req, headers, page, body());
+}
+
+/** A decoded path under `dir` when it is a regular file this page may show. */
+function fileInTree(dir: string, rel: string): string | null {
+  const candidate = treePath(dir, rel);
+  if (candidate === null) return null;
+  try {
+    return statSync(candidate).isFile() ? candidate : null;
+  } catch {
+    // a path that vanished between the two calls is simply not shown
+    return null;
+  }
 }
 
 /**

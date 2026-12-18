@@ -196,3 +196,47 @@ export function treePath(dir: string, rel: string): string | null {
   }
   return real === dir || real.startsWith(dir + sep) ? real : null;
 }
+
+const README_PLACES = [".github", "", "docs"];
+const README_EXTENSIONS = [".md", ".markdown"];
+
+/**
+ * The README a directory opens with, chosen the way GitHub picks one: the
+ * `.github` directory, then the directory itself, then `docs`. Within one place
+ * `.md` beats `.markdown`, an exact `README` name beats other casing, and the
+ * name itself matches case-insensitively.
+ */
+export function readmePath(dir: string): string | null {
+  for (const place of README_PLACES) {
+    const level = place === "" ? dir : join(dir, place);
+    let names: string[];
+    try {
+      names = readdirSync(level);
+    } catch {
+      continue;
+    }
+    const ranked: { name: string; rank: number; exact: boolean }[] = [];
+    for (const name of names) {
+      const lower = name.toLowerCase();
+      const rank = README_EXTENSIONS.findIndex((extension) => lower === "readme" + extension);
+      if (rank === -1) continue;
+      let isFile = false;
+      try {
+        isFile = statSync(join(level, name)).isFile();
+      } catch {
+        // a dangling link or a vanished entry is not a README
+      }
+      if (isFile) ranked.push({ name, rank, exact: name === "README" + README_EXTENSIONS[rank] });
+    }
+    ranked.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        Number(b.exact) - Number(a.exact) ||
+        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+    const found = ranked[0];
+    if (found !== undefined) return place === "" ? found.name : `${place}/${found.name}`;
+  }
+  return null;
+}
+
