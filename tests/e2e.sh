@@ -2752,7 +2752,7 @@ w_code=$(req -o "$tmp/w-delete-file.out" -w '%{http_code}' -b "$w_jar" -H 'Conte
 [ "$w_code" = "200" ] && grep -q '"path":"delete-me.txt"' "$tmp/w-delete-file.out" && pass "delete api: deletes a file" || bad "delete api: deletes a file" "$w_code $(cat "$tmp/w-delete-file.out")"
 [ ! -e "$tmp/work/wdir/delete-me.txt" ] && [ "$(cat "$(trash_path delete-me.txt)")" = "delete me" ] && pass "delete api: the file moved into the injected trash" || bad "delete api: the file moved into the injected trash" "$(ls -A "$tmp/w-trash" 2>/dev/null)"
 if [ "$(uname -s)" != "Darwin" ]; then
-  grep -q '^[Trash Info]$' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^Path=/' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^DeletionDate=' "$tmp/w-trash/info/delete-me.txt.trashinfo" && pass "delete api: Linux writes a .trashinfo" || bad "delete api: Linux writes a .trashinfo" "$(cat "$tmp/w-trash/info/delete-me.txt.trashinfo" 2>/dev/null)"
+  grep -q '^\[Trash Info\]$' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^Path=/' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^DeletionDate=' "$tmp/w-trash/info/delete-me.txt.trashinfo" && pass "delete api: Linux writes a .trashinfo" || bad "delete api: Linux writes a .trashinfo" "$(cat "$tmp/w-trash/info/delete-me.txt.trashinfo" 2>/dev/null)"
 fi
 
 printf 'delete me too\n' >"$tmp/work/wdir/delete-me.txt"
