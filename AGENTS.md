@@ -18,7 +18,7 @@ Every page is built on ui-sdk (`@ui-sdk/core`, `@ui-sdk/react`): use its parts f
 
 Exception: a complex file tree stays on `@pierre/trees` (the directory page's left tree). ui-sdk has no virtualized lazy-loading tree for that job.
 
-How it looks follows `DESIGN.md` (the Vercel brand guidelines): Geist type, monochrome palette, one 4px rhythm, radius 6 for controls and 8 for surfaces.
+How it looks follows `DESIGN.md` (GitHub's design language): GitHub product UI — system UI type stack, Primer light/dark canvas and border palette, blue links and focus rings, green primary buttons, one 4px rhythm, radius 6 for controls and 12 for overlays.
 
 ## Bun
 

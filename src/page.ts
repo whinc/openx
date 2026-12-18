@@ -178,12 +178,12 @@ export function sanitizeHtml(html: string): string {
   return mapTags(stripActive(html), safeAttributes);
 }
 
-// DESIGN.md: Geist for everything, Geist Mono for code and identifiers. Both
-// are named, never fetched: a local file browser must read the same offline,
-// so a machine without them falls back to its own UI faces.
+// DESIGN.md: GitHub product UI. System UI faces for everything and the
+// monospace stack GitHub uses for code. Both are named, never fetched: a local
+// file browser must read the same offline.
 const PAGE_FONT =
-  'Geist, "Geist Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
-const PAGE_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
+const PAGE_MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
 // One stylesheet for every generated page, inlined: a page must not fetch a
 // stylesheet, and style-src therefore allows only inline rules. The Markdown
@@ -191,76 +191,85 @@ const PAGE_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, 
 // directory rules only touch their own class names.
 const PAGE_CSS = `
 :root { color-scheme: light;
-  --bg: #fff; --surface: #fafafa; --surface-2: #f5f5f5; --hover: #eef1f4;
-  --text: #171717; --muted: #4d4d4d; --line: #eaeaea; --line-strong: #d4d4d4;
-  --selection: #eaeaea; --focus: #a3a3a3; --card: #fff;
-  --backdrop: rgba(23, 23, 23, .28);
-  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .45);
-  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .12);
-  --notice-bg: #fff8c5; --notice-line: #d4a72c; --notice-text: #4d3c05;
-  --notice-hover: #fffdf0; --notice-code: #ffffffb3;
-  --error-bg: #fff5f5; --error-line: #f0c0c4; --error-text: #a40e26;
+  --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --hover: #eaeef2;
+  --text: #1f2328; --muted: #656d76; --line: #d0d7de; --line-strong: #afb8c1;
+  --selection: rgba(208, 215, 222, .32); --focus: #0969da; --card: #ffffff;
+  --accent: #0969da; --code-bg: rgba(175, 184, 193, .2);
+  --btn-bg: #f6f8fa; --btn-hover: #f3f4f6; --btn-border: rgba(31, 35, 40, .15);
+  --btn-primary-bg: #1f883d; --btn-primary-hover: #1a7f37; --btn-primary-text: #ffffff;
+  --backdrop: rgba(31, 35, 40, .5);
+  --shadow-sheet: 0 8px 24px rgba(140, 149, 159, .2);
+  --shadow-banner: 0 1px 3px rgba(31, 35, 40, .12);
+  --notice-bg: #fff8c5; --notice-line: rgba(212, 167, 44, .4); --notice-text: #7d4e00;
+  --notice-hover: #fffdf0; --notice-code: rgba(255, 255, 255, .7);
+  --error-bg: #ffebe9; --error-line: rgba(255, 129, 130, .4); --error-text: #d1242f;
   --token-comment: #6a737d; --token-keyword: #b31d28; --token-function: #6f42c1;
   --token-number: #005cc5; --token-string: #032f62; --token-builtin: #e36209; --token-tag: #22863a;
-  --pele-bg: #fff; --pele-fg: #1f1f1f; --pele-muted: #6e6e6e; --pele-line: #1f1f1f;
-  --pele-surface: #f3f3f3; --pele-surface-alt: #e6e6e6; --pele-border: #8a8a8a; --pele-accent: #5b7bd5;
+  --pele-bg: #ffffff; --pele-fg: #1f2328; --pele-muted: #656d76; --pele-line: #1f2328;
+  --pele-surface: #f6f8fa; --pele-surface-alt: #eaeef2; --pele-border: #d0d7de; --pele-accent: #0969da;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
 /* An explicit dark theme from config overrides the OS; auto follows it. */
 :root[data-theme="dark"] { color-scheme: dark;
-  --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
-  --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
-  --selection: #262626; --focus: #8a8a8a; --card: #111;
-  --backdrop: rgba(0, 0, 0, .6);
-  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
-  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
-  --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
-  --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
-  --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+  --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --hover: #21262d;
+  --text: #e6edf3; --muted: #7d8590; --line: #30363d; --line-strong: #484f58;
+  --selection: rgba(177, 186, 196, .12); --focus: #2f81f7; --card: #161b22;
+  --accent: #2f81f7; --code-bg: rgba(110, 118, 129, .4);
+  --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: rgba(240, 246, 252, .1);
+  --btn-primary-bg: #238636; --btn-primary-hover: #2ea043; --btn-primary-text: #ffffff;
+  --backdrop: rgba(1, 4, 9, .8);
+  --shadow-sheet: 0 8px 24px rgba(1, 4, 9, .8);
+  --shadow-banner: 0 1px 3px rgba(1, 4, 9, .6);
+  --notice-bg: rgba(187, 128, 9, .15); --notice-line: rgba(187, 128, 9, .4); --notice-text: #d29922;
+  --notice-hover: rgba(187, 128, 9, .25); --notice-code: rgba(255, 255, 255, .07);
+  --error-bg: rgba(248, 81, 73, .1); --error-line: rgba(248, 81, 73, .4); --error-text: #f85149;
   --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
   --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
-  --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
-  --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+  --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #7d8590; --pele-line: #c9d1d9;
+  --pele-surface: #161b22; --pele-surface-alt: #21262d; --pele-border: #30363d; --pele-accent: #2f81f7; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { color-scheme: dark;
-    --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
-    --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
-    --selection: #262626; --focus: #8a8a8a; --card: #111;
-    --backdrop: rgba(0, 0, 0, .6);
-    --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
-    --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
-    --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
-    --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
-    --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+    --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --hover: #21262d;
+    --text: #e6edf3; --muted: #7d8590; --line: #30363d; --line-strong: #484f58;
+    --selection: rgba(177, 186, 196, .12); --focus: #2f81f7; --card: #161b22;
+    --accent: #2f81f7; --code-bg: rgba(110, 118, 129, .4);
+    --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: rgba(240, 246, 252, .1);
+    --btn-primary-bg: #238636; --btn-primary-hover: #2ea043; --btn-primary-text: #ffffff;
+    --backdrop: rgba(1, 4, 9, .8);
+    --shadow-sheet: 0 8px 24px rgba(1, 4, 9, .8);
+    --shadow-banner: 0 1px 3px rgba(1, 4, 9, .6);
+    --notice-bg: rgba(187, 128, 9, .15); --notice-line: rgba(187, 128, 9, .4); --notice-text: #d29922;
+    --notice-hover: rgba(187, 128, 9, .25); --notice-code: rgba(255, 255, 255, .07);
+    --error-bg: rgba(248, 81, 73, .1); --error-line: rgba(248, 81, 73, .4); --error-text: #f85149;
     --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
     --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
-    --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
-    --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+    --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #7d8590; --pele-line: #c9d1d9;
+    --pele-surface: #161b22; --pele-surface-alt: #21262d; --pele-border: #30363d; --pele-accent: #2f81f7; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.6 ${PAGE_FONT}; }
+  font: 16px/1.5 ${PAGE_FONT}; }
 main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
-/* hierarchy comes from type, not from a rule under every heading */
-h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
-a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong);
-  text-underline-offset: 2px; }
-a:hover { text-decoration-color: currentColor; }
+/* GitHub Markdown headings: semibold, with a rule under the top two levels */
+h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; margin: 1.5em 0 .6em; }
+h1, h2 { padding-bottom: .3em; border-bottom: 1px solid var(--line); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
 code, pre { font-family: ${PAGE_MONO}; }
-code { background: var(--surface); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+code { background: var(--code-bg); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; overflow: auto; }
 pre code { background: none; padding: 0; font-size: 85%; }
 table { border-collapse: collapse; margin: 1em 0; }
 th, td { border: 1px solid var(--line); padding: 6px 13px; }
 /* a heading over left-aligned cells reads as a misalignment, and the csv table
    already aligns both to the start */
-th { text-align: left; }
+th { text-align: left; font-weight: 600; }
 tr:nth-child(2n) { background: var(--surface); }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--line); }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
 section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
   margin-inline: 0; overflow-x: auto; }
-hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+hr { height: 4px; padding: 0; margin: 24px 0; background: var(--line); border: 0; }
 /* Prism class names, GitHub light tokens and their dark counterparts */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--token-comment); }
 .token.punctuation { color: var(--text); }
@@ -276,7 +285,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
 p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MONO}; }
 /* landing page: the reason comes first, the guidance after */
 .notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid var(--notice-line);
-  border-left: 4px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
+  border-radius: 6px; background: var(--notice-bg); }
 .notice p { margin: 0; }
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
@@ -326,7 +335,7 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 [data-slot="dialog-content"].info-dialog,
 [data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
-  border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px;
+  border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px;
   background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
   box-shadow: var(--shadow-sheet); }
 [data-slot="dialog-content"].help-sheet:focus,
@@ -340,25 +349,31 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 .info-dialog dt { font: 600 12px/1.6 ${PAGE_MONO}; }
 .info-dialog dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .info-dialog .info-actions { margin: 0; text-align: right; }
-.info-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--text); cursor: pointer; }
+.info-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border); border-radius: 6px;
+  background: var(--btn-bg); color: var(--text); cursor: pointer; }
+.info-dialog button:hover { background: var(--btn-hover); }
 .confirm-dialog [data-slot="alert-dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
 .confirm-dialog [data-slot="alert-dialog-description"] { margin: 0 0 16px; color: var(--muted); }
 .confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
 .confirm-dialog button,
-.move-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--text); cursor: pointer; }
+.move-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border); border-radius: 6px;
+  background: var(--btn-bg); color: var(--text); cursor: pointer; }
+.confirm-dialog button:hover,
+.move-dialog button:hover { background: var(--btn-hover); }
 .confirm-dialog button[data-variant="solid"],
-.move-dialog button[data-variant="solid"] { background: var(--text); border-color: var(--text); color: var(--card); }
+.move-dialog button[data-variant="solid"] { background: var(--btn-primary-bg); border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text); }
+.confirm-dialog button[data-variant="solid"]:hover,
+.move-dialog button[data-variant="solid"]:hover { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover); }
 .move-form { display: flex; flex-direction: column; gap: 12px; }
 .move-form [data-slot="dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
 .move-form [data-slot="dialog-description"] { margin: 0; color: var(--muted); }
 .move-form [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 500; }
 .move-form [data-slot="field-description"] { margin: 4px 0 0; color: var(--muted); }
 .move-form [data-slot="field-error"] { margin: 4px 0 0; color: var(--error-text); }
-.move-form input { width: 100%; font: inherit; padding: 8px 12px; border: 1px solid var(--line-strong);
+.move-form input { width: 100%; font: inherit; padding: 8px 12px; border: 1px solid var(--line);
   border-radius: 6px; background: var(--bg); color: var(--text); }
-.move-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.move-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
 .move-suggestions { list-style: none; margin: 0; padding: 0; max-height: 156px; overflow: auto;
   border: 1px solid var(--line); border-radius: 6px; }
 .move-suggestions li { margin: 0; }
@@ -381,8 +396,9 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
   .help-sheet .touch-only { display: block; }
 }
 .help-sheet .help-actions { margin: 0; text-align: right; }
-.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); cursor: pointer; }
+.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border); border-radius: 6px;
+  background: var(--btn-bg); color: var(--text); cursor: pointer; }
+.help-sheet button:hover { background: var(--btn-hover); }
 nav.crumbs a { color: var(--text); }
 /* the prompt's trailing space is trimmed inside a flex item */
 nav.crumbs .prompt { margin-right: 5px; }
@@ -395,9 +411,9 @@ nav.crumbs .prompt { color: var(--text); font-weight: 600; }
 aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
   flex: none; }
 aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 4px 12px;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: var(--text);
   cursor: pointer; }
-aside.tree .tree-actions button:hover { background: var(--hover); border-color: var(--line-strong); }
+aside.tree .tree-actions button:hover { background: var(--btn-hover); border-color: var(--line-strong); }
 aside.tree .tree-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (pointer: coarse) { aside.tree .tree-actions button { min-height: 44px; } }
 aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--error-text);
@@ -418,15 +434,16 @@ section.pane div.pane-editor { display: flex; flex-direction: column; gap: 12px;
 section.pane .editor-bar { display: flex; align-items: center; gap: 8px; }
 section.pane .editor-state { margin-right: auto; color: var(--muted); font-size: 13px; }
 section.pane .editor-bar button, section.pane .editor-conflict button {
-  font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--line);
-  border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
-section.pane .editor-bar button:hover, section.pane .editor-conflict button:hover { background: var(--hover); }
-section.pane .editor-save { background: var(--text) !important; border-color: var(--text) !important; color: var(--card) !important; }
+  font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--btn-border);
+  border-radius: 6px; background: var(--btn-bg); color: var(--text); cursor: pointer; }
+section.pane .editor-bar button:hover, section.pane .editor-conflict button:hover { background: var(--btn-hover); }
+section.pane .editor-save { background: var(--btn-primary-bg) !important; border-color: var(--btn-primary-bg) !important; color: var(--btn-primary-text) !important; }
+section.pane .editor-save:hover { background: var(--btn-primary-hover) !important; border-color: var(--btn-primary-hover) !important; }
 section.pane .editor-notice { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 section.pane .editor-notice[data-kind="error"] { color: var(--error-text); }
 section.pane .editor-notice[hidden], section.pane .editor-conflict[hidden] { display: none; }
 section.pane .editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 12px; border: 1px solid var(--notice-line); border-radius: 8px;
+  padding: 12px; border: 1px solid var(--notice-line); border-radius: 6px;
   background: var(--notice-bg); color: var(--text); font-size: 13px; line-height: 1.5; }
 section.pane .editor-conflict span { margin-right: auto; }
 section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 16px;
@@ -435,7 +452,7 @@ section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); p
 section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* the ui-sdk menu used by row and blank-area actions */
 [data-slot="menu-content"].tree-menu-content { position: fixed; z-index: 30; display: flex; flex-direction: column;
-  min-width: 160px; margin: 0; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px;
+  min-width: 160px; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card); box-shadow: var(--shadow-sheet); color: var(--text);
   font: 13px/1.4 ${PAGE_FONT}; }
 .tree-menu-content [data-slot="menu-item"] { display: block; width: 100%; padding: 8px 12px; border: 0;
@@ -543,7 +560,7 @@ section.pane .touch { display: none; }
 }
 /* a ?file= value this directory cannot show: say so instead of an empty pane */
 section.pane div.pane-notice { max-width: 560px; margin: 24px 0 0; padding: 14px 18px;
-  border: 1px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
+  border: 1px solid var(--notice-line); border-radius: 6px; background: var(--notice-bg); }
 section.pane div.pane-notice p { margin: 0; font-size: 15px; }
 section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: var(--notice-text); }
 section.pane.frame { display: flex; flex-direction: column; padding: 0; height: 100dvh; }
@@ -593,20 +610,15 @@ section.pane .pane-path button { font: inherit; padding: 4px 0; border: 0; backg
 section.pane .pane-path button:hover { color: var(--text); text-decoration: underline; }
 section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px;
   white-space: nowrap; }
-/* a document's h1 sits inside the 38rem prose column while its tables use the
-   56rem one: an underline under the h1 alone reads as a line that stopped
-   halfway across the page, so the heading keeps only its weight. Scoped to the
-   document body, so a pane's own headings keep whatever rule they are given. */
-section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
 /* The filename and its meta moved into the View info dialog; the heading stays
    in the document for the pane's accessible name without taking a row. */
 section.pane .pane-heading { position: absolute; width: 1px; height: 1px; padding: 0;
   margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 section.pane .pane-title { margin: 0; padding: 0; border: 0;
-  font: 450 24px/32px ${PAGE_FONT}; letter-spacing: -0.04em; color: var(--text);
+  font: 600 20px/28px ${PAGE_FONT}; color: var(--text);
   word-break: normal; overflow-wrap: anywhere; }
 /* the document's own first heading stepped down from h1: keep it below the title */
-section.pane > div > h2 { font-size: 20px; line-height: 1.3; }
+section.pane > div > h2 { font-size: 24px; line-height: 1.25; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
   flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
@@ -725,7 +737,7 @@ p.note { color: var(--muted); font-size: 14px; }
 /* "This file is empty" is a state, not a sentence that failed to render: a
    dashed placeholder says the emptiness is the answer. */
 section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--line);
-  border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 14px; }
+  border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
@@ -1177,7 +1189,7 @@ __OWN_CHECK__
 /** A terminal prompt on a blue tile, encoded so it fits in an href. */
 const FAVICON = encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
-    "<rect width='16' height='16' rx='4' fill='#171717'/>" +
+    "<rect width='16' height='16' rx='4' fill='#24292f'/>" +
     "<path d='M4.2 5.2 7 8l-2.8 2.8' fill='none' stroke='#fff' stroke-width='1.6' " +
     "stroke-linecap='round' stroke-linejoin='round'/>" +
     "<path d='M8.6 10.8h3.2' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/>" +
