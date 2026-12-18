@@ -178,11 +178,12 @@ export function sanitizeHtml(html: string): string {
   return mapTags(stripActive(html), safeAttributes);
 }
 
-// DESIGN.md: GitHub product UI. System UI faces for everything and the
-// monospace stack GitHub uses for code. Both are named, never fetched: a local
-// file browser must read the same offline.
+// DESIGN.md: GitHub product UI. Mona Sans VF is GitHub's web font, named first
+// but never fetched: a local file browser must read the same offline, so it
+// falls back to the system UI stack GitHub itself falls back to. The monospace
+// stack is GitHub's own.
 const PAGE_FONT =
-  '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
+  '"Mona Sans VF", "Mona Sans", -apple-system, system-ui, "Segoe UI", "Noto Sans", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
 const PAGE_MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
 // One stylesheet for every generated page, inlined: a page must not fetch a
@@ -192,10 +193,11 @@ const PAGE_MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Li
 const PAGE_CSS = `
 :root { color-scheme: light;
   --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --hover: #eaeef2;
-  --text: #1f2328; --muted: #656d76; --line: #d0d7de; --line-strong: #afb8c1;
+  --text: #1f2328; --muted: #59636e; --line: #d1d9e0; --line-muted: #d1d9e0b3;
+  --line-strong: #818b98;
   --selection: rgba(208, 215, 222, .32); --focus: #0969da; --card: #ffffff;
-  --accent: #0969da; --code-bg: rgba(175, 184, 193, .2);
-  --btn-bg: #f6f8fa; --btn-hover: #f3f4f6; --btn-border: rgba(31, 35, 40, .15);
+  --accent: #0969da; --code-bg: rgba(129, 139, 152, .12);
+  --btn-bg: #f6f8fa; --btn-hover: #f3f4f6; --btn-border: #d1d9e0;
   --btn-primary-bg: #1f883d; --btn-primary-hover: #1a7f37; --btn-primary-text: #ffffff;
   --backdrop: rgba(31, 35, 40, .5);
   --shadow-sheet: 0 8px 24px rgba(140, 149, 159, .2);
@@ -205,16 +207,17 @@ const PAGE_CSS = `
   --error-bg: #ffebe9; --error-line: rgba(255, 129, 130, .4); --error-text: #d1242f;
   --token-comment: #6a737d; --token-keyword: #b31d28; --token-function: #6f42c1;
   --token-number: #005cc5; --token-string: #032f62; --token-builtin: #e36209; --token-tag: #22863a;
-  --pele-bg: #ffffff; --pele-fg: #1f2328; --pele-muted: #656d76; --pele-line: #1f2328;
-  --pele-surface: #f6f8fa; --pele-surface-alt: #eaeef2; --pele-border: #d0d7de; --pele-accent: #0969da;
+  --pele-bg: #ffffff; --pele-fg: #1f2328; --pele-muted: #59636e; --pele-line: #1f2328;
+  --pele-surface: #f6f8fa; --pele-surface-alt: #eaeef2; --pele-border: #d1d9e0; --pele-accent: #0969da;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
 /* An explicit dark theme from config overrides the OS; auto follows it. */
 :root[data-theme="dark"] { color-scheme: dark;
-  --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --hover: #21262d;
-  --text: #e6edf3; --muted: #7d8590; --line: #30363d; --line-strong: #484f58;
-  --selection: rgba(177, 186, 196, .12); --focus: #2f81f7; --card: #161b22;
-  --accent: #2f81f7; --code-bg: rgba(110, 118, 129, .4);
-  --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: rgba(240, 246, 252, .1);
+  --bg: #0d1117; --surface: #151b23; --surface-2: #21262d; --hover: #21262d;
+  --text: #f0f6fc; --muted: #9198a1; --line: #3d444d; --line-muted: #3d444db3;
+  --line-strong: #656c76;
+  --selection: rgba(177, 186, 196, .12); --focus: #3094ff; --card: #151b23;
+  --accent: #4493f8; --code-bg: rgba(101, 108, 118, .2);
+  --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: #3d444d;
   --btn-primary-bg: #238636; --btn-primary-hover: #2ea043; --btn-primary-text: #ffffff;
   --backdrop: rgba(1, 4, 9, .8);
   --shadow-sheet: 0 8px 24px rgba(1, 4, 9, .8);
@@ -224,15 +227,16 @@ const PAGE_CSS = `
   --error-bg: rgba(248, 81, 73, .1); --error-line: rgba(248, 81, 73, .4); --error-text: #f85149;
   --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
   --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
-  --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #7d8590; --pele-line: #c9d1d9;
-  --pele-surface: #161b22; --pele-surface-alt: #21262d; --pele-border: #30363d; --pele-accent: #2f81f7; }
+  --pele-bg: #0d1117; --pele-fg: #f0f6fc; --pele-muted: #9198a1; --pele-line: #c9d1d9;
+  --pele-surface: #151b23; --pele-surface-alt: #21262d; --pele-border: #3d444d; --pele-accent: #4493f8; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { color-scheme: dark;
-    --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --hover: #21262d;
-    --text: #e6edf3; --muted: #7d8590; --line: #30363d; --line-strong: #484f58;
-    --selection: rgba(177, 186, 196, .12); --focus: #2f81f7; --card: #161b22;
-    --accent: #2f81f7; --code-bg: rgba(110, 118, 129, .4);
-    --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: rgba(240, 246, 252, .1);
+    --bg: #0d1117; --surface: #151b23; --surface-2: #21262d; --hover: #21262d;
+    --text: #f0f6fc; --muted: #9198a1; --line: #3d444d; --line-muted: #3d444db3;
+    --line-strong: #656c76;
+    --selection: rgba(177, 186, 196, .12); --focus: #3094ff; --card: #151b23;
+    --accent: #4493f8; --code-bg: rgba(101, 108, 118, .2);
+    --btn-bg: #21262d; --btn-hover: #30363d; --btn-border: #3d444d;
     --btn-primary-bg: #238636; --btn-primary-hover: #2ea043; --btn-primary-text: #ffffff;
     --backdrop: rgba(1, 4, 9, .8);
     --shadow-sheet: 0 8px 24px rgba(1, 4, 9, .8);
@@ -242,22 +246,29 @@ const PAGE_CSS = `
     --error-bg: rgba(248, 81, 73, .1); --error-line: rgba(248, 81, 73, .4); --error-text: #f85149;
     --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
     --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
-    --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #7d8590; --pele-line: #c9d1d9;
-    --pele-surface: #161b22; --pele-surface-alt: #21262d; --pele-border: #30363d; --pele-accent: #2f81f7; }
+    --pele-bg: #0d1117; --pele-fg: #f0f6fc; --pele-muted: #9198a1; --pele-line: #c9d1d9;
+    --pele-surface: #151b23; --pele-surface-alt: #21262d; --pele-border: #3d444d; --pele-accent: #4493f8; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.5 ${PAGE_FONT}; }
 main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
-/* GitHub Markdown headings: semibold, with a rule under the top two levels */
-h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; margin: 1.5em 0 .6em; }
-h1, h2 { padding-bottom: .3em; border-bottom: 1px solid var(--line); }
+/* GitHub Markdown headings: semibold, 24px block rhythm, a rule under the top two levels */
+h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; margin: 24px 0 16px; }
+h1 { font-size: 2em; }
+h2 { font-size: 1.5em; }
+h3 { font-size: 1.25em; }
+h4 { font-size: 1em; }
+h5 { font-size: .875em; }
+h6 { font-size: .85em; }
+h1, h2 { padding-bottom: .3em; border-bottom: 1px solid var(--line-muted); }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code, pre { font-family: ${PAGE_MONO}; }
 code { background: var(--code-bg); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
-pre { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; overflow: auto; }
-pre code { background: none; padding: 0; font-size: 85%; }
+pre { background: var(--surface); border: 0; border-radius: 6px; padding: 16px; overflow: auto;
+  font-size: 85%; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 100%; }
 table { border-collapse: collapse; margin: 1em 0; }
 th, td { border: 1px solid var(--line); padding: 6px 13px; }
 /* a heading over left-aligned cells reads as a misalignment, and the csv table
@@ -447,7 +458,7 @@ section.pane .editor-conflict { display: flex; flex-wrap: wrap; align-items: cen
   background: var(--notice-bg); color: var(--text); font-size: 13px; line-height: 1.5; }
 section.pane .editor-conflict span { margin-right: auto; }
 section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 16px;
-  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
   color: var(--text); font: 13px/1.55 ${PAGE_MONO}; tab-size: 2; resize: vertical; }
 section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* the ui-sdk menu used by row and blank-area actions */
@@ -617,8 +628,9 @@ section.pane .pane-heading { position: absolute; width: 1px; height: 1px; paddin
 section.pane .pane-title { margin: 0; padding: 0; border: 0;
   font: 600 20px/28px ${PAGE_FONT}; color: var(--text);
   word-break: normal; overflow-wrap: anywhere; }
-/* the document's own first heading stepped down from h1: keep it below the title */
-section.pane > div > h2 { font-size: 24px; line-height: 1.25; }
+/* openx demotes a document's first h1 to h2 for its single h1; keep GitHub's
+   32px README title look on that top-level heading */
+section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
 section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
   flex-wrap: wrap; font-weight: 400; white-space: nowrap; }

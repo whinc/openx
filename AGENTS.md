@@ -18,7 +18,7 @@ Every page is built on ui-sdk (`@ui-sdk/core`, `@ui-sdk/react`): use its parts f
 
 Exception: a complex file tree stays on `@pierre/trees` (the directory page's left tree). ui-sdk has no virtualized lazy-loading tree for that job.
 
-How it looks follows `DESIGN.md` (GitHub's design language): GitHub product UI — system UI type stack, Primer light/dark canvas and border palette, blue links and focus rings, green primary buttons, one 4px rhythm, radius 6 for controls and 12 for overlays.
+How it looks follows `DESIGN.md` (GitHub product UI observed on `github.com/whinc/openx`): Mona Sans VF named first with GitHub's system UI fallback, Primer light/dark canvas and border palette (`#ffffff` / `#0d1117`, `#1f2328` / `#f0f6fc`, `#d1d9e0` / `#3d444d`), blue links and focus rings, green primary buttons, GitHub Markdown hierarchy, one 4px rhythm, radius 6 for controls and 12 for overlays.
 
 ## Bun
 
