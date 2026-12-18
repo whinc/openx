@@ -2380,6 +2380,8 @@ r_jar=$tmp/readme.jar
 r_page=$(req -L -c "$r_jar" -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_url")
 printf '%s' "$r_page" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "the directory page opens README by default" || bad "the directory page opens README by default" "$(printf '%s' "$r_page" | grep -o 'class="pane-[^"]*"' | head -1)"
 printf '%s' "$r_page" | grep -q '<h2>Read me first</h2>' && pass "the default README is rendered" || bad "the default README is rendered"
+r_filtered=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?q=notes")
+printf '%s' "$r_filtered" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "a filter does not suppress the default README" || bad "a filter does not suppress the default README"
 r_headers=$(req -D - -o /dev/null -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_path" | tr -d '\r')
 printf '%s' "$r_headers" | grep -qi '^location:' && bad "the default README keeps the directory URL" "$(printf '%s' "$r_headers" | grep -i '^location:')" || pass "the default README keeps the directory URL"
 r_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=notes.md")

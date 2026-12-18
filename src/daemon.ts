@@ -557,11 +557,10 @@ function serveIndex(
   let file: string | null = null;
   let notice: PageNotice | null = null;
   if (chosen !== null && chosen !== "") {
-    file = fileInTree(dir, chosen);
+    file = treeFile(dir, chosen);
     if (file === null) notice = staleFile(dir, chosen);
   } else {
-    const readme = readmePath(dir);
-    if (readme !== null) file = fileInTree(dir, readme);
+    file = readmePath(dir);
   }
   const selected = file === null ? null : relative(dir, file).split(sep).join("/");
   const pane = file === null ? null : paneForFile(dir, file);
@@ -601,8 +600,8 @@ function serveIndex(
   return serveGenerated(req, headers, page, body());
 }
 
-/** A decoded path under `dir` when it is a regular file this page may show. */
-function fileInTree(dir: string, rel: string): string | null {
+/** A decoded tree path under `dir` when it is a regular file this page may show. */
+function treeFile(dir: string, rel: string): string | null {
   const candidate = treePath(dir, rel);
   if (candidate === null) return null;
   try {

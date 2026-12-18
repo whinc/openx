@@ -65,16 +65,18 @@ is not a generated page — it is bytes passed through unchanged, so it is a sna
 URL lives only as long as the idle window.
 
 **Directory page** — The generated page a directory entry serves: a tree of the directory
-in `<aside>`, the file named by `?file=` rendered in the pane beside it. The tree lists
-the page's own level plus the levels leading to that file; any other folder is fetched from
-`/__tree/<id>/<dir>` when it is opened. It replaced the `ls -al` index (ADR 0004).
+in `<aside>`, the file named by `?file=` rendered in the pane beside it; with no `?file=`
+the page opens the directory's README (looked up in `.github/`, the directory itself, then
+`docs/`) without changing the URL. The tree lists the page's own level plus the levels
+leading to that file; any other folder is fetched from `/__tree/<id>/<dir>` when it is
+opened. It replaced the `ls -al` index (ADR 0004).
 
 **Idle window** — The period with no activity after which the daemon exits, 600 s by
 default. Activity is an open event stream, a held attach connection, or an authorised
 response still being written; read-only subcommands do not reset it. `--idle 0` disables
 the exit, and `status` shows the remaining budget (`-` while no window is running).
 
-**Opening listing** — The table the directory page shows in its pane before a file is chosen: the folder's own entries with name, type, size and modification time, folders first. It is not the retired `ls -al` index ADR 0004 removed; that was the whole page for every directory URL and carried permissions and ownership.
+**Opening listing** — The table the directory page shows in its pane when no file is chosen and the directory has no README: the folder's own entries with name, type, size and modification time, folders first. It is not the retired `ls -al` index ADR 0004 removed; that was the whole page for every directory URL and carried permissions and ownership.
 
 **Poll** — The fallback for a page that cannot hold a stream, either because four streams
 are already open or because the daemon declined the fifth. The page receives `event:

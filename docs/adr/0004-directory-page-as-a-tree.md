@@ -1,6 +1,6 @@
 # ADR 0004: The directory page is a tree beside the file
 
-Status: accepted · 2026-12-13
+Status: accepted · 2026-12-13 (updated 2026-12-18: a directory with no `?file=` opens its README by default; an explicit `?file=` still wins)
 
 ## Context
 

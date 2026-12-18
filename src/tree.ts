@@ -15,6 +15,10 @@ export interface TreeListing {
   expanded: string[];
 }
 
+function byName(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** Directories first, then names, both in the tree's own natural order. */
 function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolean }): number {
   if (a.dir !== b.dir) return a.dir ? -1 : 1;
@@ -22,7 +26,7 @@ function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolea
   const aHidden = a.name.startsWith(".");
   const bHidden = b.name.startsWith(".");
   if (aHidden !== bHidden) return aHidden ? 1 : -1;
-  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  return byName(a.name, b.name);
 }
 
 /** A stat only for entries the directory listing cannot classify itself. */
@@ -197,18 +201,25 @@ export function treePath(dir: string, rel: string): string | null {
   return real === dir || real.startsWith(dir + sep) ? real : null;
 }
 
-const README_PLACES = [".github", "", "docs"];
+const README_PLACES = [".github/", "", "docs/"];
 const README_EXTENSIONS = [".md", ".markdown"];
 
 /**
  * The README a directory opens with, chosen the way GitHub picks one: the
  * `.github` directory, then the directory itself, then `docs`. Within one place
  * `.md` beats `.markdown`, an exact `README` name beats other casing, and the
- * name itself matches case-insensitively.
+ * name itself matches case-insensitively. A candidate that leaves the directory
+ * through a symlink or is no longer a regular file is skipped.
  */
 export function readmePath(dir: string): string | null {
+  let base = dir;
+  try {
+    base = realpathSync(dir);
+  } catch {
+    return null;
+  }
   for (const place of README_PLACES) {
-    const level = place === "" ? dir : join(dir, place);
+    const level = join(base, place);
     let names: string[];
     try {
       names = readdirSync(level);
@@ -220,22 +231,21 @@ export function readmePath(dir: string): string | null {
       const lower = name.toLowerCase();
       const rank = README_EXTENSIONS.findIndex((extension) => lower === "readme" + extension);
       if (rank === -1) continue;
-      let isFile = false;
-      try {
-        isFile = statSync(join(level, name)).isFile();
-      } catch {
-        // a dangling link or a vanished entry is not a README
-      }
-      if (isFile) ranked.push({ name, rank, exact: name === "README" + README_EXTENSIONS[rank] });
+      ranked.push({ name, rank, exact: name === "README" + README_EXTENSIONS[rank] });
     }
     ranked.sort(
       (a, b) =>
-        a.rank - b.rank ||
-        Number(b.exact) - Number(a.exact) ||
-        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+        a.rank - b.rank || Number(b.exact) - Number(a.exact) || byName(a.name, b.name),
     );
-    const found = ranked[0];
-    if (found !== undefined) return place === "" ? found.name : `${place}/${found.name}`;
+    for (const candidate of ranked) {
+      const file = treePath(base, place + candidate.name);
+      if (file === null) continue;
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {
+        // a dangling link or a vanished entry is not a README
+      }
+    }
   }
   return null;
 }
