@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
+import { t } from "../i18n.ts";
 import { movePathProblem } from "./directory-helpers.ts";
 
 export interface MoveAsk {
@@ -82,7 +83,14 @@ function MoveForm({ ask }: { ask: MoveAsk }) {
   const target = value.replace(/\/+$/, "");
   const problem = movePathProblem(value, ask);
   const sameFolder = problem === "" && target === ask.currentParent;
-  const error = problem !== "" ? problem : checked && !valid ? "Choose an existing folder." : sameFolder ? "The item is already in that folder." : "";
+  const error =
+    problem !== ""
+      ? problem
+      : checked && !valid
+        ? t("move.chooseExisting")
+        : sameFolder
+          ? t("move.sameFolder")
+          : "";
   const canMove = checked && valid && problem === "" && !sameFolder && !busy;
 
   const submit = (event: FormEvent) => {
@@ -94,25 +102,23 @@ function MoveForm({ ask }: { ask: MoveAsk }) {
   return (
     <form className="move-form" onSubmit={submit} noValidate>
       <div data-slot="stack">
-        <DialogTitle>Move “{ask.name}”</DialogTitle>
-        <DialogDescription>
-          Choose an existing folder. Paths are relative to the folder openx serves; leave empty for the top level.
-        </DialogDescription>
+        <DialogTitle>{t("move.title", { name: ask.name })}</DialogTitle>
+        <DialogDescription>{t("move.description")}</DialogDescription>
       </div>
       <Field name="target" invalid={error !== "" ? true : undefined}>
-        <FieldLabel>Destination folder</FieldLabel>
+        <FieldLabel>{t("move.label")}</FieldLabel>
         <Input
           value={value}
           onValueChange={(next) => setValue(next)}
-          placeholder="folder or folder/subfolder"
+          placeholder={t("move.placeholder")}
           autoComplete="off"
           spellCheck={false}
         />
-        <FieldDescription>Only existing real folders can be chosen; symlinks are not followed.</FieldDescription>
+        <FieldDescription>{t("move.fieldDescription")}</FieldDescription>
         {error !== "" ? <FieldError match>{error}</FieldError> : null}
       </Field>
       {directories.length > 0 ? (
-        <ul className="move-suggestions" aria-label="Matching folders">
+        <ul className="move-suggestions" aria-label={t("move.matching")}>
           {directories.map((directory) => (
             <li key={directory}>
               <button type="button" onClick={() => setValue(directory)}>
@@ -122,12 +128,12 @@ function MoveForm({ ask }: { ask: MoveAsk }) {
           ))}
         </ul>
       ) : checked && !busy && problem === "" ? (
-        <p className="move-empty">No matching folders.</p>
+        <p className="move-empty">{t("move.noMatches")}</p>
       ) : null}
       <div className="move-actions">
-        <DialogClose>Cancel</DialogClose>
+        <DialogClose>{t("common.cancel")}</DialogClose>
         <button type="submit" data-variant="solid" disabled={!canMove}>
-          Move
+          {t("move.submit")}
         </button>
       </div>
     </form>

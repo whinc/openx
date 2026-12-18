@@ -4,20 +4,24 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_LANGUAGE, isLanguage, type Language } from "./i18n.ts";
 import { DEFAULT_IDLE } from "./shared.ts";
 
 export type Theme = "light" | "dark" | "auto";
+export type { Language };
 
 export interface Config {
   /** Seconds without activity before the daemon exits; 0 disables idle exit. */
   idle: number;
   /** Page theme: an explicit light/dark, or auto to follow the system. */
   theme: Theme;
+  /** Page language: English by default, or Simplified Chinese. */
+  language: Language;
   /** Allow file-tree writes on directory entries; off unless opted into. */
   write: boolean;
 }
 
-export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", write: false };
+export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", language: DEFAULT_LANGUAGE, write: false };
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.HOME?.trim() || homedir();
@@ -82,6 +86,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
+  let language = DEFAULT_CONFIG.language;
+  if ("language" in raw) {
+    const value = raw.language;
+    if (isLanguage(value)) {
+      language = value;
+    } else {
+      warnings.push(`openx: ignoring language in ${file}: expected en or zh-CN`);
+    }
+  }
+
   let write = DEFAULT_CONFIG.write;
   if ("write" in raw) {
     const value = raw.write;
@@ -92,5 +106,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
-  return { config: { idle, theme, write }, warnings };
+  return { config: { idle, theme, language, write }, warnings };
 }

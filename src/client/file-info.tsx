@@ -12,6 +12,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
+import { t } from "../i18n.ts";
 
 export interface FileInfo {
   name: string;
@@ -62,21 +63,21 @@ export function FileInfoDialog() {
           const file = state.payload;
           return (
             <>
-              <DialogTitle>{file?.name || "File info"}</DialogTitle>
+              <DialogTitle>{file?.name || t("info.title")}</DialogTitle>
               <dl className="file-info">
                 {file?.meta ? (
                   <>
-                    <dt>Type and size</dt>
+                    <dt>{t("info.typeSize")}</dt>
                     <dd>{file.meta}</dd>
                   </>
                 ) : null}
-                <dt>Path</dt>
+                <dt>{t("info.path")}</dt>
                 <dd>{file?.relative ?? ""}</dd>
-                <dt>Absolute path</dt>
+                <dt>{t("info.absolutePath")}</dt>
                 <dd>{file?.absolute ?? ""}</dd>
               </dl>
               <div className="info-actions">
-                <DialogClose>Close</DialogClose>
+                <DialogClose>{t("common.close")}</DialogClose>
               </div>
             </>
           );

@@ -3,6 +3,7 @@
 // imports: the browser bundle builds from here too.
 
 import type { FileTreeSortEntry } from "@pierre/trees";
+import { t } from "./i18n.ts";
 
 /**
  * The order the daemon lists a directory in: folders first, then names by
@@ -76,7 +77,11 @@ export function treeSurface(): {
       // the filter is the one tap target the library owns; thumbs need it taller
       '@media (pointer: coarse) { input { min-height: 44px; } }',
     // It matches folders too, so "files" would be a promise the list cannot keep.
-    labels: { searchPlaceholder: "Filter names", searchAriaLabel: "Filter names", folderLoadError: "Couldn't open" },
+    labels: {
+      searchPlaceholder: t("tree.filterPlaceholder"),
+      searchAriaLabel: t("tree.filterPlaceholder"),
+      folderLoadError: t("tree.folderLoadError"),
+    },
     sort: comparePaths,
     // 34 keeps the list dense on a desk; a coarse pointer gets 44px rows so a
     // thumb does not land on the neighbour.

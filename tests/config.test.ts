@@ -37,11 +37,24 @@ describe("config", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("idle, theme and write are read from the TOML file", () => {
-    writeConfig('idle = 120\ntheme = "dark"\nwrite = true\n');
+  test("idle, theme, language and write are read from the TOML file", () => {
+    writeConfig('idle = 120\ntheme = "dark"\nlanguage = "zh-CN"\nwrite = true\n');
     const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
-    expect(config).toEqual({ idle: 120, theme: "dark", write: true });
+    expect(config).toEqual({ idle: 120, theme: "dark", language: "zh-CN", write: true });
     expect(warnings).toEqual([]);
+  });
+
+  test("English is the default language and only en and zh-CN are accepted", () => {
+    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.language).toBe("en");
+    for (const language of ["en", "zh-CN"] as const) {
+      writeConfig(`language = "${language}"\n`);
+      expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.language).toBe(language);
+    }
+    writeConfig('language = "fr"\n');
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.language).toBe("en");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("language");
   });
 
   test("a non-boolean write value is ignored with a warning and stays read-only", () => {

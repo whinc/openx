@@ -10,6 +10,7 @@ import {
   type FileTreeDropResult,
   type FileTreeRenameEvent,
 } from "@pierre/trees";
+import { setLanguage, t, type Language } from "../i18n.ts";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
@@ -37,6 +38,8 @@ interface TreeData {
   rootPath: string;
   /** The folder's own name, for the tree's accessible name. */
   name: string;
+  /** The configured UI language for the client's own messages. */
+  language: Language;
   /** The filter the address carried, restored on the first paint. */
   query: string | null;
   selected: string | null;
@@ -168,13 +171,13 @@ function boot(data: TreeData): void {
     const button = document.createElement("button");
     button.type = "button";
     button.className = retryClassName;
-    button.textContent = "Retry";
+    button.textContent = t("common.retry");
     button.hidden = true;
     line.append(span, button);
     return { line, span, button };
   };
-  const noMatchStatus = makeStatus("tree-nomatch", "tree-nomatch-text", "tree-nomatch-retry", "No files match.");
-  const retryStatus = makeStatus("tree-retry", "tree-retry-text", "tree-retry-button", "Couldn't open the folder.");
+  const noMatchStatus = makeStatus("tree-nomatch", "tree-nomatch-text", "tree-nomatch-retry", t("tree.noMatch"));
+  const retryStatus = makeStatus("tree-retry", "tree-retry-text", "tree-retry-button", t("tree.couldNotOpenFolder"));
   retryStatus.button.hidden = false;
   if (treeHost !== null) {
     treeHost.insertAdjacentElement("afterend", retryStatus.line);
@@ -233,10 +236,10 @@ function boot(data: TreeData): void {
       noMatch.toggleAttribute("data-pending", !hit && pending);
       if (!hit) {
         noMatchText.textContent = pending
-          ? `Looking further down for “${value}”…`
+          ? t("tree.lookingFurther", { value })
           : failed
-            ? `Couldn't search further for “${value}”.`
-            : `No files match “${value}”.`;
+            ? t("tree.searchFailed", { value })
+            : t("tree.noMatchValue", { value });
         noMatchRetry.hidden = !failed;
       } else {
         noMatchRetry.hidden = true;
@@ -466,7 +469,7 @@ function boot(data: TreeData): void {
         kind,
       });
       if (!ok || typeof payload.path !== "string") {
-        showWriteError(payload.message || "Could not create the entry.");
+        showWriteError(payload.message || t("error.createFailed"));
         return;
       }
       const entryPath = payload.path;
@@ -484,7 +487,7 @@ function boot(data: TreeData): void {
         startRenaming(treePath);
       }
     } catch {
-      showWriteError("Could not create the entry.");
+      showWriteError(t("error.createFailed"));
     } finally {
       creating = false;
     }
@@ -501,7 +504,7 @@ function boot(data: TreeData): void {
         path: entrySource,
       });
       if (!ok || typeof payload.path !== "string") {
-        showWriteError(payload.message || "Could not duplicate the entry.");
+        showWriteError(payload.message || t("error.duplicateFailed"));
         return;
       }
       const entryPath = payload.path;
@@ -527,7 +530,7 @@ function boot(data: TreeData): void {
       selectOnly(treePath, true);
       model.scrollToPath(treePath, { focus: false, offset: "nearest" });
     } catch {
-      showWriteError("Could not duplicate the entry.");
+      showWriteError(t("error.duplicateFailed"));
     } finally {
       duplicating = false;
     }
@@ -558,7 +561,7 @@ function boot(data: TreeData): void {
     return {
       ok: false,
       status,
-      message: payload.message || `Could not ${op === "rename" ? "rename" : "move"} the entry.`,
+      message: payload.message || t(op === "rename" ? "error.renameFailed" : "error.moveFailed"),
     };
   }
   const renameRequest = (entrySource: string, name: string, replace: boolean) =>
@@ -671,9 +674,9 @@ function boot(data: TreeData): void {
   const confirmReplace = (destinationPublic: string): Promise<boolean> => {
     const name = nameOf(destinationPublic);
     return askConfirm({
-      title: "Replace “" + name + "”?",
-      description: "“" + destinationPublic + "” already exists in this folder. Replacing it overwrites the existing file.",
-      confirmLabel: "Replace",
+      title: t("confirm.replaceTitle", { name }),
+      description: t("confirm.replaceDescription", { path: destinationPublic }),
+      confirmLabel: t("confirm.replace"),
     });
   };
 
@@ -882,9 +885,6 @@ function boot(data: TreeData): void {
     finishPendingCreateEdit();
   }
 
-  const countLabel = (value: number, singular: string, plural: string): string =>
-    value + " " + (value === 1 ? singular : plural);
-
   interface DeletePayload {
     ok?: boolean;
     path?: string;
@@ -912,7 +912,7 @@ function boot(data: TreeData): void {
     ) {
       return { ok: true, kind: payload.kind, files: payload.files, folders: payload.folders, name: payload.name };
     }
-    return { ok: false, message: payload.message || "Could not delete the entry." };
+    return { ok: false, message: payload.message || t("error.deleteFailed") };
   }
 
   async function deleteRequest(
@@ -937,7 +937,7 @@ function boot(data: TreeData): void {
       ok: false,
       status,
       reason: typeof payload.reason === "string" ? payload.reason : null,
-      message: payload.message || "Could not delete the entry.",
+      message: payload.message || t("error.deleteFailed"),
     };
   }
 
@@ -952,21 +952,21 @@ function boot(data: TreeData): void {
     if (pane === null) return;
     pane.classList.remove("frame");
     pane.removeAttribute("aria-labelledby");
-    pane.setAttribute("aria-label", "File deleted");
+    pane.setAttribute("aria-label", t("pane.deletedTitle"));
     pane.replaceChildren();
     const wrap = document.createElement("div");
     wrap.className = "pane-empty pane-deleted";
     wrap.setAttribute("role", "status");
     const title = document.createElement("h1");
-    title.textContent = "File deleted";
+    title.textContent = t("pane.deletedTitle");
     const detail = document.createElement("p");
-    detail.textContent = "\u201c" + nameOf(deletedPublic) + "\u201d was moved to the Trash.";
+    detail.textContent = t("pane.deletedDetail", { name: nameOf(deletedPublic) });
     const hint = document.createElement("p");
     hint.className = "hint";
     const link = document.createElement("a");
     link.href = data.query === null || data.query.trim() === "" ? "?" : "?q=" + encodeURIComponent(data.query);
-    link.textContent = "Show this folder";
-    hint.append(link, document.createTextNode(" or choose another file in the tree."));
+    link.textContent = t("pane.showFolder");
+    hint.append(link, document.createTextNode(t("pane.deletedHintTail")));
     wrap.append(title, detail, hint);
     pane.append(wrap);
   };
@@ -1023,7 +1023,7 @@ function boot(data: TreeData): void {
       const publicPath = treePath.replace(/\/+$/, "");
       const entrySource = joinRel(pageDir, publicPath);
       if (entrySource === "") {
-        showWriteError("The served root cannot be deleted.");
+        showWriteError(t("write.servedRootDelete"));
         return;
       }
       const preview = await deletePreview(entrySource);
@@ -1034,27 +1034,27 @@ function boot(data: TreeData): void {
       const name = nameOf(publicPath);
       const nonEmpty = preview.kind === "dir" && preview.files + preview.folders > 0;
       if (nonEmpty) {
-        const scope =
-          countLabel(preview.files, "file", "files") + " and " + countLabel(preview.folders, "folder", "folders");
+        const scope = t("delete.joinScope", {
+          first: t("pane.fileCount", { count: preview.files }),
+          second: t("pane.folderCount", { count: preview.folders }),
+        });
         const first = await askConfirm({
-          title: "Delete \u201c" + name + "\u201d?",
-          description:
-            "This folder is not empty: it contains " + scope + ". You will be asked to confirm once more.",
-          confirmLabel: "Continue",
+          title: t("delete.title", { name }),
+          description: t("delete.nonEmptyDescription", { scope }),
+          confirmLabel: t("confirm.continue"),
         });
         if (!first) return;
         const second = await askConfirm({
-          title: "Delete \u201c" + name + "\u201d and everything inside?",
-          description: scope + " will be moved to the system Trash. You can restore them from the Trash.",
-          confirmLabel: "Delete",
+          title: t("delete.titleContents", { name }),
+          description: t("delete.contentsDescription", { scope }),
+          confirmLabel: t("tree.action.delete"),
         });
         if (!second) return;
       } else {
         const confirmed = await askConfirm({
-          title: "Delete \u201c" + name + "\u201d?",
-          description:
-            "\u201c" + publicPath + "\u201d will be moved to the system Trash. You can restore it from the Trash.",
-          confirmLabel: "Delete",
+          title: t("delete.title", { name }),
+          description: t("delete.itemDescription", { path: publicPath }),
+          confirmLabel: t("tree.action.delete"),
         });
         if (!confirmed) return;
       }
@@ -1170,7 +1170,7 @@ function boot(data: TreeData): void {
       }
     };
     clearWriteError();
-    showWriteBusy("Moving “" + sourceName + "”…");
+    showWriteBusy(t("write.moving", { name: sourceName }));
     const first = await moveRequest(sourceEntry, targetEntryDir, false);
     if (first.ok) {
       const replacedTarget =
@@ -1183,7 +1183,7 @@ function boot(data: TreeData): void {
       clearWriteError();
       const label = destinationPublic ?? destinationEntry;
       if (!(await confirmReplace(label))) return;
-      showWriteBusy("Moving “" + sourceName + "”…");
+      showWriteBusy(t("write.moving", { name: sourceName }));
       const retry = await moveRequest(sourceEntry, targetEntryDir, true);
       if (retry.ok) {
         const replacedTarget = destinationCanonical !== null && model.getItem(destinationCanonical) !== null;
@@ -1239,7 +1239,7 @@ function boot(data: TreeData): void {
   async function handleDropComplete(event: FileTreeDropResult): Promise<void> {
     const info = dropInfo(event);
     if (info === null) {
-      showWriteError("Move one item at a time.");
+      showWriteError(t("tree.moveOneItem"));
       return;
     }
     await submitMove(info.sourcePublic, info.isFolder, info.targetEntryDir, "destination");
@@ -1273,8 +1273,8 @@ function boot(data: TreeData): void {
   const createActions = (parentEntryRel: string): TreeMenuSection[] => [
     {
       actions: [
-        { id: "new-file", label: "New file", run: () => void createAt(parentEntryRel, "file") },
-        { id: "new-folder", label: "New folder", run: () => void createAt(parentEntryRel, "dir") },
+        { id: "new-file", label: t("shelf.newFile"), run: () => void createAt(parentEntryRel, "file") },
+        { id: "new-folder", label: t("shelf.newFolder"), run: () => void createAt(parentEntryRel, "dir") },
       ],
     },
   ];
@@ -1302,7 +1302,7 @@ function boot(data: TreeData): void {
         actions: [
           {
             id: "edit",
-            label: "Edit",
+            label: t("tree.action.edit"),
             restoreFocus: false,
             run: () => {
               void startEditFromMenu(item.path);
@@ -1315,15 +1315,15 @@ function boot(data: TreeData): void {
       actions: [
         {
           id: "rename",
-          label: "Rename",
+          label: t("tree.action.rename"),
           restoreFocus: false,
           run: () => {
             startRenaming(item.path);
           },
         },
-        { id: "move-to", label: "Move to…", run: () => void openMoveDialog(item) },
-        { id: "duplicate", label: "Duplicate", run: () => void duplicateAt(item.path) },
-        { id: "delete", label: "Delete", destructive: true, run: () => void deleteAt(item.path) },
+        { id: "move-to", label: t("tree.action.moveTo"), run: () => void openMoveDialog(item) },
+        { id: "duplicate", label: t("tree.action.duplicate"), run: () => void duplicateAt(item.path) },
+        { id: "delete", label: t("tree.action.delete"), destructive: true, run: () => void deleteAt(item.path) },
       ],
     });
     sections.push(...createActions(parentFor(item)));
@@ -1335,7 +1335,7 @@ function boot(data: TreeData): void {
     entry.handle = openTreeMenu({
       sections,
       anchor: { x: context.anchorRect.left, y: context.anchorRect.bottom + 2 },
-      label: "Row actions",
+      label: t("tree.rowActions"),
       onClose: (action) => {
         if (entry.closed) return;
         entry.closed = true;
@@ -1353,10 +1353,10 @@ function boot(data: TreeData): void {
   const confirmDiscard = (): Promise<boolean> => {
     if (!isEditorDirty()) return Promise.resolve(true);
     return askConfirm({
-      title: "Discard unsaved changes?",
-      description: "Your edits to this file have not been saved. Discarding them cannot be undone.",
-      confirmLabel: "Discard",
-      cancelLabel: "Keep editing",
+      title: t("confirm.discardTitle"),
+      description: t("confirm.discardDescription"),
+      confirmLabel: t("confirm.discard"),
+      cancelLabel: t("confirm.keepEditing"),
     });
   };
   const setEditorHook = (encodedPath: string | null, handler?: () => void): void => {
@@ -1400,7 +1400,7 @@ function boot(data: TreeData): void {
     const { status, payload } = await writeRequest<EditPayload>({ ...body, path: entryPath });
     return {
       status,
-      payload: status === 0 ? { message: "Could not reach the daemon." } : payload,
+      payload: status === 0 ? { message: t("error.cannotReach") } : payload,
     };
   }
   async function fetchEditable(
@@ -1414,7 +1414,7 @@ function boot(data: TreeData): void {
       ok: false,
       message:
         payload.message ||
-        (status === 403 ? "This entry is read-only." : "Could not open the file for editing."),
+        (status === 403 ? t("error.readOnlyEntry") : t("error.openForEdit")),
     };
   }
   function exitEditor(reload: boolean): void {
@@ -1441,7 +1441,7 @@ function boot(data: TreeData): void {
     state.conflict.hidden = true;
     state.conflictText.textContent = "";
     clearEditorMessage(state);
-    state.stateLabel.textContent = "Editing";
+    state.stateLabel.textContent = t("editor.editing");
     state.textarea.focus();
   }
   async function saveEditor(state: EditorState): Promise<void> {
@@ -1460,7 +1460,7 @@ function boot(data: TreeData): void {
       if (editor !== state) return;
       if (status === 409) {
         clearOwnChange(state.entryPath);
-        state.conflictText.textContent = payload.message || "The file changed on disk since it was opened.";
+        state.conflictText.textContent = payload.message || t("error.saveConflict");
         state.conflict.hidden = false;
         return;
       }
@@ -1471,10 +1471,10 @@ function boot(data: TreeData): void {
         return;
       }
       clearOwnChange(state.entryPath);
-      showEditorMessage(state, payload.message || "Could not save the file.", "error");
+      showEditorMessage(state, payload.message || t("error.saveFailed"), "error");
     } catch {
       clearOwnChange(state.entryPath);
-      if (editor === state) showEditorMessage(state, "Could not save the file.", "error");
+      if (editor === state) showEditorMessage(state, t("error.saveFailed"), "error");
     } finally {
       if (editor === state) state.saving = false;
     }
@@ -1489,7 +1489,7 @@ function boot(data: TreeData): void {
       await saveEditor(state);
       return;
     }
-    state.conflictText.textContent = payload.message || "Could not reload the file.";
+    state.conflictText.textContent = payload.message || t("error.reloadFailed");
     state.conflict.hidden = false;
   }
   async function startEdit(): Promise<void> {
@@ -1521,15 +1521,15 @@ function boot(data: TreeData): void {
     bar.className = "editor-bar";
     const stateLabel = document.createElement("span");
     stateLabel.className = "editor-state";
-    stateLabel.textContent = "Editing";
+    stateLabel.textContent = t("editor.editing");
     const saveButton = document.createElement("button");
     saveButton.type = "button";
     saveButton.className = "editor-save";
-    saveButton.textContent = "Save";
+    saveButton.textContent = t("editor.save");
     const cancelButton = document.createElement("button");
     cancelButton.type = "button";
     cancelButton.className = "editor-cancel";
-    cancelButton.textContent = "Cancel";
+    cancelButton.textContent = t("common.cancel");
     bar.append(stateLabel, saveButton, cancelButton);
     const notice = document.createElement("p");
     notice.className = "editor-notice";
@@ -1543,16 +1543,16 @@ function boot(data: TreeData): void {
     const reloadButton = document.createElement("button");
     reloadButton.type = "button";
     reloadButton.className = "editor-reload";
-    reloadButton.textContent = "Reload";
+    reloadButton.textContent = t("editor.reload");
     const overwriteButton = document.createElement("button");
     overwriteButton.type = "button";
     overwriteButton.className = "editor-overwrite";
-    overwriteButton.textContent = "Overwrite";
+    overwriteButton.textContent = t("editor.overwrite");
     conflict.append(conflictText, reloadButton, overwriteButton);
     const textarea = document.createElement("textarea");
     textarea.className = "editor-text";
     textarea.value = loaded.content;
-    textarea.setAttribute("aria-label", "File contents");
+    textarea.setAttribute("aria-label", t("editor.fileContents"));
     textarea.setAttribute("spellcheck", "false");
     textarea.setAttribute("autocapitalize", "off");
     textarea.setAttribute("autocomplete", "off");
@@ -1565,7 +1565,7 @@ function boot(data: TreeData): void {
     if (editButton !== null) editButton.style.display = "none";
     const onExternalChange = (): void => {
       if (editor !== state) return;
-      showEditorMessage(state, "This file changed on disk.", "notice");
+      showEditorMessage(state, t("editor.changedOnDisk"), "notice");
     };
     const state: EditorState = {
       treePath,
@@ -1587,7 +1587,7 @@ function boot(data: TreeData): void {
     editor = state;
     setEditorHook(encodeRelPath(entryPath), onExternalChange);
     textarea.addEventListener("input", () => {
-      stateLabel.textContent = isEditorDirty() ? "Editing · Unsaved changes" : "Editing";
+      stateLabel.textContent = isEditorDirty() ? t("editor.editingUnsaved") : t("editor.editing");
     });
     saveButton.addEventListener("click", () => {
       void saveEditor(state);
@@ -1606,11 +1606,10 @@ function boot(data: TreeData): void {
     });
     overwriteButton.addEventListener("click", () => {
       void askConfirm({
-        title: "Overwrite the file on disk?",
-        description:
-          "The file changed on disk after you opened it. Overwriting replaces those changes with your version.",
-        confirmLabel: "Overwrite",
-        cancelLabel: "Cancel",
+        title: t("confirm.overwriteTitle"),
+        description: t("confirm.overwriteDescription"),
+        confirmLabel: t("confirm.overwrite"),
+        cancelLabel: t("common.cancel"),
       }).then((ok) => {
         if (ok && editor === state) void overwriteEditor(state);
       });
@@ -1663,7 +1662,7 @@ function boot(data: TreeData): void {
     ...(data.writable === true
       ? {
           unsafeCSS: treeSurface().unsafeCSS + writeTreeCSS(),
-          labels: { ...treeSurface().labels, contextMenuTrigger: "Row actions" },
+          labels: { ...treeSurface().labels, contextMenuTrigger: t("tree.rowActions") },
           composition: {
             contextMenu: {
               enabled: true,
@@ -1823,7 +1822,7 @@ function boot(data: TreeData): void {
     } catch (error) {
       if (!signal.aborted) {
         failedDirectory = directory;
-        folderRetryText.textContent = `Couldn't open ${directory.replace(/\/$/, "")}.`;
+        folderRetryText.textContent = t("tree.couldNotOpenNamed", { name: directory.replace(/\/$/, "") });
         folderRetry.hidden = false;
       }
       throw error;
@@ -1891,7 +1890,7 @@ function boot(data: TreeData): void {
 
   // The tree renders its own role inside the shadow root and takes no name
   // from the host, so it is named once it exists.
-  host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", `Files in ${data.name}`);
+  host.shadowRoot?.querySelector('[role="tree"]')?.setAttribute("aria-label", t("tree.filesIn", { name: data.name }));
   // The footer teaches the arrow keys; a page that opens with nothing focused
   // answers them with the browser's own scrolling. The chosen row (or the
   // first one) takes focus without dragging the page anywhere.
@@ -1971,7 +1970,7 @@ function boot(data: TreeData): void {
       openTreeMenu({
         sections: createActions(parent),
         anchor: { x, y },
-        label: "Create in this folder",
+        label: t("tree.createInFolder"),
       });
     };
     const showBlankMenu = (event: Event): void => {
@@ -2215,6 +2214,7 @@ function boot(data: TreeData): void {
 
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) {
+  setLanguage(data.language);
   mountAside(data.aside, data.paths, data.query);
   // Boot after the shelf has hydrated, so the tree starts from the committed
   // DOM and the status lines it adds are ours alone.

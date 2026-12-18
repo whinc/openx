@@ -6,8 +6,8 @@ import { basename, extname, join, relative, sep } from "node:path";
 import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
-import { hasCjk } from "../html.ts";
 import type { Theme } from "../config.ts";
+import { getLanguage, t } from "../i18n.ts";
 import { generatedPage, streamScript } from "../page.ts";
 import { editabilityForListing, editabilityOfServedPath, type Editability } from "../fs-ops.ts";
 import { formatBytes, type PaneView } from "../pane.ts";
@@ -73,10 +73,20 @@ export function treeOptions(
  * absolute.
  */
 function copyScript(token?: string): string {
+  const labels = {
+    copied: t("copy.copied"),
+    failedUseAddress: t("copy.failedUseAddress"),
+    failed: t("copy.failed"),
+    copyLink: t("pane.copyLink"),
+    copyPath: t("pane.pathCopy"),
+    absolutePath: t("pane.pathToggleAbsolute"),
+    relativePath: t("pane.pathToggleRelative"),
+  };
   return `addEventListener("DOMContentLoaded", function () {
   // The page's own address has had its token turned into a cookie, so a link
   // handed to another browser needs the token put back.
   var token = ${JSON.stringify(token ?? "")};
+  var labels = ${JSON.stringify(labels)};
   var address = function () {
     var link = new URL(location.href);
     if (token) link.searchParams.set("token", token);
@@ -95,7 +105,7 @@ function copyScript(token?: string): string {
     var finish = function (copied) {
       if (settled) return;
       settled = true;
-      if (copied) flash(button, "Copied", rest, 1500);
+      if (copied) flash(button, labels.copied, rest, 1500);
       else flash(button, failedText, rest, 2500);
     };
     if (!navigator.clipboard) {
@@ -138,7 +148,7 @@ function copyScript(token?: string): string {
     row.setAttribute("data-mode", absolute ? "absolute" : "relative");
     var toggle = row.querySelector(".pane-path-toggle");
     if (toggle) {
-      toggle.textContent = absolute ? "Relative path" : "Absolute path";
+      toggle.textContent = absolute ? labels.relativePath : labels.absolutePath;
     }
   };
   // Delegated so a pane refreshed in place keeps both actions alive.
@@ -147,7 +157,7 @@ function copyScript(token?: string): string {
     if (!(target instanceof Element)) return;
     var linkButton = target.closest(".pane-head button.copy");
     if (linkButton) {
-      copy(address(), linkButton, "Copy link", "Copy failed \\u00b7 use the address");
+      copy(address(), linkButton, labels.copyLink, labels.failedUseAddress);
       return;
     }
     var row = target.closest(".pane-path");
@@ -160,7 +170,7 @@ function copyScript(token?: string): string {
     if (!pathButton) return;
     var display = row.querySelector(".pane-dir");
     if (!display) return;
-    copy(display.textContent || "", pathButton, "Copy path", "Copy failed");
+    copy(display.textContent || "", pathButton, labels.copyPath, labels.failed);
   });
 });`;
 }
@@ -182,18 +192,18 @@ function PanePath({
       data-absolute={absolutePath}
       data-mode="relative"
     >
-      <a className="pane-dir" href={back} title="Back to the folder">
+      <a className="pane-dir" href={back} title={t("shelf.backToFolder")}>
         {relativePath}
       </a>
       <span className="pane-path-actions">
         <button type="button" className="pane-path-copy" aria-live="polite">
-          Copy path
+          {t("pane.pathCopy")}
         </button>
         <button type="button" className="pane-path-toggle">
-          Absolute path
+          {t("pane.pathToggleAbsolute")}
         </button>
         <button type="button" className="pane-path-info">
-          View info
+          {t("pane.pathInfo")}
         </button>
       </span>
     </div>
@@ -242,7 +252,7 @@ function rootListing(dir: string, paths: string[]): ListingEntry[] {
       path: rel,
       name: bare,
       dir: directory,
-      type: directory ? "folder" : extension || "file",
+      type: directory ? t("pane.listing.folder") : extension || t("pane.listing.file"),
       size,
       modified,
       iso,
@@ -288,10 +298,10 @@ function Pane({
   if (notice !== null) {
     return (
       <div className="pane-notice" role="status">
-        <h1 className="pane-notice-title">That file is not here</h1>
+        <h1 className="pane-notice-title">{t("pane.notFoundTitle")}</h1>
         <p>{notice.text}</p>
         <p className="hint">
-          The folder tree still works. <a href="?">Show this directory without a file</a>
+          {t("pane.notFoundLead")} <a href="?">{t("pane.showDirectory")}</a>
         </p>
       </div>
     );
@@ -307,30 +317,31 @@ function Pane({
             query left it counting files the tree no longer showed. */}
         <div className="pane-filtered" hidden={query === null || query.trim() === ""}>
           <p>
-            The tree is filtered to “<span className="pane-filter-word">{query?.trim() ?? ""}</span>”.
+            {t("pane.filteredLead")}
+            <span className="pane-filter-word">{query?.trim() ?? ""}</span>
+            {t("pane.filteredTail")}
           </p>
           <p className="hint">
-            <a href="?">Clear the filter</a> to see the whole folder again.
+            <a href="?">{t("pane.clearFilter")}</a>
+            {t("pane.clearFilterTail")}
           </p>
         </div>
         <div className="pane-listing" hidden={query !== null && query.trim() !== ""}>
-          <p>{empty ? "This folder is empty." : "Choose a file in the tree and it opens here."}</p>
+          <p>{empty ? t("pane.emptyFolder") : t("pane.chooseFile")}</p>
           <p className="hint">
             {empty
-              ? "Anything you add appears here on the next refresh."
-              : `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${count - fileCount} ${
-                  count - fileCount === 1 ? "folder" : "folders"
-                }`}
+              ? t("pane.emptyHint")
+              : `${t("pane.fileCount", { count: fileCount })} · ${t("pane.folderCount", { count: count - fileCount })}`}
           </p>
           {entries.length === 0 ? null : (
             <>
               <table className="listing">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Type</th>
-                    <th className="size">Size</th>
-                    <th>Modified</th>
+                    <th>{t("pane.listing.name")}</th>
+                    <th>{t("pane.listing.type")}</th>
+                    <th className="size">{t("pane.listing.size")}</th>
+                    <th>{t("pane.listing.modified")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -353,7 +364,7 @@ function Pane({
                 </tbody>
               </table>
               {entries.length > LISTING_LIMIT ? (
-                <p className="hint">Showing {LISTING_LIMIT} of {entries.length} entries</p>
+                <p className="hint">{t("pane.listing.showing", { shown: LISTING_LIMIT, total: entries.length })}</p>
               ) : null}
             </>
           )}
@@ -396,14 +407,14 @@ function Pane({
         <span className="pane-tools">
           {writable && edit?.editable === true ? (
             <button type="button" className="edit">
-              Edit
+              {t("pane.edit")}
             </button>
           ) : null}
           <button type="button" className="copy" aria-live="polite">
-            Copy link
+            {t("pane.copyLink")}
           </button>
           <a href={pane.url} target="_blank" rel="noopener">
-            Open without the tree
+            {t("pane.openWithoutTree")}
           </a>
           {/* the shelf's help button folds away with the shelf, so the header
               carries a second one for the narrow layout; it trails the two
@@ -412,7 +423,7 @@ function Pane({
             type="button"
             className="help help-inline"
             aria-haspopup="dialog"
-            aria-label="Keys and links"
+            aria-label={t("shelf.keysAndLinks")}
           >
             ?
           </button>
@@ -420,7 +431,7 @@ function Pane({
       </header>
       {writable && edit !== null && !edit.editable ? (
         <p className="pane-edit-note" role="note">
-          {edit.message ?? "This file cannot be edited."}
+          {edit.message ?? t("pane.editNotEditable")}
         </p>
       ) : null}
       {body}
@@ -453,7 +464,7 @@ function linkPath(path: string): string {
 
 /** The shelf's handle names the folder whose tree it holds. */
 function handleLabel(crumbs: Crumb[]): string {
-  return crumbs.length === 0 ? "Files" : crumbs[crumbs.length - 1]!.name;
+  return crumbs.length === 0 ? t("shelf.files") : crumbs[crumbs.length - 1]!.name;
 }
 
 function Page({
@@ -481,7 +492,7 @@ function Page({
       <section
         className={`pane${pane?.kind === "frame" ? " frame" : ""}`}
         aria-labelledby={pane === null ? undefined : "pane-title"}
-        aria-label={notice === null ? undefined : "File not available"}
+        aria-label={notice === null ? undefined : t("pane.notAvailable")}
       >
         <Pane
           pane={pane}
@@ -564,6 +575,7 @@ export function directoryPage({
     dir: rel,
     rootPath: root,
     name: basename(dir),
+    language: getLanguage(),
     selected,
     query,
     // The shelf's own props, so the island hydrates the markup above.
@@ -607,7 +619,6 @@ export function directoryPage({
     // The folder's own name, not the machine path: a screenshot or a bookmark
     // of this page should not carry the reader's home directory.
     title: pane === null ? basename(dir) : `${pane.name} · ${basename(dir)}`,
-    lang: pane !== null && (pane.cjk === true || hasCjk(pane.content)) ? "zh-CN" : "en",
     body,
     nonce,
     script,

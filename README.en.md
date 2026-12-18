@@ -90,6 +90,7 @@ The optional TOML config file lives at `~/.openx/config.toml`; when it is absent
 ```toml
 idle = 600
 theme = "auto"
+language = "en"
 write = false
 ```
 
@@ -97,6 +98,7 @@ write = false
 | --- | --- | --- |
 | `idle` | Seconds without activity before the daemon exits and retires its links; `0` disables idle exit | `600` |
 | `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
+| `language` | Page interface language: `en` English or `zh-CN` Simplified Chinese | `en` |
 | `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
 
 `--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config file at start-up, so run `openx restart` after editing it.

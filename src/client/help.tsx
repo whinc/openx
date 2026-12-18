@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
+import { t } from "../i18n.ts";
 
 const help = createDialogController();
 
@@ -71,33 +72,28 @@ export function HelpSheet() {
       <DialogBackdrop />
       <DialogContent className="help-sheet" aria-describedby="tree-help-lead">
         <DialogTitle id="tree-help-title">
-          <span className="keys-only">Keys and links</span>
-          <span className="touch-only">Rows and links</span>
+          <span className="keys-only">{t("shelf.keysAndLinks")}</span>
+          <span className="touch-only">{t("help.touchTitle")}</span>
         </DialogTitle>
         <dl className="keys-only">
           <dt>↑ ↓</dt>
-          <dd>move through the tree</dd>
+          <dd>{t("help.move")}</dd>
           <dt>↵</dt>
-          <dd>open the row; a folder opens in place</dd>
+          <dd>{t("help.open")}</dd>
           <dt>/</dt>
-          <dd>filter the tree</dd>
+          <dd>{t("help.filter")}</dd>
           <dt>Esc</dt>
-          <dd>clear the filter</dd>
+          <dd>{t("help.clearFilter")}</dd>
           <dt>?</dt>
-          <dd>open this sheet</dd>
+          <dd>{t("help.openSheet")}</dd>
           <dt>⌘/Ctrl-click</dt>
-          <dd>open a file in a new tab</dd>
+          <dd>{t("help.newTab")}</dd>
         </dl>
-        <p className="touch-only">
-          Tap a row to open it; a folder opens in place, and the filter above the tree narrows the list.
-        </p>
-        <p id="tree-help-lead">
-          The address is the file: it carries the file and the filter. Copy link hands that address to someone — the
-          link carries this daemon's key, so whoever holds it can read what you have open until openx stops.
-        </p>
-        <p>Open without the tree reads the file in a tab of its own, with no shelf beside it.</p>
+        <p className="touch-only">{t("help.touchLead")}</p>
+        <p id="tree-help-lead">{t("help.addressLead")}</p>
+        <p>{t("help.openWithoutTree")}</p>
         <div className="help-actions">
-          <DialogClose>Close</DialogClose>
+          <DialogClose>{t("common.close")}</DialogClose>
         </div>
       </DialogContent>
     </Dialog>

@@ -4,6 +4,7 @@
 
 import { basename } from "node:path";
 import { hasCjk } from "./html.ts";
+import { t } from "./i18n.ts";
 import { markdownBoot, markdownChunks } from "./page.ts";
 import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
 import { PANE_STREAM_MARKER } from "./stream.ts";
@@ -82,7 +83,7 @@ export function describe(file: string, type: string, size: number): string {
   if (isMarkdownPath(file)) {
     label = "Markdown";
   } else if (rendererFor(file) === "notebook") {
-    label = "Notebook";
+    label = t("meta.notebook");
   } else if (language !== null) {
     label = TYPE_NAMES[language] ?? language.toUpperCase();
   } else {
@@ -90,12 +91,12 @@ export function describe(file: string, type: string, size: number): string {
     const [kind = "", rest = ""] = bare.split("/");
     const sub = rest.replace(/^x-/, "").replace(/\+.*$/, "");
     if (bare === "application/pdf") label = "PDF";
-    else if (bare === "application/octet-stream") label = "File";
-    else if (sub === "") label = "File";
+    else if (bare === "application/octet-stream") label = t("meta.file");
+    else if (sub === "") label = t("meta.file");
     // "MPEG · 16 KB" is a container format, not a thing the reader is holding:
     // a sound is an audio file, a clip is a video.
-    else if (kind === "audio") label = "Audio";
-    else if (kind === "video") label = "Video";
+    else if (kind === "audio") label = t("meta.audio");
+    else if (kind === "video") label = t("meta.video");
     else if (kind === "image" || kind === "text") label = sub.toUpperCase();
     else label = sub.charAt(0).toUpperCase() + sub.slice(1);
   }
@@ -164,7 +165,7 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
   if (bare === "application/pdf" || bare === "text/html") {
     return { ...head, kind: "frame", content: url };
   }
-  return { ...head, kind: "note", content: "This file has no preview here; open it to get the file." };
+  return { ...head, kind: "note", content: t("pane.noPreview") };
 }
 
 /** The pane body streamed from disk, with relative Markdown links resolved. */

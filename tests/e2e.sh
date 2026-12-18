@@ -2517,6 +2517,11 @@ cfg_status=$(cfg_cli status 2>/dev/null)
 printf '%s' "$cfg_status" | grep -Eq 'idle 19s' && pass "config: restart picks up the changed idle" || bad "config: restart picks up the changed idle" "$cfg_status"
 cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
 printf '%s' "$cfg_page" | grep -q 'data-theme="light"' && pass "config: restart picks up the changed theme" || bad "config: restart picks up the changed theme"
+printf 'idle = 19\ntheme = "light"\nlanguage = "zh-CN"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli restart >/dev/null 2>"$tmp/cfg-lang.err"
+cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q '<html lang="zh-CN"' && pass "config: language is read from config.toml" || bad "config: language is read from config.toml"
+printf '%s' "$cfg_page" | grep -q '重新加载' && pass "config: language localizes generated page scripts" || bad "config: language localizes generated page scripts"
 (export OPENX_IDLE=29; cfg_cli restart >/dev/null 2>&1)
 cfg_status=$(cfg_cli status 2>/dev/null)
 printf '%s' "$cfg_status" | grep -Eq 'idle 29s' && pass "config: OPENX_IDLE overrides configured idle on restart" || bad "config: OPENX_IDLE overrides configured idle on restart" "$cfg_status"

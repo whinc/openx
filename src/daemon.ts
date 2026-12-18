@@ -18,7 +18,8 @@ import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
 import { GitIgnore } from "./gitignore.ts";
-import type { Theme } from "./config.ts";
+import type { Language, Theme } from "./config.ts";
+import { setLanguage, t } from "./i18n.ts";
 import {
   baseHeaders,
   contentDisposition,
@@ -102,6 +103,7 @@ export interface DaemonOptions {
   host: string;
   idle: number;
   theme: Theme;
+  language: Language;
   write: boolean;
 }
 
@@ -158,6 +160,7 @@ const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
 export async function runDaemon(options: DaemonOptions): Promise<never> {
   process.umask(0o77);
+  setLanguage(options.language);
   prepareRuntimeDir(options.paths);
 
   const logFile = new RotatingLog(options.paths.log);
@@ -609,16 +612,16 @@ function staleFile(dir: string, chosen: string): PageNotice {
   const shown = chosen.length > 120 ? chosen.slice(0, 119) + "…" : chosen;
   const candidate = treePath(dir, chosen);
   if (candidate === null) {
-    return { text: `“${shown}” is not in this directory. The file may have been moved or deleted.` };
+    return { text: t("notice.staleFileMoved", { shown }) };
   }
   try {
     if (statSync(candidate).isDirectory()) {
-      return { text: `“${shown}” is a folder. Expand it in the tree to pick a file inside it.` };
+      return { text: t("notice.staleFolder", { shown }) };
     }
   } catch {
     // it was a file a moment ago; the plain sentence below still holds
   }
-  return { text: `“${shown}” cannot be shown here. Open it from the tree instead.` };
+  return { text: t("notice.staleOther", { shown }) };
 }
 
 /** The chosen file as the pane sees it: the same decisions a page makes. */
@@ -702,10 +705,10 @@ function writeError(
 
 function writableEntry(state: State, id: string): RegistryEntry | Response {
   const entry = state.entries.get(id);
-  if (entry === undefined) return writeError(404, "not-found", "No such entry.");
-  if (!state.write) return writeError(403, "forbidden", "Write mode is off.");
-  if (entry.kind !== "dir") return writeError(403, "forbidden", "File entries are read-only.");
-  if (entry.readOnly) return writeError(403, "forbidden", "This entry is read-only.");
+  if (entry === undefined) return writeError(404, "not-found", t("daemon.noEntry"));
+  if (!state.write) return writeError(403, "forbidden", t("daemon.writeOff"));
+  if (entry.kind !== "dir") return writeError(403, "forbidden", t("daemon.fileEntryReadOnly"));
+  if (entry.readOnly) return writeError(403, "forbidden", t("daemon.entryReadOnly"));
   return entry;
 }
 
@@ -715,13 +718,13 @@ function writableEntry(state: State, id: string): RegistryEntry | Response {
  * read-only gates as the write surface apply, so a read-only page cannot use it.
  */
 function serveDirs(req: Request, state: State, pathname: string, url: URL): Response {
-  if (req.method !== "GET") return writeError(405, "method-not-allowed", "Use GET.");
+  if (req.method !== "GET") return writeError(405, "method-not-allowed", t("daemon.useGet"));
   const match = DIRS_PATH.exec(pathname);
-  if (match === null) return writeError(404, "not-found", "No such entry.");
+  if (match === null) return writeError(404, "not-found", t("daemon.noEntry"));
   const gated = writableEntry(state, match[1]!);
   if (gated instanceof Response) return gated;
   const query = url.searchParams.get("q") ?? "";
-  if (query.length > 1024) return writeError(400, "bad-request", "The query is too long.");
+  if (query.length > 1024) return writeError(400, "bad-request", t("daemon.queryTooLong"));
   try {
     const result = completeDirectories(gated.root, query);
     return json({ ok: true, ...result });
@@ -750,7 +753,7 @@ type WriteHandler = (entry: RegistryEntry, body: Record<string, unknown>) => Res
 
 function editLoad(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   const loaded = readForEdit(entry.root, body.path);
   return json({ ok: true, ...loaded });
@@ -758,17 +761,17 @@ function editLoad(entry: RegistryEntry, body: Record<string, unknown>): Response
 
 function editSave(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   if (typeof body.content !== "string") {
-    return writeError(400, "bad-request", "The content must be text.");
+    return writeError(400, "bad-request", t("error.contentText"));
   }
   if (body.overwrite !== undefined && typeof body.overwrite !== "boolean") {
-    return writeError(400, "bad-request", "The overwrite flag must be a boolean.");
+    return writeError(400, "bad-request", t("error.overwriteBool"));
   }
   const baseline = parseBaseline(body.baseline);
   if (baseline === null) {
-    return writeError(400, "bad-request", "The baseline must carry mtimeMs and size.");
+    return writeError(400, "bad-request", t("daemon.baselineParts"));
   }
   const saved = saveForEdit(entry.root, {
     path: body.path,
@@ -780,13 +783,13 @@ function editSave(entry: RegistryEntry, body: Record<string, unknown>): Response
 
 function writeDelete(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   if (body.recursive !== undefined && typeof body.recursive !== "boolean") {
-    return writeError(400, "bad-request", "The recursive flag must be a boolean.");
+    return writeError(400, "bad-request", t("error.recursiveBool"));
   }
   if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
-    return writeError(400, "bad-request", "The dryRun flag must be a boolean.");
+    return writeError(400, "bad-request", t("daemon.dryRunBool"));
   }
   if (body.dryRun === true) {
     return json({ ok: true, ...describeEntry(entry.root, body.path) });
@@ -800,13 +803,13 @@ function writeDelete(entry: RegistryEntry, body: Record<string, unknown>): Respo
 
 function writeCreate(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (body.kind !== "file" && body.kind !== "dir") {
-    return writeError(400, "bad-request", "The kind must be file or dir.");
+    return writeError(400, "bad-request", t("error.createKind"));
   }
   if (body.parent !== undefined && typeof body.parent !== "string") {
-    return writeError(400, "bad-request", "The parent must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.parentRelative"));
   }
   if (body.name !== undefined && typeof body.name !== "string") {
-    return writeError(400, "bad-request", "The name must be a string.");
+    return writeError(400, "bad-request", t("daemon.nameString"));
   }
   const created = createEntry(entry.root, {
     kind: body.kind,
@@ -818,13 +821,13 @@ function writeCreate(entry: RegistryEntry, body: Record<string, unknown>): Respo
 
 function writeMove(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   if (typeof body.to !== "string") {
-    return writeError(400, "bad-request", "The target folder must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.targetRelative"));
   }
   if (body.replace !== undefined && typeof body.replace !== "boolean") {
-    return writeError(400, "bad-request", "The replace flag must be a boolean.");
+    return writeError(400, "bad-request", t("error.replaceBool"));
   }
   const moved = moveEntry(entry.root, {
     path: body.path,
@@ -836,7 +839,7 @@ function writeMove(entry: RegistryEntry, body: Record<string, unknown>): Respons
 
 function writeDuplicate(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   const duplicated = duplicateEntry(entry.root, { path: body.path });
   return json({ ok: true, ...duplicated });
@@ -844,13 +847,13 @@ function writeDuplicate(entry: RegistryEntry, body: Record<string, unknown>): Re
 
 function writeRename(entry: RegistryEntry, body: Record<string, unknown>): Response {
   if (typeof body.path !== "string") {
-    return writeError(400, "bad-request", "The path must be a relative path string.");
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
   }
   if (typeof body.name !== "string") {
-    return writeError(400, "bad-request", "The name must be a string.");
+    return writeError(400, "bad-request", t("daemon.nameString"));
   }
   if (body.replace !== undefined && typeof body.replace !== "boolean") {
-    return writeError(400, "bad-request", "The replace flag must be a boolean.");
+    return writeError(400, "bad-request", t("error.replaceBool"));
   }
   const renamed = renameEntry(entry.root, {
     path: body.path,
@@ -876,36 +879,36 @@ const WRITE_HANDLERS: Record<string, WriteHandler> = {
  * mode and the entry's read-only state are checked before the body is read.
  */
 async function serveWrite(req: Request, state: State, pathname: string): Promise<Response> {
-  if (req.method !== "POST") return writeError(405, "method-not-allowed", "Use POST.");
+  if (req.method !== "POST") return writeError(405, "method-not-allowed", t("daemon.usePost"));
   const match = WRITE_PATH.exec(pathname);
-  if (match === null) return writeError(404, "not-found", "No such entry.");
+  if (match === null) return writeError(404, "not-found", t("daemon.noEntry"));
   const gated = writableEntry(state, match[1]!);
   if (gated instanceof Response) return gated;
 
   const type = (req.headers.get("content-type") ?? "").toLowerCase();
   if (!type.startsWith("application/json")) {
-    return writeError(400, "bad-request", "Expected an application/json body.");
+    return writeError(400, "bad-request", t("daemon.expectedJson"));
   }
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > WRITE_BODY_LIMIT) {
-    return writeError(400, "bad-request", "The request body is too large.");
+    return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
   }
   const text = await req.text();
   if (text.length > WRITE_BODY_LIMIT) {
-    return writeError(400, "bad-request", "The request body is too large.");
+    return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return writeError(400, "bad-json", "The request body is not valid JSON.");
+    return writeError(400, "bad-json", t("daemon.invalidJson"));
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return writeError(400, "bad-request", "The request body must be a JSON object.");
+    return writeError(400, "bad-request", t("daemon.bodyObject"));
   }
   const body = parsed as Record<string, unknown>;
   const handler = typeof body.op === "string" ? WRITE_HANDLERS[body.op] : undefined;
-  if (handler === undefined) return writeError(400, "bad-request", "Unsupported operation.");
+  if (handler === undefined) return writeError(400, "bad-request", t("daemon.unsupportedOp"));
   try {
     return handler(gated, body);
   } catch (error) {

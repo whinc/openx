@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { setLanguage } from "../src/i18n.ts";
 import { comparePaths, treeSurface } from "../src/tree-options.ts";
 import { directoryPage } from "../src/ui/directory.tsx";
 
@@ -208,6 +209,20 @@ describe("directoryPage", () => {
     const table = html.slice(html.indexOf('<table class="listing">'), html.indexOf("</table>"));
     expect(table).toContain("f099.txt");
     expect(table).not.toContain("f100.txt");
+  });
+
+  test("the configured language localizes the page and its html lang", () => {
+    put("note.txt", "hello");
+    setLanguage("zh-CN");
+    try {
+      const html = directoryPage({ id: ID, dir: root, rel: "", nonce: "n1" })!;
+      expect(html).toContain('<html lang="zh-CN"');
+      expect(html).toContain("在文件树中选择一个文件，它会在这里打开。");
+      expect(html).toContain("1 个文件 · 0 个文件夹");
+      expect(html).not.toContain("Choose a file in the tree and it opens here.");
+    } finally {
+      setLanguage("en");
+    }
   });
 
   test("the configured theme lands on the root without a switcher or storage", () => {

@@ -1,3 +1,5 @@
+import { t } from "../i18n.ts";
+
 export function stripTrailingSlash(path: string): string {
   return path.replace(/\/+$/, "");
 }
@@ -66,16 +68,16 @@ export function remapEditableForDuplicate(
 export function movePathProblem(raw: string, ask: { source: string; isFolder: boolean }): string {
   if (raw === "") return "";
   if (raw.startsWith("/") || raw.includes("\\") || raw.includes("\u0000")) {
-    return "Paths must be relative to the root.";
+    return t("move.problem.relative");
   }
   const trimmed = raw.replace(/\/+$/, "");
-  if (trimmed === "") return "Paths must be relative to the root.";
+  if (trimmed === "") return t("move.problem.relative");
   const parts = trimmed.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) {
-    return "Paths must not contain . or .. segments.";
+    return t("move.problem.segments");
   }
   if (ask.isFolder && (trimmed === ask.source || trimmed.startsWith(ask.source + "/"))) {
-    return "A folder cannot be moved into itself.";
+    return t("move.problem.self");
   }
   return "";
 }

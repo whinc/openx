@@ -7,6 +7,7 @@ import { assetUrl } from "./assets.ts";
 import type { Theme } from "./config.ts";
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
+import { getLanguage, t } from "./i18n.ts";
 import { textChunks, textLines } from "./stream.ts";
 
 export { escapeHtml } from "./html.ts";
@@ -863,11 +864,28 @@ const OWN_CHANGE_CHECK = `    var own = window.__openxOwnChanges;
       return;
     }`;
 
+function fillScript(source: string, values: Record<string, string>): string {
+  let out = source;
+  for (const [marker, value] of Object.entries(values)) out = out.replaceAll(marker, () => value);
+  return out;
+}
+
 export function streamScript({ id, path, index, writable = false }: StreamScriptInput): string {
-  return CLIENT_CODE.replace("__ID__", JSON.stringify(id))
-    .replace("__DOC__", JSON.stringify(path))
-    .replace("__INDEX__", index ? "true" : "false")
-    .replace("__OWN_CHECK__", writable ? OWN_CHANGE_CHECK : "");
+  return fillScript(CLIENT_CODE, {
+    __ID__: JSON.stringify(id),
+    __DOC__: JSON.stringify(path),
+    __INDEX__: index ? "true" : "false",
+    __OWN_CHECK__: writable ? OWN_CHANGE_CHECK : "",
+    __T_RELOAD__: JSON.stringify(t("stream.reload")),
+    __T_DISMISS__: JSON.stringify(t("stream.dismiss")),
+    __T_CHANGED_FILE__: JSON.stringify(t("stream.changedFile")),
+    __T_FILE_CHANGED__: JSON.stringify(t("stream.fileChanged")),
+    __T_FILE_CHANGED_SHORT__: JSON.stringify(t("stream.fileChangedShort")),
+    __T_ENTRY_CLOSED__: JSON.stringify(t("stream.entryClosed")),
+    __T_URL_EXPIRED__: JSON.stringify(t("stream.urlExpired")),
+    __T_NO_LONGER_SERVED__: JSON.stringify(t("stream.noLongerServed")),
+    __T_SERVER_STOPPED__: JSON.stringify(t("stream.serverStopped")),
+  });
 }
 
 const CLIENT_CODE = String.raw`(function () {
@@ -896,7 +914,7 @@ const CLIENT_CODE = String.raw`(function () {
     bar.setAttribute("role", "status");
     bar.setAttribute("aria-live", "polite");
     message = make("span", "");
-    reload = make("button", "Reload");
+    reload = make("button", __T_RELOAD__);
     reload.type = "button";
     reload.addEventListener("click", function () {
       try {
@@ -907,9 +925,9 @@ const CLIENT_CODE = String.raw`(function () {
       } catch (error) {}
       location.reload();
     });
-    var dismiss = make("button", "Dismiss");
+    var dismiss = make("button", __T_DISMISS__);
     dismiss.type = "button";
-    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.setAttribute("aria-label", __T_DISMISS__);
     dismiss.addEventListener("click", function () {
       bar.classList.remove("show");
     });
@@ -986,12 +1004,12 @@ const CLIENT_CODE = String.raw`(function () {
 __OWN_CHECK__
     // The event carries the path: naming it tells the reader whether the file
     // they are reading is the one that moved.
-    if (concerns(payload.path)) show(payload.path.split("/").pop() + " changed on disk ·", true);
+    if (concerns(payload.path)) show(__T_CHANGED_FILE__.replace("{{name}}", function () { return payload.path.split("/").pop(); }), true);
   }
 
   function replay(event) {
     counted(event);
-    show("File changed on disk ·", true);
+    show(__T_FILE_CHANGED__, true);
   }
 
   function closed(event) {
@@ -1000,7 +1018,7 @@ __OWN_CHECK__
     closeStream();
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
-    show("Entry closed", false);
+    show(__T_ENTRY_CLOSED__, false);
   }
 
   // The daemon declined a fifth stream: stop holding one, ignore the error the
@@ -1031,14 +1049,14 @@ __OWN_CHECK__
   function verdict(response) {
     if (response.status === 403) {
       finished = true;
-      return "URL expired · re-run the openx command";
+      return __T_URL_EXPIRED__;
     }
     if (response.status === 404) {
       finished = true;
-      return "no longer served";
+      return __T_NO_LONGER_SERVED__;
     }
     if (response.ok || (response.status >= 300 && response.status < 400)) return "";
-    return "server stopped · re-run the openx command";
+    return __T_SERVER_STOPPED__;
   }
 
   // A dropped stream is ambiguous: the daemon may be gone, the tab may have
@@ -1049,7 +1067,7 @@ __OWN_CHECK__
     var timer = setTimeout(function () {
       if (done) return;
       done = true;
-      show("server stopped · re-run the openx command", false);
+      show(__T_SERVER_STOPPED__, false);
     }, 3000);
     fetch(location.href, { cache: "no-store", credentials: "same-origin", redirect: "follow" })
       .then(function (response) {
@@ -1064,7 +1082,7 @@ __OWN_CHECK__
         if (done) return;
         done = true;
         clearTimeout(timer);
-        show("server stopped · re-run the openx command", false);
+        show(__T_SERVER_STOPPED__, false);
       });
   }
 
@@ -1100,17 +1118,17 @@ __OWN_CHECK__
           counter = latest;
           seen = true;
         }
-        if (/(?:^|\n)event: replay/.test(body)) show("File changed ·", true);
+        if (/(?:^|\n)event: replay/.test(body)) show(__T_FILE_CHANGED_SHORT__, true);
         if (/(?:^|\n)event: closed/.test(body)) {
           finished = true;
           closeStream();
-          show("Entry closed", false);
+          show(__T_ENTRY_CLOSED__, false);
           return;
         }
         schedule(5000);
       })
       .catch(function () {
-        if (!finished) show("server stopped · re-run the openx command", false);
+        if (!finished) show(__T_SERVER_STOPPED__, false);
       });
   }
 
@@ -1199,7 +1217,7 @@ export function generatedPageParts({
   script = "",
   assets = [],
   bodyClass = "",
-  lang = "en",
+  lang = getLanguage(),
   theme = "auto",
 }: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
   const head = [
@@ -1271,9 +1289,11 @@ function mermaidBoot(): string {
       // reported; its message is multi-line, so only the first line is shown.
       const note = document.createElement("p");
       note.className = "diagram-error";
-      const line = error && error.line ? " (line " + error.line + ")" : "";
-      const message = String((error && error.message) || error || "unknown error").split("\\n")[0];
-      note.textContent = "Mermaid render failed" + line + ": " + message;
+      const line = error && error.line
+        ? ${JSON.stringify(t("page.mermaidLinePrefix"))} + error.line + ${JSON.stringify(t("page.mermaidLineSuffix"))}
+        : "";
+      const message = String((error && error.message) || error || ${JSON.stringify(t("page.unknownError"))}).split("\\n")[0];
+      note.textContent = ${JSON.stringify(t("page.mermaidFailed"))} + line + ": " + message;
       pre.before(note);
     }
   });
@@ -1700,18 +1720,16 @@ export function landingPage({ kind, nonce, path, theme }: LandingPageInput): str
   // and hand out the ways in.
   const alert: Record<Exclude<LandingKind, "home">, { title: string; detail: string }> = {
     "not-found": {
-      title: "Path not found",
-      detail: "The path you asked for is not registered on this daemon.",
+      title: t("landing.notFound.title"),
+      detail: t("landing.notFound.detail"),
     },
     "bad-token": {
-      title: "Token not accepted",
-      detail:
-        "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
+      title: t("landing.badToken.title"),
+      detail: t("landing.badToken.detail"),
     },
     revoked: {
-      title: "Link unavailable",
-      detail:
-        "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
+      title: t("landing.revoked.title"),
+      detail: t("landing.revoked.detail"),
     },
   };
   const notice =
@@ -1719,25 +1737,25 @@ export function landingPage({ kind, nonce, path, theme }: LandingPageInput): str
       ? ""
       : [
           '<section class="notice" role="status">',
-          `<p class="notice-title">${alert[kind].title}</p>`,
-          `<p class="notice-detail">${alert[kind].detail}</p>`,
+          `<p class="notice-title">${escapeHtml(alert[kind].title)}</p>`,
+          `<p class="notice-detail">${escapeHtml(alert[kind].detail)}</p>`,
           kind === "not-found" && path
-            ? `<p class="notice-detail">Requested: <code>${escapeHtml(path)}</code></p>`
+            ? `<p class="notice-detail">${escapeHtml(t("landing.requested"))} <code>${escapeHtml(path)}</code></p>`
             : "",
           "</section>",
         ].join("");
   const body = [
     notice,
     "<h1>openx</h1>",
-    "<p>Turn a local file or directory into a temporary local URL the browser renders properly.</p>",
+    `<p>${escapeHtml(t("landing.description"))}</p>`,
     kind === "home"
-      ? '<p class="empty">The daemon is running. It serves the links openx prints; nothing else is registered at this address.</p>'
+      ? `<p class="empty">${escapeHtml(t("landing.daemonRunning"))}</p>`
       : "",
-    "<h2>Install</h2>",
+    `<h2>${escapeHtml(t("landing.install"))}</h2>`,
     "<pre><code>bun install -g github:whinc/openx</code></pre>",
-    "<h2>Use</h2>",
+    `<h2>${escapeHtml(t("landing.use"))}</h2>`,
     "<pre><code>openx README.md\nopenx ./docs</code></pre>",
-    `<p>Each command prints a link. Source and releases: <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
+    `<p>${escapeHtml(t("landing.sourceLead"))} <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
   ].join("");
   return generatedPage({ title: "openx", body, nonce, theme });
 }

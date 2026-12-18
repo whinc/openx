@@ -103,6 +103,7 @@ Options:
 Config (~/.openx/config.toml, read at daemon start; edits need openx restart):
   idle = 600        exit after this long with no activity (0 disables)
   theme = "auto"    light, dark or auto
+  language = "en"   interface language: en or zh-CN
   write = false     enable file-tree writes on directory entries
 
 Subcommands:

@@ -6,6 +6,7 @@
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import type { Theme } from "./config.ts";
+import { t } from "./i18n.ts";
 import { generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
@@ -50,7 +51,7 @@ export function codeView(source: string, name: string): { html: string } {
 
 function codeBody(source: string, name: string): string {
   const text = source.replace(/\r\n?/g, "\n");
-  if (text === "") return '<p class="empty">This file is empty.</p>';
+  if (text === "") return `<p class="empty">${t("viewer.emptyFile")}</p>`;
   // One trailing newline is the end of the last line, not a line of its own; it
   // would otherwise print an unnumbered blank row the file does not have.
   const shown = text.endsWith("\n") ? text.slice(0, -1) : text;
@@ -119,7 +120,7 @@ export async function* codeViewStream(file: string, name: string): AsyncGenerato
   if (pendingCR) feed("\n");
   for (const piece of output.splice(0)) yield piece;
   if (!hasText) {
-    yield '<p class="empty">This file is empty.</p>';
+    yield `<p class="empty">${t("viewer.emptyFile")}</p>`;
     return;
   }
   if (delayed !== "\n" && delayed !== "") buffer += delayed;
@@ -262,7 +263,7 @@ function parseRows(source: string, delimiter: string): string[][] {
  */
 function tableBody(rows: string[][]): string {
   if (rows.length === 0 || (rows.length === 1 && rows[0]!.length === 1 && rows[0]![0] === "")) {
-    return '<p class="empty">This table is empty.</p>';
+    return `<p class="empty">${t("viewer.emptyTable")}</p>`;
   }
   const header = rows[0]!;
   const data = rows.slice(1);
@@ -420,7 +421,7 @@ export async function* csvViewStream(file: string, delimiter: string): AsyncGene
     }
   }
   if (!started) {
-    yield '<p class="empty">This table is empty.</p>';
+    yield `<p class="empty">${t("viewer.emptyTable")}</p>`;
     return;
   }
   yield "</tbody></table></div>";
@@ -595,8 +596,8 @@ function notebookLanguage(metadata: unknown): string {
 }
 
 function notebookBody(notebook: Notebook | null): string {
-  if (notebook === null) return '<p class="empty">This notebook could not be read.</p>';
-  if (notebook.cells.length === 0) return '<p class="empty">This notebook has no cells.</p>';
+  if (notebook === null) return `<p class="empty">${t("viewer.notebookUnreadable")}</p>`;
+  if (notebook.cells.length === 0) return `<p class="empty">${t("viewer.notebookEmpty")}</p>`;
   const language = notebookLanguage(notebook.metadata);
   return notebook.cells.map((cell) => renderCell(cell, language)).join("");
 }
@@ -701,11 +702,9 @@ function folded(block: OutputBlock): string {
   const lines = text === "" ? 0 : text.split("\n").length;
   if (lines <= FOLD_LINES && text.length <= FOLD_CHARS) return block.html;
   return (
-    '<details class="fold"><summary>Output (' +
-    lines +
-    " " +
-    (lines === 1 ? "line" : "lines") +
-    ')</summary>' +
+    '<details class="fold"><summary>' +
+    escapeHtml(t("viewer.outputSummary", { count: lines })) +
+    "</summary>" +
     block.html +
     "</details>"
   );
@@ -1134,7 +1133,7 @@ async function* notebookCells(file: string, language: string): AsyncGenerator<st
 export async function* notebookViewStream(file: string): AsyncGenerator<string> {
   const scan = await scanNotebook(file);
   if (!scan.valid || scan.cells !== "array") {
-    yield '<p class="empty">This notebook could not be read.</p>';
+    yield `<p class="empty">${t("viewer.notebookUnreadable")}</p>`;
     return;
   }
   const language = notebookLanguage(scan.metadata);
@@ -1145,10 +1144,10 @@ export async function* notebookViewStream(file: string): AsyncGenerator<string> 
       if (cell !== "") yield cell;
     }
   } catch {
-    yield '<p class="empty">This notebook could not be read.</p>';
+    yield `<p class="empty">${t("viewer.notebookUnreadable")}</p>`;
     return;
   }
-  if (count === 0) yield '<p class="empty">This notebook has no cells.</p>';
+  if (count === 0) yield `<p class="empty">${t("viewer.notebookEmpty")}</p>`;
 }
 
 /** The standalone notebook page, streamed. */

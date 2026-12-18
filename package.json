@@ -15,6 +15,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "check:i18n": "bun test tests/i18n.test.ts",
     "test": "bun test",
     "e2e": "sh tests/e2e.sh",
     "test:package": "sh tests/package.sh",
@@ -36,6 +37,7 @@
     "@pierre/trees": "^1.3.0",
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/react": "0.1.0-beta.25",
+    "i18next": "^27.2.13",
     "ignore": "^7.0.18",
     "react": "^19",
     "react-dom": "^19"

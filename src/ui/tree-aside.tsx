@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
+import { t } from "../i18n.ts";
 import { ConfirmHost } from "../client/confirm.tsx";
 import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
@@ -65,7 +66,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
   return (
     <aside
       className="tree"
-      aria-label="Directory tree"
+      aria-label={t("shelf.directoryTree")}
       data-collapsed={collapsed ? "" : undefined}
     >
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -78,11 +79,11 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               {label}
               {hasFile ? ` / ${paneName}` : ""}
             </span>
-            <span className="handle-hint">{collapsed ? "Browse" : "Hide"}</span>
+            <span className="handle-hint">{collapsed ? t("shelf.browse") : t("shelf.hide")}</span>
           </CollapsibleTrigger>
         )}
         <CollapsiblePanel className="tree-panel" id="tree-panel" keepMounted>
-          <nav className="crumbs" aria-label="Breadcrumb">
+          <nav className="crumbs" aria-label={t("shelf.breadcrumb")}>
             <span className="prompt" aria-hidden="true">
               ❯{" "}
             </span>
@@ -90,7 +91,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               <span key={crumb.href}>
                 {index === crumbs.length - 1 ? (
                   hasFile ? (
-                    <a className="here" href={back} title="Back to the folder">
+                    <a className="here" href={back} title={t("shelf.backToFolder")}>
                       {crumb.name}
                     </a>
                   ) : (
@@ -104,7 +105,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
             ))}
             {/* The shelf's other half: on a phone the crumbs row is the header
                 while the tree is open, and this is how it folds again. */}
-            <button type="button" className="help" aria-haspopup="dialog" aria-label="Keys and links">
+            <button type="button" className="help" aria-haspopup="dialog" aria-label={t("shelf.keysAndLinks")}>
               ?
             </button>
             {empty ? null : (
@@ -113,21 +114,21 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
                 className="fold"
                 aria-controls="tree-panel"
                 aria-expanded={open}
-                aria-label="Hide the file tree"
+                aria-label={t("shelf.hideTree")}
                 onClick={() => setOpen(false)}
               >
-                Hide
+                {t("shelf.hide")}
               </button>
             )}
           </nav>
           {writable ? (
             <>
-              <Toolbar className="tree-actions" aria-label="Create">
+              <Toolbar className="tree-actions" aria-label={t("shelf.create")}>
                 <ToolbarButton type="button" data-action="new-file">
-                  New file
+                  {t("shelf.newFile")}
                 </ToolbarButton>
                 <ToolbarButton type="button" data-action="new-folder">
-                  New folder
+                  {t("shelf.newFolder")}
                 </ToolbarButton>
               </Toolbar>
               <p className="tree-write-status" role="status" aria-live="polite" hidden />
@@ -140,7 +141,7 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
               of plain links: a folder becomes its own page, a file its own pane. */}
           <noscript>
             <div className="tree-fallback">
-              <p>The tree needs JavaScript. This folder, as links:</p>
+              <p>{t("shelf.noscript")}</p>
               <ul>
                 {paths.map((path) => (
                   <li key={path}>
@@ -151,9 +152,9 @@ export function TreeAside({ treeHtml, empty, crumbs, label, paneName, paths, que
             </div>
           </noscript>
           <p className="tree-note">
-            ↑↓ move · ↵ open
+            {t("shelf.noteMove")}
             <br />
-            / filter · ? help
+            {t("shelf.noteFilter")}
           </p>
         </CollapsiblePanel>
       </Collapsible>

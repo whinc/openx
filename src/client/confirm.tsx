@@ -7,6 +7,7 @@ import {
   AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
+import { t } from "../i18n.ts";
 
 export interface ConfirmAsk {
   title: string;
@@ -30,13 +31,13 @@ export function ConfirmHost() {
         {(state) => (
           <>
             <div data-slot="stack">
-              <AlertDialogTitle>{state.payload?.title ?? "Are you sure?"}</AlertDialogTitle>
+              <AlertDialogTitle>{state.payload?.title ?? t("common.unsure")}</AlertDialogTitle>
               <AlertDialogDescription>{state.payload?.description ?? ""}</AlertDialogDescription>
             </div>
             <div data-slot="row" className="confirm-actions">
-              <AlertDialogClose>{state.payload?.cancelLabel ?? "Cancel"}</AlertDialogClose>
+              <AlertDialogClose>{state.payload?.cancelLabel ?? t("common.cancel")}</AlertDialogClose>
               <AlertDialogClose data-variant="solid" value="confirm">
-                {state.payload?.confirmLabel ?? "Confirm"}
+                {state.payload?.confirmLabel ?? t("common.confirm")}
               </AlertDialogClose>
             </div>
           </>
