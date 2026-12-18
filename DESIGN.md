@@ -110,8 +110,9 @@ horizontal rules are a 4px `--line` bar with 24px vertical margins.
   padding, no border; line numbers and the code viewer pane keep the same
   panel background and hairline divider.
 - **Sidebar / tree** — sidebar uses `--surface` and a 1px `--line` right border;
-  the selected row is a quiet neutral fill (`--selection`, no dark ring),
-  hover uses `--hover`, focus uses a 1px `--focus` ring.
+  header, write actions and filter share that surface and separate by spacing
+  rather than horizontal rules; the selected row is a quiet neutral fill
+  (`--selection`, no dark ring), hover uses `--hover`, focus uses a 1px `--focus` ring.
 - **Notices** — 6px radius, 1px tinted border, generous 14×18px padding; they are
   inline blocks, not full-width banners.
 

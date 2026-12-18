@@ -328,7 +328,7 @@ aside.tree .tree-handle .handle-label { font-weight: 600; min-width: 0; overflow
 aside.tree .tree-handle .handle-hint { margin-left: auto; padding-left: 8px;
   color: var(--muted); font-weight: 400; white-space: nowrap; }
 nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
-  padding: 10px 12px; border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
   font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
 /* the fold control rides at the end of the trail, and only a folded-capable
    (narrow) header ever shows it */
@@ -419,8 +419,7 @@ nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
 nav.crumbs .here { color: var(--muted); }
 nav.crumbs .prompt { color: var(--text); font-weight: 600; }
 /* writable pages: creation buttons above the tree and a status line for errors */
-aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
-  flex: none; }
+aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; flex: none; }
 aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 4px 12px;
   border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: var(--text);
   cursor: pointer; }
