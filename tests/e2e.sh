@@ -21,13 +21,17 @@ pass() { printf 'ok %s\n' "$1"; }
 bad() { printf 'not ok %s - %s\n' "$1" "${2:-}"; fail=$((fail + 1)); }
 
 extra_pids=""
+child_pids=""
+logs=""
 cleanup() {
+  for pid in $child_pids; do kill "$pid" 2>/dev/null; done
   for srv in "$tmp"/rt*/server.json; do
     [ -f "$srv" ] || continue
     pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$srv" 2>/dev/null)
     [ -n "$pid" ] && kill "$pid" 2>/dev/null
   done
   for pid in $extra_pids; do kill "$pid" 2>/dev/null; done
+  [ -n "$logs" ] && rm -rf "$logs"
   [ "${OPENX_KEEP_TMP:-}" = "1" ] || rm -rf "$tmp"
 }
 
@@ -63,7 +67,12 @@ want() { [ "${E2E_SHARD:-}" = "$1" ]; }
 # Drivers only: a child runs one shard in its own temp directory; the driver
 # spawns every selected shard and prints their logs in a fixed order.
 all_shards="core attach stalled cli idle locks serving gitignore streams restart write"
-if [ -z "${E2E_SHARD:-}" ]; then
+if [ -n "${E2E_SHARD:-}" ]; then
+  case " $all_shards " in *" $E2E_SHARD "*) ;; *)
+    echo "openx e2e: unknown E2E_SHARD: $E2E_SHARD (known: $all_shards)" >&2
+    exit 2 ;;
+  esac
+else
   wanted=$(printf '%s' "${E2E_ONLY:-$all_shards}" | tr ',' ' ')
   selected=""
   for w in $wanted; do
@@ -76,11 +85,15 @@ if [ -z "${E2E_SHARD:-}" ]; then
     case " $wanted " in *" $s "*) selected="$selected $s" ;; esac
   done
   selected=${selected# }
+  if [ -z "$selected" ]; then
+    echo "openx e2e: E2E_ONLY selected no shards (known: $all_shards)" >&2
+    exit 2
+  fi
   if [ "$(printf '%s' "$selected" | wc -w | tr -d ' ')" -gt 1 ]; then
     logs=$(mktemp -d)
-    trap 'rm -rf "$logs"' EXIT INT TERM
     for s in $selected; do
       E2E_SHARD="$s" E2E_CHILD=1 sh "$0" >"$logs/$s.log" 2>&1 &
+      child_pids="$child_pids $!"
       eval "pid_$s=$!"
     done
     fail=0
@@ -743,12 +756,6 @@ cli_cmd() {
 }
 status_of() {
   OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" status 2>/dev/null
-}
-id_of() {
-  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
-}
-url_path() {
-  printf '%s' "$1" | sed 's/?.*//'
 }
 
 # one call, several paths: one URL per path, in argument order

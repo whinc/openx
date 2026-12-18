@@ -101,7 +101,7 @@ describe("directoryPage", () => {
     expect(html).toContain('data-relative="a/note.md"');
     expect(html).toContain(`data-absolute="${join(root, "a", "note.md")}"`);
     expect(html).toContain('<a class="pane-dir" href="?" title="Back to the folder">a/note.md</a>');
-    expect(html).toContain("Show absolute path");
+    expect(html).toContain(">Absolute path</button>");
     expect(JSON.parse(html.match(/window\.__openxTree=(.*?);/)![1]!).rootPath).toBe(root);
   });
 

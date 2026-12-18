@@ -685,7 +685,8 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane div.pane-empty p.hint a,
   section.pane div.pane-notice p.hint a,
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
-  .help-sheet button {
+  .help-sheet button,
+  .info-dialog button {
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 44px; min-width: 44px;
   }

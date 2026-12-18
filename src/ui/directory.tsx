@@ -139,8 +139,6 @@ function copyScript(token?: string): string {
     var toggle = row.querySelector(".pane-path-toggle");
     if (toggle) {
       toggle.textContent = absolute ? "Relative path" : "Absolute path";
-      toggle.setAttribute("aria-label", absolute ? "Show relative path" : "Show absolute path");
-      toggle.setAttribute("aria-pressed", absolute ? "true" : "false");
     }
   };
   // Delegated so a pane refreshed in place keeps both actions alive.
@@ -191,12 +189,7 @@ function PanePath({
         <button type="button" className="pane-path-copy" aria-live="polite">
           Copy path
         </button>
-        <button
-          type="button"
-          className="pane-path-toggle"
-          aria-label="Show absolute path"
-          aria-pressed="false"
-        >
+        <button type="button" className="pane-path-toggle">
           Absolute path
         </button>
         <button type="button" className="pane-path-info">
