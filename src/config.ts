@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_LANGUAGE, isLanguage, type Language } from "./i18n.ts";
+import { DEFAULT_LANGUAGE, isLanguage, type Language } from "./language.ts";
 import { DEFAULT_IDLE } from "./shared.ts";
 
 export type Theme = "light" | "dark" | "auto";

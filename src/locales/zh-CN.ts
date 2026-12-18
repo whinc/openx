@@ -167,11 +167,13 @@ export const zhCN: Messages = {
   "landing.install": "安装",
   "landing.use": "使用",
   "landing.sourceLead": "每条命令都会打印一条链接。源码与发布版本：",
+  "landing.sourceTail": "。",
 
   "viewer.emptyFile": "此文件为空。",
   "viewer.emptyTable": "此表格为空。",
   "viewer.notebookUnreadable": "无法读取此笔记本。",
   "viewer.notebookEmpty": "此笔记本没有单元格。",
+  "viewer.svgNote": "SVG 图像 · 以图像方式显示，因此文件中的脚本不会运行。",
   "viewer.outputSummary_one": "输出（{{count}} 行）",
   "viewer.outputSummary_other": "输出（{{count}} 行）",
 
@@ -185,6 +187,7 @@ export const zhCN: Messages = {
   "notice.staleOther": "“{{shown}}”无法在此显示。请从文件树中打开。",
 
   "error.exists": "该名称已存在。",
+  "error.notEmpty": "“{{name}}”不为空（包含 {{files}} 和 {{folders}}）。",
   "error.existsPath": "“{{path}}”已存在。",
   "error.existsFolder": "“{{path}}”已存在，不能替换文件夹。",
   "error.existsOverFolder": "“{{path}}”已存在，文件不能替换文件夹。",

@@ -102,18 +102,6 @@ describe("paneFor", () => {
     expect(view.content).toContain("no preview");
   });
 
-  test("a Chinese document marks the pane for a Chinese page", () => {
-    const view = paneFor({
-      file: join(root, "note.md"),
-      path: "note.md",
-      url: "note.md",
-      type: "text/markdown",
-      size: 20,
-      sample: new TextEncoder().encode("# 标题\n"),
-    });
-    expect(view.cjk).toBe(true);
-  });
-
   test("size never turns a previewable type away", async () => {
     const huge = 10 * 1024 * 1024 * 1024;
     const video = pane("blob", "video/mp4", huge);

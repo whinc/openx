@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEFAULT_LANGUAGE,
+  PLURAL_BASE_KEYS,
   SUPPORTED_LANGUAGES,
   getLanguage,
   isLanguage,
@@ -14,7 +15,6 @@ import { zhCN } from "../src/locales/zh-CN.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const PLACEHOLDER = /\{\{\s*([^}]+?)\s*\}\}/g;
-const PLURAL_BASES = ["pane.fileCount", "pane.folderCount", "viewer.outputSummary"] as const;
 
 function placeholders(value: string): string[] {
   return [...value.matchAll(PLACEHOLDER)].map((match) => match[1]!.trim()).sort();
@@ -84,7 +84,7 @@ describe("i18n", () => {
 
   test("every catalog key is referenced by source and every literal t() key exists", () => {
     const keys = new Set(Object.keys(en));
-    const allowed = new Set([...keys, ...PLURAL_BASES]);
+    const allowed = new Set<string>([...keys, ...PLURAL_BASE_KEYS]);
     const files = sourceFiles(join(ROOT, "src")).filter(
       (path) => !path.includes(`${join("src", "locales")}`) && !path.endsWith(join("src", "i18n.ts")),
     );

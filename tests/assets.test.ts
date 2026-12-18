@@ -116,6 +116,7 @@ describe("vendor-assets --check", () => {
       cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
       cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
       cpSync(join(repo, "src", "i18n.ts"), join(dir, "src", "i18n.ts"));
+      cpSync(join(repo, "src", "language.ts"), join(dir, "src", "language.ts"));
       cpSync(join(repo, "src", "locales"), join(dir, "src", "locales"), { recursive: true });
       cpSync(join(repo, "src", "ui"), join(dir, "src", "ui"), { recursive: true });
       expect(await verifyAssets(dir)).toEqual([]);

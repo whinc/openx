@@ -3,7 +3,6 @@
 // (an image, a video, a pdf, a served html).
 
 import { basename } from "node:path";
-import { hasCjk } from "./html.ts";
 import { t } from "./i18n.ts";
 import { markdownBoot, markdownChunks } from "./page.ts";
 import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
@@ -36,8 +35,6 @@ export interface PaneView {
   content: string;
   /** Set when the markup is streamed at response time; content is then the placeholder. */
   stream?: PaneStream;
-  /** True when the file opens with Chinese text; a streamed pane has no body to sniff. */
-  cjk?: boolean;
   /** The inline boot the markup needs; the page adds the change stream to it. */
   script?: string;
   assets?: string[];
@@ -129,13 +126,11 @@ function relativeTo(html: string, url: string): string {
 export function paneFor({ file, path, url, type, size, sample }: PaneInput): PaneView {
   const name = basename(file);
   const head = { name, path, url, meta: describe(file, type, size) };
-  const cjk = sample !== undefined && hasCjk(new TextDecoder().decode(sample));
   const streamed = (stream: PaneStream, extra: Partial<PaneView> = {}): PaneView => ({
     ...head,
     kind: "html",
     content: PANE_STREAM_MARKER,
     stream,
-    ...(cjk ? { cjk: true } : {}),
     ...extra,
   });
   if (isMarkdownPath(file)) {

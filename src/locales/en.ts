@@ -161,17 +161,19 @@ export const en = {
   "landing.badToken.detail": "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
   "landing.revoked.title": "Link unavailable",
   "landing.revoked.detail": "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
-  "landing.requested": "Requested:",
+  "landing.requested": "Requested: ",
   "landing.description": "Turn a local file or directory into a temporary local URL the browser renders properly.",
   "landing.daemonRunning": "The daemon is running. It serves the links openx prints; nothing else is registered at this address.",
   "landing.install": "Install",
   "landing.use": "Use",
-  "landing.sourceLead": "Each command prints a link. Source and releases:",
+  "landing.sourceLead": "Each command prints a link. Source and releases: ",
+  "landing.sourceTail": ".",
 
   "viewer.emptyFile": "This file is empty.",
   "viewer.emptyTable": "This table is empty.",
   "viewer.notebookUnreadable": "This notebook could not be read.",
   "viewer.notebookEmpty": "This notebook has no cells.",
+  "viewer.svgNote": "SVG image · shown as an image, so any script inside the file does not run.",
   "viewer.outputSummary_one": "Output ({{count}} line)",
   "viewer.outputSummary_other": "Output ({{count}} lines)",
 
@@ -185,6 +187,7 @@ export const en = {
   "notice.staleOther": "“{{shown}}” cannot be shown here. Open it from the tree instead.",
 
   "error.exists": "That name already exists.",
+  "error.notEmpty": "“{{name}}” is not empty ({{files}}, {{folders}}).",
   "error.existsPath": "“{{path}}” already exists.",
   "error.existsFolder": "“{{path}}” already exists. Folders cannot be replaced.",
   "error.existsOverFolder": "“{{path}}” already exists. A file cannot replace a folder.",
@@ -275,5 +278,4 @@ export const en = {
   "tree.folderLoadError": "Couldn't open",
 } as const;
 
-export type MessageKey = keyof typeof en;
-export type Messages = Record<MessageKey, string>;
+export type Messages = Record<keyof typeof en, string>;

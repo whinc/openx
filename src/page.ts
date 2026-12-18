@@ -1740,7 +1740,7 @@ export function landingPage({ kind, nonce, path, theme }: LandingPageInput): str
           `<p class="notice-title">${escapeHtml(alert[kind].title)}</p>`,
           `<p class="notice-detail">${escapeHtml(alert[kind].detail)}</p>`,
           kind === "not-found" && path
-            ? `<p class="notice-detail">${escapeHtml(t("landing.requested"))} <code>${escapeHtml(path)}</code></p>`
+            ? `<p class="notice-detail">${escapeHtml(t("landing.requested"))}<code>${escapeHtml(path)}</code></p>`
             : "",
           "</section>",
         ].join("");
@@ -1755,7 +1755,7 @@ export function landingPage({ kind, nonce, path, theme }: LandingPageInput): str
     "<pre><code>bun install -g github:whinc/openx</code></pre>",
     `<h2>${escapeHtml(t("landing.use"))}</h2>`,
     "<pre><code>openx README.md\nopenx ./docs</code></pre>",
-    `<p>${escapeHtml(t("landing.sourceLead"))} <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
+    `<p>${escapeHtml(t("landing.sourceLead"))}<a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>${escapeHtml(t("landing.sourceTail"))}</p>`,
   ].join("");
   return generatedPage({ title: "openx", body, nonce, theme });
 }

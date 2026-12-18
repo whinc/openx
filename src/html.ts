@@ -8,8 +8,3 @@ export function escapeHtml(value: string): string {
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
   );
 }
-
-/** Chinese has no word spaces; a page of it spoken as English is unreadable. */
-export function hasCjk(text: string): boolean {
-  return /[\u3400-\u9fff]/.test(text);
-}

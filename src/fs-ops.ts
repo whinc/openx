@@ -699,6 +699,13 @@ export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
  * An existing destination is refused unless it is the same entry (a case-only
  * rename) or the caller explicitly replaces a single non-folder destination.
  */
+type RelocationVerb = "rename" | "move";
+
+const RELOCATION_FAILED = {
+  rename: "error.renameFailed",
+  move: "error.moveFailed",
+} as const satisfies Record<RelocationVerb, "error.renameFailed" | "error.moveFailed">;
+
 function checkRelocationDestination(
   sourceStat: Stats,
   destination: string,
@@ -712,7 +719,7 @@ function checkRelocationDestination(
     destinationStat = lstatSync(destination);
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { existed: false };
-    throw mapSystemError(error, t(verb === "rename" ? "error.renameFailed" : "error.moveFailed"));
+    throw mapSystemError(error, t(RELOCATION_FAILED[verb]));
   }
   const sameEntry = destinationStat.dev === sourceStat.dev && destinationStat.ino === sourceStat.ino;
   if (sameEntry) return { existed: true };
@@ -728,8 +735,6 @@ function checkRelocationDestination(
   return { existed: true };
 }
 
-type RelocationVerb = "rename" | "move";
-
 function mapRelocationError(error: unknown, verb: RelocationVerb, destinationRel: string): FsError {
   if (error instanceof FsError) return error;
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -741,7 +746,7 @@ function mapRelocationError(error: unknown, verb: RelocationVerb, destinationRel
   if (code === "ENAMETOOLONG" || code === "EINVAL") {
     return new FsError("invalid-path", t("error.invalidName"));
   }
-  return new FsError("io", t(verb === "rename" ? "error.renameFailed" : "error.moveFailed"));
+  return new FsError("io", t(RELOCATION_FAILED[verb]));
 }
 
 function relocateAcrossDevices(
@@ -768,7 +773,7 @@ function relocateAcrossDevices(
         break;
       }
     }
-    if (temp === null) throw new FsError("io", t(verb === "rename" ? "error.renameFailed" : "error.moveFailed"));
+    if (temp === null) throw new FsError("io", t(RELOCATION_FAILED[verb]));
     try {
       copy(source, temp, sourceStat);
     } catch (error) {
@@ -1303,7 +1308,11 @@ export function deleteEntry(root: string, options: DeleteOptions): DeletedEntry 
     if (counts.files + counts.folders > 0) {
       throw new FsError(
         "conflict",
-        "“" + resolved.name + "” is not empty (" + counts.files + " files, " + counts.folders + " folders).",
+        t("error.notEmpty", {
+          name: resolved.name,
+          files: t("pane.fileCount", { count: counts.files }),
+          folders: t("pane.folderCount", { count: counts.folders }),
+        }),
         { reason: "not-empty", ...counts },
       );
     }

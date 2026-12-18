@@ -488,7 +488,7 @@ export function svgView(reference: string, name: string): { html: string } {
   return {
     html:
       `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
-      '<p class="svg-note">SVG image · shown as an image, so any script inside the file does not run.</p>',
+      `<p class="svg-note">${escapeHtml(t("viewer.svgNote"))}</p>`,
   };
 }
 
