@@ -2,6 +2,11 @@
 # End-to-end: the real CLI against an isolated runtime directory and a port the
 # OS handed out, asserting through stdout and HTTP only.
 #
+# Shards run concurrently by default, each in its own temp directory: core,
+# attach, stalled, cli, idle, locks, serving, gitignore, streams, restart, write.
+# E2E_SHARD=<name> runs one shard inline; E2E_ONLY=attach,gitignore runs only the
+# named shards (in parallel). Slow idle/timeout waits still belong to their shard.
+#
 # The CLI under test is the working tree by default; tests/channels.sh sets
 # OPENX_E2E_CLI to the compiled binary or to an npm-tarball install and runs the
 # same file against it, so no assertion here may assume src/main.ts.
@@ -16,13 +21,17 @@ pass() { printf 'ok %s\n' "$1"; }
 bad() { printf 'not ok %s - %s\n' "$1" "${2:-}"; fail=$((fail + 1)); }
 
 extra_pids=""
+child_pids=""
+logs=""
 cleanup() {
+  for pid in $child_pids; do kill "$pid" 2>/dev/null; done
   for srv in "$tmp"/rt*/server.json; do
     [ -f "$srv" ] || continue
     pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$srv" 2>/dev/null)
     [ -n "$pid" ] && kill "$pid" 2>/dev/null
   done
   for pid in $extra_pids; do kill "$pid" 2>/dev/null; done
+  [ -n "$logs" ] && rm -rf "$logs"
   [ "${OPENX_KEEP_TMP:-}" = "1" ] || rm -rf "$tmp"
 }
 
@@ -32,6 +41,77 @@ free_port() {
 
 req() { curl -sS --noproxy '*' --max-time 5 "$@"; }
 code() { req -o /dev/null -w '%{http_code}' "$@"; }
+id_of() {
+  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
+}
+url_path() {
+  printf '%s' "$1" | sed 's/?.*//'
+}
+changes_in() {
+  n=$(grep -c '^event: change' "$1" 2>/dev/null) || n=0
+  [ -n "$n" ] || n=0
+  printf '%s' "$n"
+}
+wait_changes() {  # file count tries
+  i=0
+  while [ "$i" -lt "$3" ]; do
+    [ "$(changes_in "$1")" -ge "$2" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+want() { [ "${E2E_SHARD:-}" = "$1" ]; }
+
+# Drivers only: a child runs one shard in its own temp directory; the driver
+# spawns every selected shard and prints their logs in a fixed order.
+all_shards="core attach stalled cli idle locks serving gitignore streams restart write"
+if [ -n "${E2E_SHARD:-}" ]; then
+  case " $all_shards " in *" $E2E_SHARD "*) ;; *)
+    echo "openx e2e: unknown E2E_SHARD: $E2E_SHARD (known: $all_shards)" >&2
+    exit 2 ;;
+  esac
+else
+  wanted=$(printf '%s' "${E2E_ONLY:-$all_shards}" | tr ',' ' ')
+  selected=""
+  for w in $wanted; do
+    case " $all_shards " in *" $w "*) ;; *)
+      echo "openx e2e: unknown E2E_ONLY shard: $w (known: $all_shards)" >&2
+      exit 2 ;;
+    esac
+  done
+  for s in $all_shards; do
+    case " $wanted " in *" $s "*) selected="$selected $s" ;; esac
+  done
+  selected=${selected# }
+  if [ -z "$selected" ]; then
+    echo "openx e2e: E2E_ONLY selected no shards (known: $all_shards)" >&2
+    exit 2
+  fi
+  if [ "$(printf '%s' "$selected" | wc -w | tr -d ' ')" -gt 1 ]; then
+    logs=$(mktemp -d)
+    for s in $selected; do
+      E2E_SHARD="$s" E2E_CHILD=1 sh "$0" >"$logs/$s.log" 2>&1 &
+      child_pids="$child_pids $!"
+      eval "pid_$s=$!"
+    done
+    fail=0
+    for s in $selected; do
+      eval "pid=\$pid_$s"
+      rc=0
+      wait "$pid" || rc=$?
+      cat "$logs/$s.log"
+      n=$(grep -c '^not ok' "$logs/$s.log" 2>/dev/null) || n=0
+      if [ "$rc" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
+      fail=$((fail + n))
+    done
+    printf '\n%s failure(s)\n' "$fail"
+    [ "$fail" -eq 0 ]
+    exit $?
+  fi
+  E2E_SHARD=$selected
+fi
 
 mkdir -p "$tmp/work" "$tmp/rt" "$tmp/rt-idle" "$tmp/bin"
 chmod 700 "$tmp/rt" "$tmp/rt-idle"
@@ -50,6 +130,9 @@ fi
 printf 'hello\nworld\n' >"$tmp/work/notes.txt"
 printf '\000\001\002BINARY' >"$tmp/work/data.bin"
 printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="served"</script></body></html>' >"$tmp/work/page.html"
+# An AI-generated report is one html file that pulls its charting library from a
+# CDN at load time; the served-file policy must let that script through.
+printf '<!doctype html><html><head><script src="https://cdn.example.com/chart.js"></script></head><body><h1>remote script</h1></body></html>' >"$tmp/work/report-cdn.html"
 printf '# Heading One\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com/x)\n' >"$tmp/work/readme.md"
 printf '# Upper Case\n' >"$tmp/work/UPPER.MD"
 
@@ -57,6 +140,7 @@ port=$(free_port)
 origin="http://127.0.0.1:$port"
 cd "$tmp/work" || exit 1
 
+if want core; then
 # --- cold start prints one bare URL per path -------------------------------
 out=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" notes.txt 2>"$tmp/start.err")
 rc=$?
@@ -137,8 +221,8 @@ case $final in
   200\ http://127.0.0.1:"$port"/*) pass "following one redirect yields the body" ;;
   *) bad "following one redirect yields the body" "$final" ;;
 esac
-[ "$(cat "$tmp/page.out")" = "hello
-world" ] && pass "text serves its raw bytes" || bad "text serves its raw bytes" "$(cat "$tmp/page.out")"
+grep -q 'hello' "$tmp/page.out" && grep -q 'world' "$tmp/page.out" \
+  && pass "a navigation renders the text file as a page" || bad "a navigation renders the text file as a page"
 
 if grep -q "$token" "$tmp/rt/openx.log" 2>/dev/null; then
   bad "log has no token after tokenised requests"
@@ -151,11 +235,17 @@ got=$(code -b "$jar" "$tokenless")
 [ "$got" = "200" ] && pass "the cookie authorises the token-free URL" || bad "the cookie authorises the token-free URL" "got $got"
 
 # --- types ----------------------------------------------------------------
+# A text file is the text viewer's page on a navigation; the same URL without
+# one still serves the file's own bytes, which is the `curl` contract.
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless")
 case $got in
-  "200 text/plain"*) pass "plain text is text/plain" ;;
-  *) bad "plain text is text/plain" "$got" ;;
+  "200 text/html"*) pass "plain text is rendered as a page" ;;
+  *) bad "plain text is rendered as a page" "$got" ;;
 esac
+req -o "$tmp/raw.out" -b "$jar" "$tokenless"
+[ "$(cat "$tmp/raw.out")" = "hello
+world" ] && pass "the same text URL serves the raw bytes without a navigation" \
+  || bad "the same text URL serves the raw bytes without a navigation" "$(cat "$tmp/raw.out")"
 disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
 case $disp in
   inline*) pass "plain text is inline" ;;
@@ -183,6 +273,260 @@ case $got in
   *) bad "html keeps its own type" "$got" ;;
 esac
 grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
+# A remote script is admitted by the served-file policy and nothing else moves:
+# a served html file is still a file, not a generated page.
+cdn_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report-cdn.html 2>/dev/null | head -n 1)
+cdn_path=${cdn_url%%\?*}
+cdn_headers=$(req -D - -o "$tmp/cdn.out" -H 'Sec-Fetch-Dest: document' -b "$jar" "$cdn_path" | tr -d '\r')
+case $(printf '%s' "$cdn_headers" | sed -n 's/^[Cc]ontent-[Tt]ype: //p') in
+  text/html*) pass "html with a remote script keeps its own type" ;;
+  *) bad "html with a remote script keeps its own type" "$(printf '%s' "$cdn_headers" | grep -i '^content-type:')" ;;
+esac
+grep -q 'src="https://cdn.example.com/chart.js"' "$tmp/cdn.out" && pass "the remote script tag is served as written" || bad "the remote script tag is served as written"
+printf '%s' "$cdn_headers" | grep -qiF "content-security-policy: script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'" \
+  && pass "the served html csp admits https scripts" || bad "the served html csp admits https scripts" "$(printf '%s' "$cdn_headers" | grep -i content-security-policy)"
+
+# --- code and text pages ---------------------------------------------------
+# A navigation of a source file is the text viewer's page: line numbers, token
+# spans for the extension's grammar and the entry's change stream. The same URL
+# without a navigation keeps the file's bytes and its reported type.
+printf 'const answer: number = 42;\n// note\n' >"$tmp/work/app.ts"
+ts_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" app.ts 2>/dev/null | head -n 1)
+ts_path=${ts_url%%\?*}
+got=$(req -o "$tmp/ts.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$ts_path")
+case $got in
+  "200 text/html"*) pass "a source file is rendered as a page" ;;
+  *) bad "a source file is rendered as a page" "$got" ;;
+esac
+grep -q '<span class="token keyword">const</span>' "$tmp/ts.html" \
+  && pass "the grammar is highlighted on the server" || bad "the grammar is highlighted on the server"
+tr '\n' '|' <"$tmp/ts.html" >"$tmp/ts.flat"
+grep -q 'aria-hidden="true">1|2</pre>' "$tmp/ts.flat" \
+  && pass "every line of the file carries its number" || bad "every line of the file carries its number"
+grep -q 'class="language-typescript"' "$tmp/ts.html" \
+  && pass "the extension names the grammar" || bad "the extension names the grammar"
+grep -q '/__assets/' "$tmp/ts.html" && bad "the code page ships no client bundle" \
+  || pass "the code page ships no client bundle"
+grep -q '__events' "$tmp/ts.html" && pass "the code page carries the change stream" \
+  || bad "the code page carries the change stream"
+raw_type=$(req -o "$tmp/ts.raw" -w '%{content_type}' -b "$jar" "$ts_path")
+case $raw_type in
+  text/javascript*) pass "a non-navigation keeps the reported type" ;;
+  *) bad "a non-navigation keeps the reported type" "$raw_type" ;;
+esac
+cmp -s "$tmp/work/app.ts" "$tmp/ts.raw" && pass "a non-navigation gets the original bytes" \
+  || bad "a non-navigation gets the original bytes"
+code_head=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code} %{content_type}' "$ts_path")
+case $code_head in
+  "200 text/html"*) pass "HEAD on a code page answers the page headers" ;;
+  *) bad "HEAD on a code page answers the page headers" "$code_head" ;;
+esac
+code_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$ts_path" | tr -d '\r')
+if printf '%s' "$code_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed code page omits the length" "$code_head_headers"
+else
+  pass "HEAD on a streamed code page omits the length"
+fi
+
+# an extension nothing claims is escaped text with numbers and no grammar
+printf 'plain <b>text</b>\n' >"$tmp/work/sample.zzz"
+zzz_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" sample.zzz 2>/dev/null | head -n 1)
+zzz_path=${zzz_url%%\?*}
+req -o "$tmp/zzz.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$zzz_path"
+grep -q '&lt;b&gt;text&lt;/b&gt;' "$tmp/zzz.html" && pass "an unknown extension is escaped text" \
+  || bad "an unknown extension is escaped text"
+grep -q 'class="language-' "$tmp/zzz.html" && bad "an unknown extension has no grammar" \
+  || pass "an unknown extension has no grammar"
+grep -q 'aria-hidden="true">1</pre>' "$tmp/zzz.html" && pass "an unknown extension still has a line number" \
+  || bad "an unknown extension still has a line number"
+
+# a diff extension keeps the added and removed lines visible
+printf -- '--- a\n+++ b\n-old\n+new\n' >"$tmp/work/change.diff"
+diff_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" change.diff 2>/dev/null | head -n 1)
+diff_path=${diff_url%%\?*}
+req -o "$tmp/diff.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$diff_path"
+grep -q 'token inserted-sign' "$tmp/diff.html" && pass "a diff marks the added line" \
+  || bad "a diff marks the added line"
+
+# an empty file says so rather than showing a blank page
+: >"$tmp/work/empty.log"
+empty_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" empty.log 2>/dev/null | head -n 1)
+empty_path=${empty_url%%\?*}
+got=$(req -o "$tmp/empty.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$empty_path")
+case $got in
+  "200 text/html"*) pass "an empty file is still a page" ;;
+  *) bad "an empty file is still a page" "$got" ;;
+esac
+grep -q 'This file is empty.' "$tmp/empty.html" && pass "an empty file says it is empty" \
+  || bad "an empty file says it is empty"
+
+# a file past the old 4 MiB cap still renders as a page, streamed from disk
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.txt"
+big_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.txt 2>/dev/null | head -n 1)
+big_path=${big_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_path")
+case $got in
+  "200 text/html"*) pass "a large text file is rendered as a page" ;;
+  *) bad "a large text file is rendered as a page" "$got" ;;
+esac
+
+# A .sql is reported as application/x-sql, which is not a text/* type, so the
+# extension has to decide: it is the text page, not a download.
+printf 'select 1;\n' >"$tmp/work/report.sql"
+sql_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report.sql 2>/dev/null | head -n 1)
+sql_path=${sql_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$sql_path")
+case $got in
+  "200 text/html"*) pass "a sql file is rendered as a page" ;;
+  *) bad "a sql file is rendered as a page" "$got" ;;
+esac
+
+# A page can be larger than the file it came from, because every token becomes
+# a span. It still streams instead of falling back to the raw bytes.
+yes 'const x = 1;' | head -c 3900000 >"$tmp/work/spans.ts"
+spans_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" spans.ts 2>/dev/null | head -n 1)
+spans_path=${spans_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$spans_path")
+case $got in
+  "200 text/html"*) pass "a large highlighted code page streams without a cap" ;;
+  *) bad "a large highlighted code page streams without a cap" "$got" ;;
+esac
+
+# --- csv and tsv tables ----------------------------------------------------
+# A navigation of a csv is a table: the first row is the header, a quoted comma
+# stays in its cell, a doubled quote is one quote, and a quoted newline does not
+# split the row. The same URL without a navigation still serves the bytes.
+printf 'name,note\r\n"Smith, John","He said ""hi"""\r\nAda,"two\r\nlines"\r\n' >"$tmp/work/people.csv"
+csv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" people.csv 2>/dev/null | head -n 1)
+csv_path=${csv_url%%\?*}
+got=$(req -o "$tmp/csv.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$csv_path")
+case $got in
+  "200 text/html"*) pass "a csv is rendered as a table" ;;
+  *) bad "a csv is rendered as a table" "$got" ;;
+esac
+grep -q '<th>name</th><th>note</th>' "$tmp/csv.html" && pass "the first row is the header" \
+  || bad "the first row is the header"
+grep -q '<td>Smith, John</td>' "$tmp/csv.html" && pass "a quoted comma stays in its cell" \
+  || bad "a quoted comma stays in its cell"
+grep -q '<td>He said &quot;hi&quot;</td>' "$tmp/csv.html" && pass "a doubled quote is one quote" \
+  || bad "a doubled quote is one quote"
+tr '\n' '|' <"$tmp/csv.html" >"$tmp/csv.flat"
+grep -q '<td>two|lines</td>' "$tmp/csv.flat" && pass "a quoted newline keeps the row whole" \
+  || bad "a quoted newline keeps the row whole"
+tr -d '\r' <"$tmp/csv.html" | cmp -s - "$tmp/csv.html" && pass "CRLF does not reach the page" \
+  || bad "CRLF does not reach the page"
+csv_type=$(req -o "$tmp/csv.raw" -w '%{content_type}' -b "$jar" "$csv_path")
+case $csv_type in
+  text/csv*) pass "a non-navigation keeps the csv type" ;;
+  *) bad "a non-navigation keeps the csv type" "$csv_type" ;;
+esac
+cmp -s "$tmp/work/people.csv" "$tmp/csv.raw" && pass "a non-navigation gets the original csv bytes" \
+  || bad "a non-navigation gets the original csv bytes"
+csv_head=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code} %{content_type}' "$csv_path")
+case $csv_head in
+  "200 text/html"*) pass "HEAD on a csv table answers the page headers" ;;
+  *) bad "HEAD on a csv table answers the page headers" "$csv_head" ;;
+esac
+csv_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$csv_path" | tr -d '\r')
+if printf '%s' "$csv_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed csv omits the length" "$csv_head_headers"
+else
+  pass "HEAD on a streamed csv omits the length"
+fi
+
+# a tsv shares the page, split on its own separator
+printf 'a\tb\n1\t2\n' >"$tmp/work/sample.tsv"
+tsv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" sample.tsv 2>/dev/null | head -n 1)
+tsv_path=${tsv_url%%\?*}
+req -o "$tmp/tsv.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$tsv_path"
+grep -q '<td>1</td><td>2</td>' "$tmp/tsv.html" && pass "a tsv splits on its tab" \
+  || bad "a tsv splits on its tab"
+
+# a large csv becomes a streamed table, not a fallback to text
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/big.csv"
+big_csv_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" big.csv 2>/dev/null | head -n 1)
+big_csv_path=${big_csv_url%%\?*}
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$big_csv_path")
+case $got in
+  "200 text/html"*) pass "a large csv is rendered as a table" ;;
+  *) bad "a large csv is rendered as a table" "$got" ;;
+esac
+
+# --- notebook pages -------------------------------------------------------
+# A navigation of a .ipynb is the notebook page: the stored cells in the order
+# they were written, the code highlighted and the outputs inline. The same URL
+# without a navigation still returns the JSON bytes, which the scripts read.
+cat >"$tmp/work/analysis.ipynb" <<'NB'
+{"cells":[
+ {"cell_type":"markdown","metadata":{},"source":["# Notebook heading\n","\n","Markdown *body*.\n"]},
+ {"cell_type":"code","execution_count":1,"metadata":{},"outputs":[
+  {"output_type":"stream","name":"stdout","text":["hello from the cell\n"]},
+  {"output_type":"execute_result","execution_count":1,"metadata":{},"data":{"text/plain":["42"]}},
+  {"output_type":"display_data","metadata":{},"data":{"image/png":"iVBORw0KGgo=","text/plain":["<Figure>"]}},
+  {"output_type":"error","ename":"ValueError","evalue":"boom","traceback":["ValueError: boom"]}
+ ],"source":["print('hi')\n"]},
+ {"cell_type":"raw","metadata":{},"source":["raw text <b>here</b>\n"]}
+],"metadata":{"language_info":{"name":"python"}},"nbformat":4,"nbformat_minor":5}
+NB
+nb_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" analysis.ipynb 2>/dev/null | head -n 1)
+nb_path=${nb_url%%\?*}
+got=$(req -o "$tmp/nb.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$nb_path")
+case $got in
+  "200 text/html"*) pass "a notebook is rendered as a page" ;;
+  *) bad "a notebook is rendered as a page" "$got" ;;
+esac
+tr '\n' '|' <"$tmp/nb.html" >"$tmp/nb.flat"
+grep -q '<h1>Notebook heading</h1>' "$tmp/nb.html" && pass "a markdown cell is rendered" \
+  || bad "a markdown cell is rendered"
+grep -q 'class="language-python"' "$tmp/nb.html" && pass "a code cell is highlighted in python" \
+  || bad "a code cell is highlighted in python"
+grep -q 'hello from the cell' "$tmp/nb.html" && pass "a stream output is shown" \
+  || bad "a stream output is shown"
+grep -q '<pre class="output">42</pre>' "$tmp/nb.html" && pass "a text result is shown" \
+  || bad "a text result is shown"
+grep -q 'src="data:image/png;base64,iVBORw0KGgo="' "$tmp/nb.html" && pass "a png is inlined" \
+  || bad "a png is inlined"
+grep -q 'ValueError: boom' "$tmp/nb.html" && pass "an error output is shown" \
+  || bad "an error output is shown"
+grep -q 'raw text &lt;b&gt;here&lt;/b&gt;' "$tmp/nb.html" && pass "a raw cell is escaped text" \
+  || bad "a raw cell is escaped text"
+grep -q 'Notebook heading.*Markdown .*<pre class="source">' "$tmp/nb.flat" \
+  && pass "the cells keep the order they were written in" \
+  || bad "the cells keep the order they were written in"
+grep -q '/__assets/' "$tmp/nb.html" && bad "the notebook page ships no client bundle" \
+  || pass "the notebook page ships no client bundle"
+grep -q '__events' "$tmp/nb.html" && pass "the notebook page carries the change stream" \
+  || bad "the notebook page carries the change stream"
+raw_nb_type=$(req -o "$tmp/nb.raw" -w '%{content_type}' -b "$jar" "$nb_path")
+case $raw_nb_type in
+  application/octet-stream*|application/json*) pass "a non-navigation keeps the notebook's own type" ;;
+  *) bad "a non-navigation keeps the notebook's own type" "$raw_nb_type" ;;
+esac
+cmp -s "$tmp/work/analysis.ipynb" "$tmp/nb.raw" && pass "a non-navigation gets the notebook's raw json" \
+  || bad "a non-navigation gets the notebook's raw json"
+nb_head=$(req -I -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$nb_path")
+case $nb_head in
+  "200 text/html"*) pass "HEAD on a notebook answers the page headers" ;;
+  *) bad "HEAD on a notebook answers the page headers" "$nb_head" ;;
+esac
+nb_head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$nb_path" | tr -d '\r')
+if printf '%s' "$nb_head_headers" | grep -qi '^content-length: '; then
+  bad "HEAD on a streamed notebook omits the length" "$nb_head_headers"
+else
+  pass "HEAD on a streamed notebook omits the length"
+fi
+
+# a large unreadable notebook is still the notebook page, not a text fallback
+head -c 4194305 /dev/zero | tr '\0' 'a' >"$tmp/work/huge.ipynb"
+huge_nb_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" huge.ipynb 2>/dev/null | head -n 1)
+huge_nb_path=${huge_nb_url%%\?*}
+got=$(req -o "$tmp/huge-nb.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_nb_path")
+case $got in
+  "200 text/html"*) pass "a large unreadable notebook is still a page" ;;
+  *) bad "a large unreadable notebook is still a page" "$got" ;;
+esac
+grep -q 'This notebook could not be read.' "$tmp/huge-nb.html" && pass "a large unreadable notebook says so" \
+  || bad "a large unreadable notebook says so"
 
 # --- markdown rendering ---------------------------------------------------
 md_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" readme.md 2>/dev/null | head -n 1)
@@ -197,13 +541,15 @@ grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from
 grep -q '<ul>' "$tmp/md.out" && grep -q '<li>alpha</li>' "$tmp/md.out" && pass "lists keep their structure" || bad "lists keep their structure"
 grep -q '<table>' "$tmp/md.out" && grep -q '<th>a</th>' "$tmp/md.out" && pass "tables keep their structure" || bad "tables keep their structure"
 grep -q 'class="language-js"' "$tmp/md.out" && pass "fenced code carries a language class" || bad "fenced code carries a language class"
+grep -q 'class="token keyword">let</span>' "$tmp/md.out" && pass "a fence is highlighted in the daemon" || bad "a fence is highlighted in the daemon"
+grep -q 'prism\.js' "$tmp/md.out" && bad "the page ships no highlighter" || pass "the page ships no highlighter"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$tmp/md.out" && pass "raw html is escaped" || bad "raw html is escaped"
 grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
 grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
 grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"
 grep -q 'src="https\?://' "$tmp/md.out" && bad "no external script is referenced" || pass "no external script is referenced"
 grep -q 'src="//' "$tmp/md.out" && bad "no protocol-relative script is referenced" || pass "no protocol-relative script is referenced"
-grep -qi '<link' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
+grep -qi '<link[^>]*rel="stylesheet"' "$tmp/md.out" && bad "no external stylesheet is referenced" || pass "no external stylesheet is referenced"
 csp=$(tr -d '\r' <"$tmp/md.headers" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 script_nonce=$(sed -n 's/.*<script nonce="\([^"]*\)".*/\1/p' "$tmp/md.out" | head -n 1)
 case $csp in
@@ -225,9 +571,14 @@ case $head_len in
 esac
 head_headers=$(req -I -D - -o /dev/null -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path" | tr -d '\r')
 if printf '%s' "$head_headers" | grep -qi '^content-length: '; then
-  pass "head on markdown reports its length"
+  bad "head on markdown omits the streamed length" "$head_headers"
 else
-  bad "head on markdown reports its length"
+  pass "head on markdown omits the streamed length"
+fi
+if tr -d '\r' <"$tmp/md.headers" | grep -qi '^content-length: '; then
+  bad "a streamed markdown page omits the length"
+else
+  pass "a streamed markdown page omits the length"
 fi
 upper_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" UPPER.MD 2>/dev/null | head -n 1)
 upper_path=$(printf '%s' "$upper_url" | cut -d'?' -f1)
@@ -237,21 +588,20 @@ case $got in
   *) bad "the extension match ignores case" "$got" ;;
 esac
 
-# Rendering reads and parses the whole document on the request path, so a
-# document past the limit keeps its bytes and loses the page.
+# A large document streams its page instead of falling back to its bytes.
 mkdir -p "$tmp/work/huge"
 awk 'BEGIN { for (i = 0; i < 500000; i++) print "- line " i }' >"$tmp/work/huge/big.md"
 huge_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" huge/big.md 2>/dev/null | head -n 1)
 huge_path=${huge_url%%\?*}
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$huge_path")
 case $got in
-  "200 text/plain"*) pass "a document past the render limit is served as text" ;;
-  *) bad "a document past the render limit is served as text" "$got" ;;
+  "200 text/html"*) pass "a large markdown document is rendered as a page" ;;
+  *) bad "a large markdown document is rendered as a page" "$got" ;;
 esac
 got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Accept: text/html' "$huge_path")
 case $got in
-  "200 text/plain"*) pass "the same document is text without Sec-Fetch-Dest too" ;;
-  *) bad "the same document is text without Sec-Fetch-Dest too" "$got" ;;
+  "200 text/html"*) pass "the same document is a page with Accept: text/html too" ;;
+  *) bad "the same document is a page with Accept: text/html too" "$got" ;;
 esac
 headers=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$tokenless" | tr -d '\r')
 case $headers in
@@ -266,8 +616,8 @@ esac
 # --- embedded assets ------------------------------------------------------
 asset_build=$(sed -n 's|.*<script src="/__assets/\([0-9a-f]\{16\}\)/pele.js" defer></script>.*|\1|p' "$tmp/md.out" | head -n 1)
 [ -n "$asset_build" ] && pass "the page names a 16-hex build hash" || bad "the page names a 16-hex build hash"
-grep -q "<script src=\"/__assets/$asset_build/prism.js\" defer></script>" "$tmp/md.out" \
-  && pass "the page loads Prism from its own origin" || bad "the page loads Prism from its own origin"
+grep -q "<script src=\"/__assets/$asset_build/pele.js\" defer></script>" "$tmp/md.out" \
+  && pass "the page loads only the diagram renderer" || bad "the page loads only the diagram renderer"
 
 asset_url="$origin/__assets/$asset_build/prism.js"
 asset_headers=$(req -D - -o "$tmp/prism.js" -b "$jar" "$asset_url" | tr -d '\r')
@@ -349,17 +699,19 @@ case $got in
   "200 text/html"*) pass "the root index is html" ;;
   *) bad "the root index is html" "$got" ;;
 esac
-grep -q "<h1 class=\"path\">$real_tree</h1>" "$tmp/index.out" && pass "the index title is the absolute path" || bad "the index title is the absolute path" "$(head -c 300 "$tmp/index.out")"
-grep -q ">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
-grep -q "/d/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
-grep -q 'class=" hid"' "$tmp/index.out" && pass "hidden entries are dimmed" || bad "hidden entries are dimmed"
-grep -q '/__assets/' "$tmp/index.out" && bad "the directory index ships no renderer" || pass "the directory index ships no renderer"
-if grep -q '>..</a>' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+grep -q "<title>$(basename "$real_tree")</title>" "$tmp/index.out" && pass "the index title names the folder, not the path" || bad "the index title names the folder, not the path" "$(head -c 300 "$tmp/index.out")"
+grep -q 'data-item-path="a.txt"' "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
+grep -q 'data-item-path="sub/"' "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
+grep -q 'data-item-type="folder"' "$tmp/index.out" && pass "a directory row says it is one" || bad "a directory row says it is one"
+grep -q 'data-item-path=".hidden"' "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
+grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
+grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
+if grep -q 'href="/d/' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
 [ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
-grep -q "/d/$dir_id/\">..</a>" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
-grep -q ">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+grep -q "href=\"/d/$dir_id/\"" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
+grep -q 'data-item-path="inner.txt"' "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
 
 for target in "sub/" "sub/inner.txt" "a.txt"; do
   got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}$target")
@@ -405,12 +757,6 @@ cli_cmd() {
 status_of() {
   OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" status 2>/dev/null
 }
-id_of() {
-  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
-}
-url_path() {
-  printf '%s' "$1" | sed 's/?.*//'
-}
 
 # one call, several paths: one URL per path, in argument order
 out=$(cli_reg reg reg/deep.md reg/nested/other.txt 2>"$tmp/reg.err")
@@ -430,11 +776,11 @@ reused_count=$(grep -c '^reused: ' "$tmp/reg.err")
 [ "$reused_count" = "2" ] && pass "each reused path is noted on stderr" || bad "each reused path is noted on stderr" "got $reused_count: $(cat "$tmp/reg.err")"
 [ "$(grep -c "^reused: $reg_real/" "$tmp/reg.err")" = "2" ] && pass "the reused note names the absolute path" || bad "the reused note names the absolute path" "$(cat "$tmp/reg.err")"
 
-# status: six tab-separated columns, percent-encoded paths, + lines under the entry
+# status: seven tab-separated columns, percent-encoded paths, + lines under the entry
 status=$(status_of)
 entry_line=$(printf '%s\n' "$status" | awk -F '\t' -v want="$reg_id" '$1 == want')
 [ -n "$entry_line" ] && pass "status lists the directory entry" || bad "status lists the directory entry"
-[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "an entry line has six tab-separated columns" || bad "an entry line has six tab-separated columns" "$entry_line"
+[ "$(printf '%s' "$entry_line" | awk -F '\t' '{print NF}')" = "7" ] && pass "an entry line has seven tab-separated columns" || bad "an entry line has seven tab-separated columns" "$entry_line"
 [ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $2}')" = "$reg_real" ] && pass "status records the entry path" || bad "status records the entry path" "$entry_line"
 [ "$(printf '%s' "$entry_line" | awk -F '\t' '{print $3}')" = "$reg_real" ] && pass "status records the served root" || bad "status records the served root" "$entry_line"
 case $(printf '%s' "$entry_line" | awk -F '\t' '{print $4}') in
@@ -462,12 +808,12 @@ vanish_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$vanish_id" '$
 [ "$(printf '%s' "$vanish_line" | awk -F '\t' '{print $4}')" != "-" ] && pass "a missing path keeps a watcher state" || bad "a missing path keeps a watcher state" "$vanish_line"
 
 # the same path again: same URL, no new entry, no new + line
-before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 same=$(cli_reg reg 2>"$tmp/reg2.err")
 [ "$same" = "$reg_url" ] && pass "registering the same path returns the same URL" || bad "registering the same path returns the same URL" "$same"
 [ ! -s "$tmp/reg2.err" ] && pass "a repeated path is not reported as reused" || bad "a repeated path is not reported as reused" "$(cat "$tmp/reg2.err")"
 status2=$(status_of)
-after_count=$(printf '%s\n' "$status2" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+after_count=$(printf '%s\n' "$status2" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$after_count" = "$before_count" ] && pass "a repeated path adds no entry" || bad "a repeated path adds no entry" "before=$before_count after=$after_count"
 
 # a deep path under a directory entry renders by its own type
@@ -479,16 +825,18 @@ esac
 grep -q '<h1>Deep</h1>' "$tmp/regdeep.out" && pass "the reused markdown body is the document" || bad "the reused markdown body is the document"
 got=$(req -o "$tmp/regother.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")
 case $got in
-  "200 text/plain"*) pass "a reused text path keeps its type" ;;
-  *) bad "a reused text path keeps its type" "$got" ;;
+  "200 text/html"*) pass "a reused text path is rendered, not downloaded" ;;
+  *) bad "a reused text path is rendered, not downloaded" "$got" ;;
 esac
+grep -q 'aria-hidden="true">1</pre>' "$tmp/regother.out" && pass "a reused text path keeps line numbers" \
+  || bad "a reused text path keeps line numbers"
 
 # a filename with a space, a # and a % survives the status line
 odd_url=$(cli_reg "odd #1%.txt")
 odd_id=$(id_of "$odd_url")
 odd_line=$(printf '%s\n' "$(status_of)" | awk -F '\t' -v want="$odd_id" '$1 == want')
 [ "$(printf '%s' "$odd_line" | awk -F '\t' '{print $2}')" = "$work_real/odd%20%231%25.txt" ] && pass "status percent-encodes a special filename" || bad "status percent-encodes a special filename" "$odd_line"
-[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print NF}')" = "6" ] && pass "a special filename keeps six columns" || bad "a special filename keeps six columns" "$odd_line"
+[ "$(printf '%s' "$odd_line" | awk -F '\t' '{print NF}')" = "7" ] && pass "a special filename keeps seven columns" || bad "a special filename keeps seven columns" "$odd_line"
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$odd_url")")
 [ "$got" = "200" ] && pass "the special filename is served" || bad "the special filename is served" "got $got"
 
@@ -549,12 +897,12 @@ cli_cmd close "$reg_id" >/dev/null 2>&1
 [ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$reg_url")")" = "404" ] && pass "closing a directory revokes its root" || bad "closing a directory revokes its root"
 
 # a batch with one bad path publishes nothing
-before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+before_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 out=$(cli_reg atomic.txt definitely-missing 2>"$tmp/atomic.err")
 rc=$?
 [ "$rc" -eq 1 ] && pass "a batch with a missing path exits 1" || bad "a batch with a missing path exits 1" "rc=$rc"
 [ -z "$out" ] && pass "a failed batch prints no URL" || bad "a failed batch prints no URL" "$out"
-after_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+after_count=$(printf '%s\n' "$(status_of)" | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$after_count" = "$before_count" ] && pass "a failed batch publishes nothing" || bad "a failed batch publishes nothing" "before=$before_count after=$after_count"
 
 # --- request safety -------------------------------------------------------
@@ -666,9 +1014,11 @@ case $head_code in
 esac
 grep -qi '^location:' "$head_file" && bad 'HEAD /d/<id> does not redirect' "$(cat "$head_file")" || pass 'HEAD /d/<id> does not redirect'
 hget content-type <"$head_file" | grep -q '^text/html' && pass 'HEAD /d/<id> carries the index type' || bad 'HEAD /d/<id> carries the index type' "$(hget content-type <"$head_file")"
-head_len=$(hget content-length <"$head_file")
-index_len=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{size_download}' "$origin/d/$dir_id/")
-[ "$head_len" = "$index_len" ] && pass 'HEAD /d/<id> carries the index length' || bad 'HEAD /d/<id> carries the index length' "head=$head_len get=$index_len"
+if [ -n "$(hget content-length <"$head_file")" ]; then
+  bad 'HEAD /d/<id> omits the streamed length' "$(cat "$head_file")"
+else
+  pass 'HEAD /d/<id> omits the streamed length'
+fi
 
 # --- ranges ---------------------------------------------------------------
 printf '%%PDF-1.4\n%%fake body padding padding padding padding padding padding\n' >"$tmp/work/media.pdf"
@@ -753,11 +1103,11 @@ reused_cmd_url=$(cli_reg cmd/one.txt)
 ls_out=$(cli_cmd ls 2>"$tmp/ls.err")
 rc=$?
 [ "$rc" -eq 0 ] && pass "ls exits 0" || bad "ls exits 0" "rc=$rc $(cat "$tmp/ls.err")"
-expected_lines=$(status_of | awk -F '\t' 'NF == 6 || $1 == "+"')
+expected_lines=$(status_of | awk -F '\t' 'NF == 7 || $1 == "+"')
 [ "$ls_out" = "$expected_lines" ] && pass "ls prints exactly the status entry lines" || bad "ls prints exactly the status entry lines" "ls=$(printf '%s' "$ls_out" | head -n 3)"
 printf '%s\n' "$ls_out" | grep -Fq "$cmd_dir_id" && pass "ls lists a registered entry" || bad "ls lists a registered entry" "$ls_out"
 printf '%s\n' "$ls_out" | grep -q '^openx ' && bad "ls prints no header" || pass "ls prints no header"
-[ -z "$(printf '%s\n' "$ls_out" | awk -F '\t' 'NF != 6 && $1 != "+"')" ] \
+[ -z "$(printf '%s\n' "$ls_out" | awk -F '\t' 'NF != 7 && $1 != "+"')" ] \
   && pass "every ls line is an entry or a reused line" || bad "every ls line is an entry or a reused line" "$ls_out"
 
 # url: the canonical, token-bearing URL of one entry
@@ -879,6 +1229,8 @@ grep -q 'Binding belongs to the daemon' "$tmp/help.out" \
   && pass "help discloses that binding belongs to the daemon" \
   || bad "help discloses that binding belongs to the daemon"
 
+fi
+if want attach; then
 # --- attach and the log ---------------------------------------------------
 mkdir -p "$tmp/rt-attach"
 chmod 700 "$tmp/rt-attach"
@@ -957,6 +1309,8 @@ rc=$?
 [ "$rc" -eq 1 ] && pass "attach with no daemon exits 1" || bad "attach with no daemon exits 1" "rc=$rc"
 grep -q "no daemon is running" "$tmp/attachnd.err" && pass "attach with no daemon says so" || bad "attach with no daemon says so" "$(cat "$tmp/attachnd.err")"
 
+fi
+if want stalled; then
 # --- a stalled daemon is reported, never killed ---------------------------
 # ping answers at once and every other op stalls 12 s, so both timeout
 # wordings are reachable without a genuinely slow render.
@@ -991,6 +1345,8 @@ grep -q "busy" "$tmp/slowreg.err" && bad "a stalled register is never called bus
 kill -0 "$slow_pid" 2>/dev/null && pass "a timed-out register does not kill the daemon" || bad "a timed-out register does not kill the daemon"
 kill "$slow_pid" 2>/dev/null
 
+fi
+if want cli; then
 # --- a register that lost its daemon is retried once ----------------------
 # The fixture answers ping and then goes away instead of answering register,
 # which is what a daemon reaching its idle window between the probe and the
@@ -1026,6 +1382,8 @@ vanish_daemon=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-vanish/server.js
 OPENX_RUNTIME_DIR="$tmp/rt-vanish" "$cli_bin" stop >/dev/null 2>&1
 kill "$vanish_pid" 2>/dev/null
 
+fi
+if want core; then
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
@@ -1074,6 +1432,8 @@ OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt
 sleep 0.5
 [ -f "$tmp/opened" ] && bad "--no-open does not launch the opener" || pass "--no-open does not launch the opener"
 
+fi
+if want idle; then
 # --- idle exit and a stale link -------------------------------------------
 port2=$(free_port)
 old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
@@ -1097,6 +1457,8 @@ sleep 2
 if kill -0 "$pid3" 2>/dev/null; then pass "--idle 0 keeps the daemon alive"; else bad "--idle 0 keeps the daemon alive"; fi
 OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want core; then
 # --- stop -----------------------------------------------------------------
 OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" stop >/dev/null 2>&1
 rc=$?
@@ -1105,6 +1467,8 @@ sleep 0.3
 kill -0 "$daemon_pid" 2>/dev/null && bad "stop ends the daemon" || pass "stop ends the daemon"
 
 
+fi
+if want cli; then
 # --- two cold starts race into one daemon ---------------------------------
 mkdir -p "$tmp/rt-race"
 chmod 700 "$tmp/rt-race"
@@ -1163,6 +1527,8 @@ kill_old=$(req -o /dev/null -w '%{http_code}' "$kill_url")
 [ "$kill_old" = "403" ] && pass "the pre-SIGKILL URL is 403 after the restart" || bad "the pre-SIGKILL URL is 403 after the restart" "got $kill_old"
 OPENX_RUNTIME_DIR="$tmp/rt-kill" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want locks; then
 # --- a live lock holder is waited for, never displaced ---------------------
 mkdir -p "$tmp/rt-lock-live"
 chmod 700 "$tmp/rt-lock-live"
@@ -1214,6 +1580,8 @@ take_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-take/server.json")
   && pass "the takeover records the new daemon" || bad "the takeover records the new daemon"
 OPENX_RUNTIME_DIR="$tmp/rt-take" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want cli; then
 # --- a runtime directory another account can read is a hard failure ------
 # The token lives in that directory, so a wrong mode is refused by name and by
 # found mode, and refused at once instead of hanging — the successor to the
@@ -1248,6 +1616,8 @@ grep -q 'point OPENX_RUNTIME_DIR' "$tmp/rtignored.err" \
   || pass "an ignored variable is not blamed for the directory"
 chmod 700 "$tmp/xdg/openx"
 
+fi
+if want cli; then
 # --- port collisions: four different stories ------------------------------
 # 1. a program that is not openx
 mkdir -p "$tmp/rt-foreign"
@@ -1324,6 +1694,8 @@ grep -q "different runtime directory" "$tmp/other.err" && grep -q "OPENX_RUNTIME
 kill "$other_pid" 2>/dev/null
 OPENX_RUNTIME_DIR="$tmp/rt-elsewhere" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want cli; then
 # --- a protocol mismatch is fatal, and stop still works via the pid --------
 mkdir -p "$tmp/rt-old"
 chmod 700 "$tmp/rt-old"
@@ -1368,6 +1740,8 @@ i=0
 while [ "$i" -lt 50 ] && kill -0 "$gate_pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 kill -0 "$gate_pid" 2>/dev/null && bad "an exempt stop still ends the daemon" || pass "an exempt stop still ends the daemon"
 
+fi
+if want serving; then
 # --- live reload ----------------------------------------------------------
 # A tree of its own, so these registrations start cold and the watcher is the
 # only thing under test.
@@ -1392,22 +1766,6 @@ sse_open() {  # file [last]
       "$live_origin/__events/$live_id?token=$live_tok" >"$1" &
   fi
   extra_pids="$extra_pids $!"
-}
-
-changes_in() {
-  n=$(grep -c '^event: change' "$1" 2>/dev/null) || n=0
-  [ -n "$n" ] || n=0
-  printf '%s' "$n"
-}
-
-wait_changes() {  # file count tries
-  i=0
-  while [ "$i" -lt "$3" ]; do
-    [ "$(changes_in "$1")" -ge "$2" ] && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
 }
 
 got=$(code "$live_origin/__events/$live_id")
@@ -1499,8 +1857,146 @@ grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with c
 got=$(code "$live_origin/d/$live_id/?token=$live_tok")
 [ "$got" = "404" ] && pass "a closed entry is 404" || bad "a closed entry is 404" "got $got"
 
+fi
+if want gitignore; then
+# --- .gitignore filtering --------------------------------------------------
+# A directory's .gitignore silences change events for the paths it ignores,
+# while the tree and the opening listing still show them.
+mkdir -p "$tmp/gi/proj/sub" "$tmp/gi/proj/src" "$tmp/gi/proj/.git" "$tmp/gi/other" "$tmp/rt-gi"
+chmod 700 "$tmp/rt-gi"
+cat >"$tmp/gi/proj/.gitignore" <<'GI'
+dist/
+*.log
+!keep.log
+*.tmp
+secret.md
+GI
+printf '!keep.tmp\n' >"$tmp/gi/proj/sub/.gitignore"
+printf 'app\n' >"$tmp/gi/proj/src/app.ts"
+printf 'hello\n' >"$tmp/gi/proj/keep.log"
+printf 'cfg\n' >"$tmp/gi/proj/.git/config"
+printf 'secret.md\n' >"$tmp/gi/other/.gitignore"
+printf 's\n' >"$tmp/gi/other/secret.md"
+printf 'n\n' >"$tmp/gi/other/note.md"
+portG=$(free_port)
+gi_cli() {
+  OPENX_RUNTIME_DIR="$tmp/rt-gi" "$cli_bin" "$@"
+}
+gi_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/proj" 2>/dev/null | head -n 1)
+gi_id=$(id_of "$gi_url")
+gi_tok=$(printf '%s' "$gi_url" | sed 's/.*token=//')
+gi_origin="http://127.0.0.1:$portG"
+[ -n "$gi_id" ] && pass "gitignore: a directory entry registers" || bad "gitignore: a directory entry registers" "$gi_url"
+
+sse_gi="$tmp/sse-gi"
+: >"$sse_gi"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_id?token=$gi_tok" >"$sse_gi" &
+extra_pids="$extra_pids $!"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$sse_gi" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+sleep 1.2
+gi_mark=$(changes_in "$sse_gi")
+
+mkdir -p "$tmp/gi/proj/dist/nested"
+printf 'a\n' >"$tmp/gi/proj/dist/a.js"
+printf 'b\n' >"$tmp/gi/proj/dist/nested/b.js"
+printf 'l\n' >"$tmp/gi/proj/app.log"
+printf 'g\n' >"$tmp/gi/proj/.git/index"
+sleep 0.8
+[ "$(changes_in "$sse_gi")" -eq "$gi_mark" ] \
+  && pass "gitignore: ignored directory, log and .git writes raise no change" \
+  || bad "gitignore: ignored directory, log and .git writes raise no change" "$(cat "$sse_gi")"
+
+printf 'x\n' >"$tmp/gi/proj/keep.log"
+printf 'y\n' >>"$tmp/gi/proj/src/app.ts"
+wait_changes "$sse_gi" $((gi_mark + 2)) 30 \
+  && pass "gitignore: a negated file and a normal file still raise changes" \
+  || bad "gitignore: a negated file and a normal file still raise changes" "$(cat "$sse_gi")"
+grep -q '"path":"keep.log"' "$sse_gi" && grep -q '"path":"src/app.ts"' "$sse_gi" \
+  && pass "gitignore: those changes name their paths" \
+  || bad "gitignore: those changes name their paths" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf 'k\n' >"$tmp/gi/proj/sub/keep.tmp"
+printf 'd\n' >"$tmp/gi/proj/sub/drop.tmp"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30
+sleep 0.5
+[ "$(changes_in "$sse_gi")" -eq "$((gi_mark + 1))" ] && grep -q '"path":"sub/keep.tmp"' "$sse_gi" \
+  && pass "gitignore: a nested .gitignore unignores its own file only" \
+  || bad "gitignore: a nested .gitignore unignores its own file only" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf '\nbuild/\n' >>"$tmp/gi/proj/.gitignore"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30 && grep -q '"path":".gitignore"' "$sse_gi" \
+  && pass "gitignore: editing .gitignore raises a change naming it" \
+  || bad "gitignore: editing .gitignore raises a change naming it" "$(cat "$sse_gi")"
+gi_mark=$(changes_in "$sse_gi")
+mkdir -p "$tmp/gi/proj/build"
+printf 'out\n' >"$tmp/gi/proj/build/out.js"
+sleep 0.8
+[ "$(changes_in "$sse_gi")" -eq "$gi_mark" ] \
+  && pass "gitignore: an edited rule applies to later writes" \
+  || bad "gitignore: an edited rule applies to later writes" "$(cat "$sse_gi")"
+
+gi_mark=$(changes_in "$sse_gi")
+printf '!dist/\n' >>"$tmp/gi/proj/.gitignore"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30
+gi_mark=$(changes_in "$sse_gi")
+printf 'z\n' >"$tmp/gi/proj/dist/a.js"
+wait_changes "$sse_gi" $((gi_mark + 1)) 30 && grep -q '"path":"dist/a.js"' "$sse_gi" \
+  && pass "gitignore: unignoring a directory reports its writes again" \
+  || bad "gitignore: unignoring a directory reports its writes again" "$(cat "$sse_gi")"
+
+gi_page=$(req -L -c "$tmp/gi.jar" -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' "$gi_url")
+printf '%s' "$gi_page" | grep -q '"dist/"' && printf '%s' "$gi_page" | grep -q '"app.log"' \
+  && pass "gitignore: the tree still lists ignored entries" \
+  || bad "gitignore: the tree still lists ignored entries"
+printf '%s' "$gi_page" | grep -q '<span class="folder">dist/</span>' \
+  && printf '%s' "$gi_page" | grep -q '<a href="?file=app.log">app.log</a>' \
+  && pass "gitignore: the opening listing still lists ignored entries" \
+  || bad "gitignore: the opening listing still lists ignored entries"
+gi_code=$(code -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' -H 'Accept: text/html' "$gi_origin/d/$gi_id/app.log")
+[ "$gi_code" = "200" ] && pass "gitignore: an ignored file still opens directly" || bad "gitignore: an ignored file still opens directly" "got $gi_code"
+
+gi_secret_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/other/secret.md" 2>/dev/null | head -n 1)
+gi_note_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/other/note.md" 2>/dev/null | head -n 1)
+gi_secret_id=$(id_of "$gi_secret_url")
+gi_note_id=$(id_of "$gi_note_url")
+sse_secret="$tmp/sse-gi-secret"
+sse_note="$tmp/sse-gi-note"
+: >"$sse_secret"
+: >"$sse_note"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_secret_id?token=$gi_tok" >"$sse_secret" &
+extra_pids="$extra_pids $!"
+curl -sS --noproxy '*' -N --max-time 40 -H 'Accept: text/event-stream' \
+  "$gi_origin/__events/$gi_note_id?token=$gi_tok" >"$sse_note" &
+extra_pids="$extra_pids $!"
+i=0
+while [ "$i" -lt 30 ] && { ! grep -q '^event: sync' "$sse_secret" 2>/dev/null || ! grep -q '^event: sync' "$sse_note" 2>/dev/null; }; do
+  sleep 0.1
+  i=$((i + 1))
+done
+secret_mark=$(changes_in "$sse_secret")
+note_mark=$(changes_in "$sse_note")
+printf 's2\n' >"$tmp/gi/other/secret.md"
+printf 'n2\n' >"$tmp/gi/other/note.md"
+wait_changes "$sse_note" $((note_mark + 1)) 30
+sleep 0.5
+[ "$(changes_in "$sse_secret")" -eq "$secret_mark" ] \
+  && pass "gitignore: an ignored file entry raises no change" \
+  || bad "gitignore: an ignored file entry raises no change" "$(cat "$sse_secret")"
+[ "$(changes_in "$sse_note")" -eq "$((note_mark + 1))" ] && grep -q '"path":"note.md"' "$sse_note" \
+  && pass "gitignore: a normal file entry still raises a change" \
+  || bad "gitignore: a normal file entry still raises a change" "$(cat "$sse_note")"
+gi_cli stop >/dev/null 2>&1
+
+fi
+if want streams; then
 # --- idle with streams ----------------------------------------------------
-mkdir -p "$tmp/rt-live-idle"
+mkdir -p "$tmp/live" "$tmp/rt-live-idle"
+printf '# live\n' >"$tmp/live/doc.md"
 chmod 700 "$tmp/rt-live-idle"
 portI=$(free_port)
 idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
@@ -1544,7 +2040,8 @@ kill -0 "$hold_pid" 2>/dev/null && pass "closing the last stream leaves a full i
 i=0
 while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
 kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
-
+fi
+if want serving; then
 # close --all revokes every entry the daemon still holds, and only those
 close_all_out=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" close --all 2>"$tmp/close-all.err")
 rc=$?
@@ -1554,6 +2051,8 @@ printf '%s' "$close_all_out" | grep -Fq "closed $solo_id" && pass "close --all n
 
 OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" stop >/dev/null 2>&1
 
+fi
+if want serving; then
 # --- network scope --------------------------------------------------------
 # The default is loopback-only; a LAN listener is announced where it is used,
 # and every explicit start-up flag a running daemon cannot honour fails with
@@ -1651,8 +2150,12 @@ else
   [ "$lan_bind" = "0.0.0.0" ] && pass "--lan records the wildcard bind" || bad "--lan records the wildcard bind" "$lan_bind"
   lan_code=$(req -L -c "$tmp/lan.jar" -b "$tmp/lan.jar" -o "$tmp/lan.body" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$lan_url")
   [ "$lan_code" = "200" ] && pass "the LAN URL serves through the interface" || bad "the LAN URL serves through the interface" "got $lan_code"
-  [ "$(cat "$tmp/lan.body")" = "hello
-world" ] && pass "the LAN URL serves the file bytes" || bad "the LAN URL serves the file bytes" "$(cat "$tmp/lan.body")"
+  grep -q 'hello' "$tmp/lan.body" && grep -q 'world' "$tmp/lan.body" \
+    && pass "the LAN URL serves the rendered page" || bad "the LAN URL serves the rendered page"
+  req -b "$tmp/lan.jar" -o "$tmp/lan.raw" "${lan_url%%\?*}"
+  [ "$(cat "$tmp/lan.raw")" = "hello
+world" ] && pass "the LAN URL serves the file bytes without a navigation" \
+    || bad "the LAN URL serves the file bytes without a navigation" "$(cat "$tmp/lan.raw")"
 
   # A later registration inherits the listener and is told so.
   lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open page.html 2>"$tmp/lan2.err")
@@ -1720,6 +2223,8 @@ printf '<!doctype html><html><body><h1>static</h1></body></html>' >"$tmp/parity/
 printf '%%PDF-1.4\n%%fake\n' >"$tmp/parity/doc.pdf"
 printf '\211PNG\r\n\032\n' >"$tmp/parity/pic.png"
 printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>\n' >"$tmp/parity/icon.svg"
+# An svg may carry script; the wrapper must keep it out of the page.
+printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="2" height="2"/><script>alert("svg-run")</script></svg>\n' >"$tmp/parity/scripted.svg"
 printf 'RIFF0000' >"$tmp/parity/clip.mp4"
 printf 'PK\003\004' >"$tmp/parity/pack.zip"
 printf 'text under an extension no MIME table names\n' >"$tmp/parity/sample.zzz"
@@ -1744,8 +2249,9 @@ esac
 
 # markdown: the trim, the token styles and the two head bits the page owns
 p_md_headers=$(req -D - -o "$tmp/p-md.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md" | tr -d '\r')
-grep -q '#d73a49' "$tmp/p-md.html" && pass "github light token css" || bad "github light token css"
-grep -q 'color-scheme: light' "$tmp/p-md.html" && pass "light only, no dark mode" || bad "light only, no dark mode"
+grep -q -- '--token-keyword: #b31d28' "$tmp/p-md.html" && pass "light and dark token variables" || bad "light and dark token variables"
+grep -q 'prefers-color-scheme: dark' "$tmp/p-md.html" && pass "implicit dark mode follows the system" || bad "implicit dark mode follows the system"
+grep -q 'data-theme=' "$tmp/p-md.html" && pass "generated pages carry the configured theme" || bad "generated pages carry the configured theme"
 grep -q 'pre > code.language-mermaid' "$tmp/p-md.html" && pass "md mermaid mount selector" || bad "md mermaid mount selector"
 printf '%s' "$p_md_headers" | grep -qi "img-src 'self' data: https: http:" && pass "md diagram icon csp" || bad "md diagram icon csp" "$(printf '%s' "$p_md_headers" | grep -i content-security-policy)"
 printf '%s' "$p_md_headers" | grep -qi '^content-disposition: inline' && pass "md inline" || bad "md inline"
@@ -1754,20 +2260,20 @@ printf '%s' "$p_md2" | grep -q '<h1>Markdown Long</h1>' && pass ".markdown rende
 
 # html: the served-file policy is one exact string
 p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}index.html" | tr -d '\r')
-p_want_csp="script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'"
+p_want_csp="script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'"
 printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp" && pass "inline html csp" || bad "inline html csp" "$(printf '%s' "$p_html_headers" | grep -i content-security-policy)"
 
-# a stylesheet: a subresource keeps its type, a navigation is plain text
+# a stylesheet: a subresource keeps its type, a navigation is a text page
 [ "$(code -b "$p_jar" "${p_dir_path}style.css")" = "200" ] && pass "subresource via cookie" || bad "subresource via cookie"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: style' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
   && pass "css subresource untouched" || bad "css subresource untouched"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
-  && pass "css top-level is text" || bad "css top-level is text"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
+  && pass "css top-level is a text page" || bad "css top-level is a text page"
 req -D - -o /dev/null -H 'Accept: text/css,*/*;q=0.1' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
   && pass "headerless css keeps type" || bad "headerless css keeps type"
 req -D - -o /dev/null -H 'Accept: */*' -b "$p_jar" "${p_dir_path}app.js" | grep -qi '^content-type: text/javascript' \
   && pass "headerless js keeps type" || bad "headerless js keeps type"
-req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/plain' \
+req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
   && pass "html accept is a navigation" || bad "html accept is a navigation"
 
 # the type table, navigation by navigation
@@ -1781,26 +2287,78 @@ printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png 
 printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
 req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
   && pass "svg content-type" || bad "svg content-type"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-disposition: attachment' \
-  && pass "svg downloads" || bad "svg downloads"
+# an svg navigation gets a wrapper page; the file is referenced as an image, so
+# its scripts do not run and its bytes never reach the document
+p_svg_headers=$(req -D - -o "$tmp/p-svg.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
+printf '%s' "$p_svg_headers" | grep -qi '^content-type: text/html' \
+  && printf '%s' "$p_svg_headers" | grep -qi '^content-disposition: inline' \
+  && pass "svg is a page" || bad "svg is a page" "$(printf '%s' "$p_svg_headers" | grep -iE '^(content-type|content-disposition):')"
+grep -q '<img src="icon.svg"' "$tmp/p-svg.html" \
+  && pass "svg page references the file as an image" || bad "svg page references the file as an image" "$(grep -o '<img[^>]*>' "$tmp/p-svg.html")"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
+  && pass "the svg image request keeps its type" || bad "the svg image request keeps its type"
+# the wrapper's own banner is the page's only script; the file's is left in the file
+req -o "$tmp/p-svg-scripted.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}scripted.svg"
+p_svg_scripts=$(grep -o '<script' "$tmp/p-svg-scripted.html" | wc -l | tr -d ' ')
+if [ "$p_svg_scripts" = "1" ] && grep -q '<script nonce="' "$tmp/p-svg-scripted.html" \
+  && ! grep -q 'svg-run' "$tmp/p-svg-scripted.html"; then
+  pass "a scripted svg runs nothing"
+else
+  bad "a scripted svg runs nothing" "scripts=$p_svg_scripts"
+fi
+p_svg_head=$(req -I -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
+if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && ! printf '%s' "$p_svg_head" | grep -qi '^content-length: '; then
+  pass "svg HEAD answers the page headers without a length"
+else
+  bad "svg HEAD answers the page headers without a length" "$p_svg_head"
+fi
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
   && pass "mp4 content-type" || bad "mp4 content-type"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" | grep -qi '^content-disposition: attachment' \
   && pass "zip downloads" || bad "zip downloads"
+# text sniffing: a navigation lands on the text viewer, and the same URL
+# without one keeps the octet-stream the file reports
 p_sniff=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sample.zzz" | tr -d '\r')
-printf '%s' "$p_sniff" | grep -qi '^content-type: text/plain' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
-  && pass "unknown ext text sniffed" || bad "unknown ext text sniffed" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
+printf '%s' "$p_sniff" | grep -qi '^content-type: text/html' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
+  && pass "unknown ext text rendered" || bad "unknown ext text rendered" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
+req -D - -o /dev/null -b "$p_jar" "${p_dir_path}sample.zzz" | grep -qi '^content-type: application/octet-stream' \
+  && pass "unknown ext text keeps its type without a navigation" || bad "unknown ext text keeps its type without a navigation"
 
-# a listing: modes, children by type, an empty directory, one non-ASCII href
+# the index is a tree of the directory, not a listing: names, row types, an
+# empty directory, and one non-ASCII name on its way into a URL
 p_list=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "$p_dir_path")
-printf '%s' "$p_list" | grep -q '<span class="dir">drwx' && pass "listing shows dir mode" || bad "listing shows dir mode"
-printf '%s' "$p_list" | grep -q '<span class="">-rw' && pass "listing shows file mode" || bad "listing shows file mode"
 for p_name in notes.md index.html doc.pdf; do
-  printf '%s' "$p_list" | grep -qF ">$p_name</a>" && pass "listing has $p_name" || bad "listing has $p_name"
+  printf '%s' "$p_list" | grep -qF "data-item-path=\"$p_name\"" && pass "listing has $p_name" || bad "listing has $p_name"
 done
-printf '%s' "$p_list" | grep -q 'href="/d/[^"]*%E6%8A%A5' && pass "non-ascii href encoded" || bad "non-ascii href encoded"
+printf '%s' "$p_list" | grep -qF 'data-item-path="sub/"' && pass "listing has sub/" || bad "listing has sub/"
+printf '%s' "$p_list" | grep -q '<table class="listing">' && pass "the opening listing is an ls-style table" || bad "the opening listing is an ls-style table"
+printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing has name, type, size and modified columns" || bad "the opening listing has name, type, size and modified columns"
+printf '%s' "$p_list" | grep -q '<span class="folder">sub/</span>' && pass "folders in the opening listing are unlinked" || bad "folders in the opening listing are unlinked"
+p_id=$(printf '%s' "$p_dir_path" | sed -n 's|.*/d/\([0-9a-z]*\)/|\1|p')
+p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
+printf '%s' "$p_pane" | grep -q 'href="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
-printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || bad "empty dir notice"
+printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice" || bad "empty dir notice"
+
+# the chosen file: rendered beside the tree, its ancestors opened, its type
+# deciding the element; and the lazy listing the tree expands with
+p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
+printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
+printf '%s' "$p_chosen" | grep -q '<h2>Parity</h2>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
+if printf '%s' "$p_chosen" | grep -q 'theme-switch'; then
+  bad "no in-page theme switch remains" "theme-switch still present"
+else
+  pass "no in-page theme switch remains"
+fi
+printf '%s' "$p_chosen" | grep -q 'class="tree-note"' && pass "the tree footer keeps the shortcut note" || bad "the tree footer keeps the shortcut note"
+p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
+printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"
+printf '%s' "$p_nested" | grep -q 'aria-expanded="true"' && pass "the chosen file directory is open" || bad "the chosen file directory is open"
+p_frame=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=doc.pdf" | tr -d '\r')
+printf '%s' "$p_frame" | grep -q '<iframe class="pane-frame" src="doc.pdf"' && pass "a pdf is framed" || bad "a pdf is framed"
+p_tree_json=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id/")
+printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists a directory" || bad "the tree expansion lists a directory" "$(printf '%s' "$p_tree_json" | head -c 200)"
+[ "$(code -b "$p_jar" -H 'Sec-Fetch-Dest: document' "${p_origin}/__tree/$p_id/notes.md")" = "404" ] && pass "the tree expansion refuses a file" || bad "the tree expansion refuses a file"
 
 # the registry has no origin-wide root, so a bare path is 404 — the successor
 # to the old "a foreign prefix still 404"
@@ -1809,6 +2367,8 @@ printf '%s' "$p_empty" | grep -q 'class="empty"' && pass "empty dir notice" || b
 OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
 
 
+fi
+if want restart; then
 # --- restart keeps the links; persistence keeps them across daemons ---------
 mkdir -p "$tmp/work/state" "$tmp/rt-state" "$tmp/state"
 chmod 700 "$tmp/rt-state" "$tmp/state"
@@ -1865,7 +2425,7 @@ p_cli status >/dev/null 2>&1
 [ -f "$tmp/state/state.json" ] && pass "an idle exit keeps the state" || bad "an idle exit keeps the state"
 p_url3=$(p_reg state/two.txt 2>/dev/null)
 p_id3=$(id_of "$p_url3")
-p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$p_count" = "2" ] && pass "a new start resumes the saved entry and adds one" || bad "a new start resumes the saved entry and adds one" "$p_cli status 2>/dev/null | head -n 5"
 [ "$(code "$p_url2")" = "200" ] && pass "the resumed entry keeps its URL" || bad "the resumed entry keeps its URL" "got $(code "$p_url2")"
 
@@ -1900,7 +2460,7 @@ OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" --no-o
 rc=$?
 [ "$rc" -eq 0 ] && pass "a mismatched port still starts" || bad "a mismatched port still starts" "rc=$rc"
 grep -q "saved links belong to" "$tmp/p-mismatch.err" && pass "a mismatched port says the saved links stay behind" || bad "a mismatched port says the saved links stay behind" "$(cat "$tmp/p-mismatch.err")"
-p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 6' | wc -l | tr -d ' ')
+p_count=$(OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')
 [ "$p_count" = "1" ] && pass "a mismatched port restores nothing" || bad "a mismatched port restores nothing" "count=$p_count"
 grep -Fq "$m_id" "$tmp/state/state.json" && pass "a mismatched port leaves the saved state alone" || bad "a mismatched port leaves the saved state alone"
 OPENX_RUNTIME_DIR="$tmp/rt-state" OPENX_STATE_DIR="$tmp/state" "$cli_bin" status 2>/dev/null | grep -Fxq "state runtime only"   && pass "a daemon that ignored the state owns no state file" || bad "a daemon that ignored the state owns no state file"
@@ -1929,5 +2489,617 @@ HOME="$tmp/home" OPENX_RUNTIME_DIR="$tmp/rt-transient" "$cli_bin" stop >/dev/nul
 p_version=$(OPENX_RUNTIME_DIR="$tmp/rt-none" "$cli_bin" --version 2>/dev/null)
 [ "$(printf '%s\n' "$p_version" | sed -n '2p')" = "daemon not running" ] && pass "version says when no daemon runs" || bad "version says when no daemon runs" "$p_version"
 
-printf '\n%s failure(s)\n' "$fail"
+fi
+if want serving; then
+# --- configuration file ---------------------------------------------------
+mkdir -p "$tmp/cfg-home/.openx" "$tmp/rt-cfg"
+chmod 700 "$tmp/rt-cfg"
+cfg_port=$(free_port)
+printf 'idle = 37\ntheme = "dark"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli() {
+  HOME="$tmp/cfg-home" OPENX_RUNTIME_DIR="$tmp/rt-cfg" "$cli_bin" "$@"
+}
+cfg_url=$(cfg_cli --no-open --port "$cfg_port" notes.txt 2>"$tmp/cfg-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$cfg_url" ] && pass "config: a configured start exits 0" || bad "config: a configured start exits 0" "rc=$rc $(cat "$tmp/cfg-start.err")"
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 37s' && pass "config: idle is read from config.toml" || bad "config: idle is read from config.toml" "$cfg_status"
+cfg_page=$(req -L -c "$tmp/cfg.jar" -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q 'data-theme="dark"' && pass "config: theme is read from config.toml" || bad "config: theme is read from config.toml"
+cfg_cli --idle 41 >/dev/null 2>&1
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 41s' && pass "config: --idle overrides the configured idle" || bad "config: --idle overrides the configured idle" "$cfg_status"
+printf 'idle = 19\ntheme = "light"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli restart >/dev/null 2>"$tmp/cfg-restart.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "config: restart exits 0" || bad "config: restart exits 0" "rc=$rc $(cat "$tmp/cfg-restart.err")"
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 19s' && pass "config: restart picks up the changed idle" || bad "config: restart picks up the changed idle" "$cfg_status"
+cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q 'data-theme="light"' && pass "config: restart picks up the changed theme" || bad "config: restart picks up the changed theme"
+printf 'idle = 19\ntheme = "light"\nlanguage = "zh-CN"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli restart >/dev/null 2>"$tmp/cfg-lang.err"
+cfg_page=$(req -L -b "$tmp/cfg.jar" -H 'Sec-Fetch-Dest: document' "$cfg_url")
+printf '%s' "$cfg_page" | grep -q '<html lang="zh-CN"' && pass "config: language is read from config.toml" || bad "config: language is read from config.toml"
+printf '%s' "$cfg_page" | grep -q '重新加载' && pass "config: language localizes generated page scripts" || bad "config: language localizes generated page scripts"
+(export OPENX_IDLE=29; cfg_cli restart >/dev/null 2>&1)
+cfg_status=$(cfg_cli status 2>/dev/null)
+printf '%s' "$cfg_status" | grep -Eq 'idle 29s' && pass "config: OPENX_IDLE overrides configured idle on restart" || bad "config: OPENX_IDLE overrides configured idle on restart" "$cfg_status"
+printf 'theme = "blue"\n' >"$tmp/cfg-home/.openx/config.toml"
+cfg_cli stop >/dev/null 2>&1
+cfg_warn=$(cfg_cli --no-open --port "$cfg_port" notes.txt 2>"$tmp/cfg-warn.err" >/dev/null; cat "$tmp/cfg-warn.err")
+case "$cfg_warn" in
+  *"ignoring theme"*) pass "config: a bad value warns and falls back" ;;
+  *) bad "config: a bad value warns and falls back" "$cfg_warn" ;;
+esac
+cfg_cli stop >/dev/null 2>&1
+
+fi
+if want write; then
+# --- write mode and per-entry read-only -----------------------------------
+help_out=$("$cli_bin" --help 2>/dev/null)
+printf '%s' "$help_out" | grep -Fq -- '--disable-write' && pass "help: documents --disable-write" || bad "help: documents --disable-write"
+printf '%s' "$help_out" | grep -Fq 'write = false' && pass "help: documents the write config key" || bad "help: documents the write config key"
+printf '%s' "$help_out" | grep -Fq 'Write mode is off by default' && pass "help: documents the write boundary" || bad "help: documents the write boundary"
+
+mkdir -p "$tmp/w-ro-home" "$tmp/rt-w-ro" "$tmp/rt-w" "$tmp/w-home/.openx" "$tmp/rt-w-lan" "$tmp/wlan-home/.openx"
+mkdir -p "$tmp/work/wdir" "$tmp/work/wro"
+chmod 700 "$tmp/rt-w-ro" "$tmp/rt-w" "$tmp/rt-w-lan"
+printf 'inside\n' >"$tmp/work/wdir/file.txt"
+printf 'readonly one\n' >"$tmp/work/wro/one.txt"
+
+# Default: no config means write mode is off.
+w_ro_port=$(free_port)
+w_ro_url=$(HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" --no-open --port "$w_ro_port" wdir 2>"$tmp/w-ro-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_ro_url" ] && pass "write: default start exits 0" || bad "write: default start exits 0" "rc=$rc $(cat "$tmp/w-ro-start.err")"
+w_ro_status=$(HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" status 2>/dev/null)
+printf '%s\n' "$w_ro_status" | grep -Fxq "write off" && pass "write: default config is read-only" || bad "write: default config is read-only" "$(printf '%s' "$w_ro_status" | head -n 4)"
+w_ro_id=$(id_of "$w_ro_url")
+w_ro_col=$(printf '%s\n' "$w_ro_status" | awk -F '\t' -v want="$w_ro_id" '$1 == want {print $7}')
+[ "$w_ro_col" = "0" ] && pass "write: an unmarked directory entry reports no read-only marker" || bad "write: an unmarked directory entry reports no read-only marker" "col=$w_ro_col"
+req -L -c "$tmp/w-ro.jar" -b "$tmp/w-ro.jar" -H 'Sec-Fetch-Dest: document' "$w_ro_url" >"$tmp/w-ro-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-ro-page.html" && bad "write: read-only page renders no New file control" || pass "write: read-only page renders no New file control"
+grep -q 'data-action="new-folder"' "$tmp/w-ro-page.html" && bad "write: read-only page renders no New folder control" || pass "write: read-only page renders no New folder control"
+grep -q '__openxOwnChanges' "$tmp/w-ro-page.html" && bad "write: read-only page carries no write script hook" || pass "write: read-only page carries no write script hook"
+w_ro_api="http://127.0.0.1:$w_ro_port/__write/$w_ro_id"
+w_ro_code=$(req -o "$tmp/w-ro-post.out" -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses write requests with 403" || bad "write: read-only mode refuses write requests with 403" "got $w_ro_code"
+[ ! -e "$tmp/work/wdir/untitled" ] && pass "write: read-only refusal creates nothing" || bad "write: read-only refusal creates nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"file.txt","name":"renamed.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses rename with 403" || bad "write: read-only mode refuses rename with 403" "got $w_ro_code"
+[ -f "$tmp/work/wdir/file.txt" ] && [ ! -e "$tmp/work/wdir/renamed.txt" ] && pass "write: read-only rename changes nothing" || bad "write: read-only rename changes nothing"
+printf 'stay\n' >"$tmp/work/wdir/stay.txt"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"stay.txt","to":""}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses move with 403" || bad "write: read-only mode refuses move with 403" "got $w_ro_code"
+[ -f "$tmp/work/wdir/stay.txt" ] && pass "write: read-only move changes nothing" || bad "write: read-only move changes nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" "http://127.0.0.1:$w_ro_port/__dirs/$w_ro_id?q=")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses directory completion with 403" || bad "write: read-only mode refuses directory completion with 403" "got $w_ro_code"
+rm -f "$tmp/work/wdir/stay.txt"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "write: read-only mode refuses duplicate with 403" || bad "write: read-only mode refuses duplicate with 403" "got $w_ro_code"
+[ ! -e "$tmp/work/wdir/file copy.txt" ] && pass "write: read-only duplicate writes nothing" || bad "write: read-only duplicate writes nothing"
+w_ro_code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && [ -f "$tmp/work/wdir/file.txt" ] && pass "write: read-only mode refuses delete with 403" || bad "write: read-only mode refuses delete with 403" "got $w_ro_code"
+w_ro_code=$(code -b "$tmp/w-ro.jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"file.txt"}' "$w_ro_api")
+[ "$w_ro_code" = "403" ] && pass "edit api: read-only mode refuses edit-load with 403" || bad "edit api: read-only mode refuses edit-load with 403" "got $w_ro_code"
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-ro" "$cli_bin" stop >/dev/null 2>&1
+
+# Default + --lan must not print the writable-listener warning.
+w_ro_lan_port=$(free_port)
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" --no-open --lan --port "$w_ro_lan_port" wdir >/dev/null 2>"$tmp/w-ro-lan.err"
+if grep -q "write mode is on" "$tmp/w-ro-lan.err"; then
+  bad "write: read-only LAN start stays silent about writes" "$(cat "$tmp/w-ro-lan.err")"
+else
+  pass "write: read-only LAN start stays silent about writes"
+fi
+HOME="$tmp/w-ro-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
+
+# write = true turns the daemon writable. Trash is redirected under $tmp so
+# tests never touch the real ~/.Trash.
+printf 'write = true\n' >"$tmp/w-home/.openx/config.toml"
+export OPENX_TRASH_DIR="$tmp/w-trash"
+trash_path() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    printf '%s/%s' "$tmp/w-trash" "$1"
+  else
+    printf '%s/files/%s' "$tmp/w-trash" "$1"
+  fi
+}
+w_port=$(free_port)
+w_cli() {
+  HOME="$tmp/w-home" OPENX_RUNTIME_DIR="$tmp/rt-w" "$cli_bin" "$@"
+}
+w_reg() {
+  HOME="$tmp/w-home" OPENX_RUNTIME_DIR="$tmp/rt-w" "$cli_bin" --no-open --port "$w_port" "$@"
+}
+w_dir_url=$(w_reg wdir 2>"$tmp/w-start.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_dir_url" ] && pass "write: a write-enabled start exits 0" || bad "write: a write-enabled start exits 0" "rc=$rc $(cat "$tmp/w-start.err")"
+w_status=$(w_cli status 2>/dev/null)
+printf '%s\n' "$w_status" | grep -Fxq "write on" && pass "write: config enables write mode" || bad "write: config enables write mode" "$(printf '%s' "$w_status" | head -n 4)"
+w_dir_id=$(id_of "$w_dir_url")
+w_dir_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dir_id" '$1 == want {print $7}')
+[ "$w_dir_col" = "0" ] && pass "write: ls/status show a writable directory entry" || bad "write: ls/status show a writable directory entry" "col=$w_dir_col"
+
+# A write-enabled page offers New file / New folder; the write API is gated the
+# same way as every other route and only accepts relative paths under the root.
+w_jar="$tmp/w.jar"
+req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_dir_url" >"$tmp/w-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-page.html" && pass "write: writable page renders New file" || bad "write: writable page renders New file"
+grep -q 'data-action="new-folder"' "$tmp/w-page.html" && pass "write: writable page renders New folder" || bad "write: writable page renders New folder"
+grep -q '"writable":true' "$tmp/w-page.html" && pass "write: writable page carries the write hook" || bad "write: writable page carries the write hook"
+grep -q 'data-slot="toolbar"' "$tmp/w-page.html" && grep -q 'data-slot="toolbar-button"' "$tmp/w-page.html" && pass "write: writable page renders the toolbar through ui-sdk" || bad "write: writable page renders the toolbar through ui-sdk"
+w_api="http://127.0.0.1:$w_port/__write/$w_dir_id"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "403" ] && pass "write api: no token is 403" || bad "write api: no token is 403" "got $w_code"
+w_code=$(code -b "$w_jar" "$w_api")
+[ "$w_code" = "405" ] && pass "write api: GET is 405" || bad "write api: GET is 405" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: text/plain' -d '{}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a non-JSON content type is 400" || bad "write api: a non-JSON content type is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: malformed JSON is 400" || bad "write api: malformed JSON is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"bogus"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an unknown op is 400" || bad "write api: an unknown op is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: rename without a path is 400" || bad "write api: rename without a path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"symlink"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an invalid kind is 400" || bad "write api: an invalid kind is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"/etc"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute parent is 400" || bad "write api: an absolute parent is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"../outside"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: parent traversal is 400" || bad "write api: parent traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"missing"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing parent is 404" || bad "write api: a missing parent is 404" "got $w_code"
+
+mkdir -p "$tmp/work/outside-w"
+ln -s "$tmp/work/outside-w" "$tmp/work/wdir/escape"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"escape"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a symlink parent is refused" || bad "write api: a symlink parent is refused" "got $w_code"
+[ -z "$(ls -A "$tmp/work/outside-w")" ] && pass "write api: a symlink escape writes nothing outside" || bad "write api: a symlink escape writes nothing outside" "$(ls -A "$tmp/work/outside-w")"
+
+w_code=$(req -o "$tmp/w-create-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled"' "$tmp/w-create-file.out" && pass "write api: creates an untitled file" || bad "write api: creates an untitled file" "$w_code $(cat "$tmp/w-create-file.out")"
+[ -f "$tmp/work/wdir/untitled" ] && [ ! -s "$tmp/work/wdir/untitled" ] && pass "write api: the new file is empty" || bad "write api: the new file is empty"
+w_code=$(req -o "$tmp/w-create-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"dir"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled folder"' "$tmp/w-create-dir.out" && pass "write api: creates an untitled folder" || bad "write api: creates an untitled folder" "$w_code $(cat "$tmp/w-create-dir.out")"
+[ -d "$tmp/work/wdir/untitled folder" ] && pass "write api: the new folder is a directory" || bad "write api: the new folder is a directory"
+w_code=$(req -o "$tmp/w-create-nested.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","parent":"untitled folder"}' "$w_api")
+[ "$w_code" = "201" ] && grep -q '"path":"untitled folder/untitled"' "$tmp/w-create-nested.out" && pass "write api: creates inside a folder" || bad "write api: creates inside a folder" "$w_code $(cat "$tmp/w-create-nested.out")"
+[ -f "$tmp/work/wdir/untitled folder/untitled" ] && pass "write api: the nested file exists" || bad "write api: the nested file exists"
+w_code=$(req -o "$tmp/w-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file","name":"file.txt"}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: an existing name is 409" || bad "write api: an existing name is 409" "got $w_code"
+[ "$(cat "$tmp/work/wdir/file.txt")" = "inside" ] && pass "write api: a conflict leaves the existing file untouched" || bad "write api: a conflict leaves the existing file untouched"
+
+# rename: relative paths only, conflicts refused, single-file replace explicit.
+printf 'rename me\n' >"$tmp/work/wdir/rename-me.txt"
+mkdir -p "$tmp/work/wdir/olddir"
+printf 'child\n' >"$tmp/work/wdir/olddir/child.txt"
+
+w_code=$(req -o "$tmp/w-rename.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"rename-me.txt","name":"renamed.md"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"renamed.md"' "$tmp/w-rename.out" && pass "write api: rename moves a file" || bad "write api: rename moves a file" "$w_code $(cat "$tmp/w-rename.out")"
+[ "$(cat "$tmp/work/wdir/renamed.md" 2>/dev/null)" = "rename me" ] && [ ! -e "$tmp/work/wdir/rename-me.txt" ] && pass "write api: rename preserves the file and removes the old name" || bad "write api: rename preserves the file and removes the old name"
+
+w_code=$(req -o "$tmp/w-rename-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"olddir","name":"newdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"newdir"' "$tmp/w-rename-dir.out" && pass "write api: rename moves a folder" || bad "write api: rename moves a folder" "$w_code $(cat "$tmp/w-rename-dir.out")"
+[ "$(cat "$tmp/work/wdir/newdir/child.txt" 2>/dev/null)" = "child" ] && [ ! -e "$tmp/work/wdir/olddir" ] && pass "write api: folder rename keeps its contents" || bad "write api: folder rename keeps its contents"
+w_code=$(req -o "$tmp/w-rename-nested.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"newdir/child.txt","name":"renamed-child.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"newdir/renamed-child.txt"' "$tmp/w-rename-nested.out" && pass "write api: rename works inside a nested folder" || bad "write api: rename works inside a nested folder" "$w_code $(cat "$tmp/w-rename-nested.out")"
+
+w_code=$(req -o "$tmp/w-rename-bad.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":".."}' "$w_api")
+[ "$w_code" = "400" ] && grep -q '"message":"' "$tmp/w-rename-bad.out" && pass "write api: a dotdot rename name is 400 with a message" || bad "write api: a dotdot rename name is 400 with a message" "$w_code $(cat "$tmp/w-rename-bad.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":"a/b"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename name with a slash is 400" || bad "write api: a rename name with a slash is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"renamed.md","name":"bad\u0000name"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename name with NUL is 400" || bad "write api: a rename name with NUL is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"/etc/passwd","name":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute rename path is 400" || bad "write api: an absolute rename path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"../outside/secret","name":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a rename path traversal is 400" || bad "write api: a rename path traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"absent.txt","name":"x.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing rename source is 404" || bad "write api: a missing rename source is 404" "got $w_code"
+
+printf 'alpha\n' >"$tmp/work/wdir/a.txt"
+printf 'beta\n' >"$tmp/work/wdir/b.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"a.txt","name":"b.txt"}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: a rename conflict is 409 by default" || bad "write api: a rename conflict is 409 by default" "got $w_code"
+[ "$(cat "$tmp/work/wdir/a.txt")" = "alpha" ] && [ "$(cat "$tmp/work/wdir/b.txt")" = "beta" ] && pass "write api: a rename conflict changes nothing" || bad "write api: a rename conflict changes nothing"
+w_code=$(req -o "$tmp/w-replace.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"a.txt","name":"b.txt","replace":true}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: a single file rename replaces with replace=true" || bad "write api: a single file rename replaces with replace=true" "$w_code $(cat "$tmp/w-replace.out")"
+[ "$(cat "$tmp/work/wdir/b.txt")" = "alpha" ] && [ ! -e "$tmp/work/wdir/a.txt" ] && pass "write api: replace overwrites the target with the source" || bad "write api: replace overwrites the target with the source"
+
+mkdir -p "$tmp/work/wdir/left" "$tmp/work/wdir/right"
+printf 'L\n' >"$tmp/work/wdir/left/l.txt"
+printf 'R\n' >"$tmp/work/wdir/right/r.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"left","name":"right","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && pass "write api: a folder conflict stays 409 even with replace" || bad "write api: a folder conflict stays 409 even with replace" "got $w_code"
+[ "$(cat "$tmp/work/wdir/left/l.txt")" = "L" ] && [ "$(cat "$tmp/work/wdir/right/r.txt")" = "R" ] && pass "write api: a folder conflict changes nothing" || bad "write api: a folder conflict changes nothing"
+printf 'plain\n' >"$tmp/work/wdir/plain.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"plain.txt","name":"right","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && [ -f "$tmp/work/wdir/plain.txt" ] && [ -f "$tmp/work/wdir/right/r.txt" ] && pass "write api: a file cannot replace a folder" || bad "write api: a file cannot replace a folder" "got $w_code"
+
+# delete: previews scope, refuses a non-empty folder without recursive,
+# moves entries into the injected trash and cleans up garbage properly.
+printf 'delete me\n' >"$tmp/work/wdir/delete-me.txt"
+mkdir -p "$tmp/work/wdir/empty-dir" "$tmp/work/wdir/del-dir/deep"
+printf 'inside delete\n' >"$tmp/work/wdir/del-dir/deep/child.txt"
+
+w_code=$(req -o "$tmp/w-delete-preview-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","dryRun":true}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"kind":"file"' "$tmp/w-delete-preview-file.out" && grep -q '"files":1' "$tmp/w-delete-preview-file.out" && pass "delete api: dry run describes a file" || bad "delete api: dry run describes a file" "$w_code $(cat "$tmp/w-delete-preview-file.out")"
+[ -f "$tmp/work/wdir/delete-me.txt" ] && pass "delete api: dry run changes nothing" || bad "delete api: dry run changes nothing"
+w_code=$(req -o "$tmp/w-delete-preview-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir","dryRun":true}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"kind":"dir"' "$tmp/w-delete-preview-dir.out" && grep -q '"files":1' "$tmp/w-delete-preview-dir.out" && grep -q '"folders":1' "$tmp/w-delete-preview-dir.out" && pass "delete api: dry run counts a folder's contents" || bad "delete api: dry run counts a folder's contents" "$w_code $(cat "$tmp/w-delete-preview-dir.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":""}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: the root path is 400" || bad "delete api: the root path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"/etc/passwd"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: an absolute path is 400" || bad "delete api: an absolute path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"../outside-w/secret"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a traversal path is 400" || bad "delete api: a traversal path is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"missing.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "delete api: a missing path is 404" || bad "delete api: a missing path is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","recursive":"yes"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a non-boolean recursive flag is 400" || bad "delete api: a non-boolean recursive flag is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt","dryRun":"yes"}' "$w_api")
+[ "$w_code" = "400" ] && pass "delete api: a non-boolean dryRun flag is 400" || bad "delete api: a non-boolean dryRun flag is 400" "got $w_code"
+
+w_code=$(req -o "$tmp/w-delete-nonempty.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir"}' "$w_api")
+[ "$w_code" = "409" ] && grep -q '"reason":"not-empty"' "$tmp/w-delete-nonempty.out" && grep -q '"files":1' "$tmp/w-delete-nonempty.out" && grep -q '"folders":1' "$tmp/w-delete-nonempty.out" && pass "delete api: a non-empty folder without recursive is 409" || bad "delete api: a non-empty folder without recursive is 409" "$w_code $(cat "$tmp/w-delete-nonempty.out")"
+[ -f "$tmp/work/wdir/del-dir/deep/child.txt" ] && pass "delete api: a refused non-empty folder stays untouched" || bad "delete api: a refused non-empty folder stays untouched"
+[ ! -e "$tmp/w-trash" ] && pass "delete api: a refused delete prepares no trash" || bad "delete api: a refused delete prepares no trash" "$(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+w_code=$(req -o "$tmp/w-delete-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"delete-me.txt"' "$tmp/w-delete-file.out" && pass "delete api: deletes a file" || bad "delete api: deletes a file" "$w_code $(cat "$tmp/w-delete-file.out")"
+[ ! -e "$tmp/work/wdir/delete-me.txt" ] && [ "$(cat "$(trash_path delete-me.txt)")" = "delete me" ] && pass "delete api: the file moved into the injected trash" || bad "delete api: the file moved into the injected trash" "$(ls -A "$tmp/w-trash" 2>/dev/null)"
+if [ "$(uname -s)" != "Darwin" ]; then
+  grep -q '^[Trash Info]$' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^Path=/' "$tmp/w-trash/info/delete-me.txt.trashinfo" && grep -q '^DeletionDate=' "$tmp/w-trash/info/delete-me.txt.trashinfo" && pass "delete api: Linux writes a .trashinfo" || bad "delete api: Linux writes a .trashinfo" "$(cat "$tmp/w-trash/info/delete-me.txt.trashinfo" 2>/dev/null)"
+fi
+
+printf 'delete me too\n' >"$tmp/work/wdir/delete-me.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-me.txt"}' "$w_api")
+w_dup_trash=$(trash_path "delete-me 2.txt")
+[ "$w_code" = "200" ] && [ "$(cat "$w_dup_trash")" = "delete me too" ] && pass "delete api: a trash name collision avoids the existing name" || bad "delete api: a trash name collision avoids the existing name" "$w_code $(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"empty-dir"}' "$w_api")
+[ "$w_code" = "200" ] && [ ! -e "$tmp/work/wdir/empty-dir" ] && [ -d "$(trash_path empty-dir)" ] && pass "delete api: deletes an empty folder without recursive" || bad "delete api: deletes an empty folder without recursive" "got $w_code"
+
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"del-dir","recursive":true}' "$w_api")
+[ "$w_code" = "200" ] && [ ! -e "$tmp/work/wdir/del-dir" ] && [ "$(cat "$(trash_path del-dir)/deep/child.txt")" = "inside delete" ] && pass "delete api: moves a non-empty folder with recursive=true" || bad "delete api: moves a non-empty folder with recursive=true" "got $w_code $(ls -A "$tmp/w-trash" 2>/dev/null)"
+
+printf 'target stays\n' >"$tmp/work/outside-w/delete-target.txt"
+ln -s "$tmp/work/outside-w/delete-target.txt" "$tmp/work/wdir/delete-link.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"delete-link.txt"}' "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/outside-w/delete-target.txt")" = "target stays" ] && [ -L "$(trash_path delete-link.txt)" ] && pass "delete api: deleting a symlink moves the link and keeps its target" || bad "delete api: deleting a symlink moves the link and keeps its target" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"escape/delete-target.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/delete-target.txt" ] && pass "delete api: a symlinked parent is refused for delete" || bad "delete api: a symlinked parent is refused for delete" "got $w_code"
+
+# A delete raises a change frame for the removed path, for other tabs to notice.
+printf 'sse delete\n' >"$tmp/work/wdir/sse-delete.txt"
+sleep 0.4
+w_sse_del="$tmp/w-delete-sse"
+: >"$w_sse_del"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=${w_dir_url##*token=}" >"$w_sse_del" &
+w_sse_del_pid=$!
+extra_pids="$extra_pids $w_sse_del_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse_del" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"sse-delete.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "delete api: delete before the SSE check succeeds" || bad "delete api: delete before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-delete.txt"' "$w_sse_del" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-delete.txt"' "$w_sse_del" && pass "delete api: a delete raises a change for the removed path" || bad "delete api: a delete raises a change for the removed path" "$(cat "$w_sse_del")"
+kill "$w_sse_del_pid" 2>/dev/null || true
+
+printf 'outside target\n' >"$tmp/work/outside-w/target.txt"
+ln -s "$tmp/work/outside-w/target.txt" "$tmp/work/wdir/link-file.txt"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"link-file.txt","name":"moved-link.txt"}' "$w_api")
+[ "$w_code" = "200" ] && [ -L "$tmp/work/wdir/moved-link.txt" ] && [ ! -e "$tmp/work/wdir/link-file.txt" ] && pass "write api: a symlink entry itself can be renamed" || bad "write api: a symlink entry itself can be renamed" "got $w_code"
+[ "$(cat "$tmp/work/outside-w/target.txt")" = "outside target" ] && pass "write api: renaming a symlink leaves its target alone" || bad "write api: renaming a symlink leaves its target alone"
+printf 'outside file\n' >"$tmp/work/outside-w/inside-escape.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"escape/inside-escape.txt","name":"moved.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/inside-escape.txt" ] && [ ! -e "$tmp/work/outside-w/moved.txt" ] && pass "write api: a symlinked parent is refused for rename" || bad "write api: a symlinked parent is refused for rename" "got $w_code"
+
+# move: relative paths only, existing real folders only, conflicts follow rename.
+mkdir -p "$tmp/work/wdir/move-dest/deep" "$tmp/work/wdir/move-folder/inner"
+printf 'move me\n' >"$tmp/work/wdir/move-src.txt"
+printf 'nested\n' >"$tmp/work/wdir/move-folder/inner/x.txt"
+ln -s "$tmp/work/outside-w" "$tmp/work/wdir/move-link-dir"
+ln -s "$tmp/work/outside-w/target.txt" "$tmp/work/wdir/move-link-entry"
+w_code=$(req -o "$tmp/w-move-file.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-src.txt","to":"move-dest/deep"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-dest/deep/move-src.txt"' "$tmp/w-move-file.out" && pass "write api: move moves a file into a folder" || bad "write api: move moves a file into a folder" "$w_code $(cat "$tmp/w-move-file.out")"
+[ "$(cat "$tmp/work/wdir/move-dest/deep/move-src.txt" 2>/dev/null)" = "move me" ] && [ ! -e "$tmp/work/wdir/move-src.txt" ] && pass "write api: move preserves the file and removes the old path" || bad "write api: move preserves the file and removes the old path"
+w_code=$(req -o "$tmp/w-move-dir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-folder","to":"move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-dest/move-folder"' "$tmp/w-move-dir.out" && pass "write api: move moves a folder with its subtree" || bad "write api: move moves a folder with its subtree" "$w_code $(cat "$tmp/w-move-dir.out")"
+[ "$(cat "$tmp/work/wdir/move-dest/move-folder/inner/x.txt" 2>/dev/null)" = "nested" ] && [ ! -e "$tmp/work/wdir/move-folder" ] && pass "write api: folder move keeps its contents" || bad "write api: folder move keeps its contents"
+w_code=$(req -o "$tmp/w-move-back.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/move-folder","to":""}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"move-folder"' "$tmp/w-move-back.out" && pass "write api: move back to the root" || bad "write api: move back to the root" "$w_code $(cat "$tmp/w-move-back.out")"
+[ -f "$tmp/work/wdir/move-folder/inner/x.txt" ] && [ ! -e "$tmp/work/wdir/move-dest/move-folder" ] && pass "write api: moving to the root keeps the folder" || bad "write api: moving to the root keeps the folder"
+
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"absent-move.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing move source is 404" || bad "write api: a missing move source is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"missing-dest"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing move target is 404" || bad "write api: a missing move target is 404" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"file.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a file move target is 400" || bad "write api: a file move target is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"move-link-dir"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a symlink move target is refused" || bad "write api: a symlink move target is refused" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"../outside"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: a move target traversal is 400" || bad "write api: a move target traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"../outside/target.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute or traversing move source is 400" || bad "write api: an absolute or traversing move source is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-folder","to":"move-folder/inner"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/wdir/move-folder/inner/x.txt" ] && pass "write api: a folder cannot move into its own subtree" || bad "write api: a folder cannot move into its own subtree" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"escape/inside-escape.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "400" ] && [ -f "$tmp/work/outside-w/inside-escape.txt" ] && pass "write api: a symlinked parent is refused for move" || bad "write api: a symlinked parent is refused for move" "got $w_code"
+
+mkdir -p "$tmp/work/wdir/mc-dest"
+printf 'source\n' >"$tmp/work/wdir/mc-src.txt"
+printf 'existing\n' >"$tmp/work/wdir/mc-dest/mc-src.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"mc-src.txt","to":"mc-dest"}' "$w_api")
+[ "$w_code" = "409" ] && [ "$(cat "$tmp/work/wdir/mc-src.txt")" = "source" ] && [ "$(cat "$tmp/work/wdir/mc-dest/mc-src.txt")" = "existing" ] && pass "write api: a move conflict is 409 and changes nothing" || bad "write api: a move conflict is 409 and changes nothing" "got $w_code"
+w_code=$(req -o "$tmp/w-move-replace.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"mc-src.txt","to":"mc-dest","replace":true}' "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/mc-dest/mc-src.txt")" = "source" ] && [ ! -e "$tmp/work/wdir/mc-src.txt" ] && pass "write api: a single file move replaces with replace=true" || bad "write api: a single file move replaces with replace=true" "$w_code"
+mkdir -p "$tmp/work/wdir/md-src" "$tmp/work/wdir/md-dest/md-src"
+printf 'L\n' >"$tmp/work/wdir/md-src/l.txt"
+printf 'R\n' >"$tmp/work/wdir/md-dest/md-src/r.txt"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"md-src","to":"md-dest","replace":true}' "$w_api")
+[ "$w_code" = "409" ] && [ "$(cat "$tmp/work/wdir/md-src/l.txt")" = "L" ] && [ "$(cat "$tmp/work/wdir/md-dest/md-src/r.txt")" = "R" ] && pass "write api: a folder move conflict stays 409 even with replace" || bad "write api: a folder move conflict stays 409 even with replace" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-link-entry","to":"mc-dest"}' "$w_api")
+[ "$w_code" = "200" ] && [ -L "$tmp/work/wdir/mc-dest/move-link-entry" ] && [ ! -e "$tmp/work/wdir/move-link-entry" ] && [ "$(cat "$tmp/work/outside-w/target.txt")" = "outside target" ] && pass "write api: a symlink entry itself can be moved" || bad "write api: a symlink entry itself can be moved" "got $w_code"
+
+# Directory completion: only existing real folders under a writable entry.
+w_dirs="http://127.0.0.1:$w_port/__dirs/$w_dir_id"
+w_code=$(code "$w_dirs?q=move")
+[ "$w_code" = "403" ] && pass "write api: directory completion needs auth" || bad "write api: directory completion needs auth" "got $w_code"
+w_code=$(req -o "$tmp/w-dirs.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-de")
+[ "$w_code" = "200" ] && grep -q '"directories":\["move-dest","move-dest/deep"\]' "$tmp/w-dirs.out" && grep -q '"valid":false' "$tmp/w-dirs.out" && pass "write api: directory completion lists matching real folders" || bad "write api: directory completion lists matching real folders" "$w_code $(cat "$tmp/w-dirs.out")"
+w_code=$(req -o "$tmp/w-dirs-valid.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-dest")
+[ "$w_code" = "200" ] && grep -q '"valid":true' "$tmp/w-dirs-valid.out" && pass "write api: directory completion marks an existing folder valid" || bad "write api: directory completion marks an existing folder valid" "$w_code $(cat "$tmp/w-dirs-valid.out")"
+w_code=$(req -o "$tmp/w-dirs-link.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=move-link")
+[ "$w_code" = "200" ] && grep -q '"directories":\[\]' "$tmp/w-dirs-link.out" && grep -q '"valid":false' "$tmp/w-dirs-link.out" && pass "write api: directory completion never offers symlinks" || bad "write api: directory completion never offers symlinks" "$w_code $(cat "$tmp/w-dirs-link.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: move before the SSE check succeeds" || bad "write api: move before the SSE check succeeds" "got $w_code"
+req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=move-dest/move-src.txt" >"$tmp/w-moved-url.html"
+grep -q '"selected":"move-dest/move-src.txt"' "$tmp/w-moved-url.html" && grep -q 'id="pane-title" title="move-dest/move-src.txt"' "$tmp/w-moved-url.html" && pass "write api: the moved path opens through ?file= on the page" || bad "write api: the moved path opens through ?file= on the page" "$(grep -o '"selected":"[^"]*"' "$tmp/w-moved-url.html" | head -1)"
+
+# A rename raises one change frame for the new path, for other tabs to notice.
+printf 'sse\n' >"$tmp/work/wdir/sse-old.txt"
+sleep 0.4
+w_tok=${w_dir_url##*token=}
+w_sse="$tmp/w-rename-sse"
+: >"$w_sse"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=$w_tok" >"$w_sse" &
+w_sse_pid=$!
+extra_pids="$extra_pids $w_sse_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"sse-old.txt","name":"sse-new.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: rename before the SSE check succeeds" || bad "write api: rename before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-new.txt"' "$w_sse" && pass "write api: a rename raises a change for the new path" || bad "write api: a rename raises a change for the new path" "$(cat "$w_sse")"
+printf 'sse move\n' >"$tmp/work/wdir/sse-move.txt"
+mkdir -p "$tmp/work/wdir/sse-move-dest"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"sse-move.txt","to":"sse-move-dest"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: move raises a change frame" || bad "write api: move raises a change frame" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-move-dest/sse-move.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-move-dest/sse-move.txt"' "$w_sse" && pass "write api: a move raises a change for the new path" || bad "write api: a move raises a change for the new path" "$(cat "$w_sse")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"sse-new.txt"}' "$w_api")
+[ "$w_code" = "200" ] && pass "write api: duplicate before the SSE check succeeds" || bad "write api: duplicate before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"sse-new%20copy.txt"' "$w_sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"sse-new%20copy.txt"' "$w_sse" && pass "write api: a duplicate raises a change for the new path" || bad "write api: a duplicate raises a change for the new path" "$(cat "$w_sse")"
+kill "$w_sse_pid" 2>/dev/null || true
+
+# duplicate: files and folders get copy names, recursively, never overwriting.
+printf 'duplicate me\n' >"$tmp/work/wdir/dup.txt"
+w_code=$(req -o "$tmp/w-dup.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dup.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dup copy.txt"' "$tmp/w-dup.out" && grep -q '"kind":"file"' "$tmp/w-dup.out" && pass "write api: duplicates a file with copy in its name" || bad "write api: duplicates a file with copy in its name" "$w_code $(cat "$tmp/w-dup.out")"
+[ "$(cat "$tmp/work/wdir/dup copy.txt" 2>/dev/null)" = "duplicate me" ] && [ "$(cat "$tmp/work/wdir/dup.txt")" = "duplicate me" ] && pass "write api: duplicate preserves the file and leaves the original" || bad "write api: duplicate preserves the file and leaves the original"
+w_code=$(req -o "$tmp/w-dup2.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dup.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dup copy 2.txt"' "$tmp/w-dup2.out" && pass "write api: duplicate increments the copy name on collision" || bad "write api: duplicate increments the copy name on collision" "$w_code $(cat "$tmp/w-dup2.out")"
+mkdir -p "$tmp/work/wdir/dupdir/nested"
+printf 'child\n' >"$tmp/work/wdir/dupdir/nested/child.txt"
+w_code=$(req -o "$tmp/w-dupdir.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dupdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dupdir copy"' "$tmp/w-dupdir.out" && grep -q '"kind":"dir"' "$tmp/w-dupdir.out" && pass "write api: duplicates a folder with copy in its name" || bad "write api: duplicates a folder with copy in its name" "$w_code $(cat "$tmp/w-dupdir.out")"
+[ -f "$tmp/work/wdir/dupdir copy/nested/child.txt" ] && [ "$(cat "$tmp/work/wdir/dupdir copy/nested/child.txt")" = "child" ] && pass "write api: duplicate copies a folder subtree recursively" || bad "write api: duplicate copies a folder subtree recursively"
+w_code=$(req -o "$tmp/w-dupdir2.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"dupdir"}' "$w_api")
+[ "$w_code" = "200" ] && grep -q '"path":"dupdir copy 2"' "$tmp/w-dupdir2.out" && pass "write api: duplicate increments a folder copy name" || bad "write api: duplicate increments a folder copy name" "$w_code $(cat "$tmp/w-dupdir2.out")"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"../outside/secret"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: duplicate path traversal is 400" || bad "write api: duplicate path traversal is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"/etc/passwd"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: an absolute duplicate path is 400" || bad "write api: an absolute duplicate path is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"absent.txt"}' "$w_api")
+[ "$w_code" = "404" ] && pass "write api: a missing duplicate source is 404" || bad "write api: a missing duplicate source is 404" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate"}' "$w_api")
+[ "$w_code" = "400" ] && pass "write api: duplicate without a path is 400" || bad "write api: duplicate without a path is 400" "got $w_code"
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"escape/inside-escape.txt"}' "$w_api")
+[ "$w_code" = "400" ] && [ ! -e "$tmp/work/outside-w/inside-escape copy.txt" ] && pass "write api: a symlinked parent is refused for duplicate" || bad "write api: a symlinked parent is refused for duplicate" "got $w_code"
+
+# A file entry is always read-only, even in write mode.
+w_file_url=$(w_reg notes.txt 2>/dev/null)
+w_file_id=$(id_of "$w_file_url")
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && pass "write api: a file entry is 403 even in write mode" || bad "write api: a file entry is 403 even in write mode" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"notes.txt","name":"renamed.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses rename with 403" || bad "write api: a file entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"notes.txt","to":""}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses move with 403" || bad "write api: a file entry refuses move with 403" "got $w_code"
+w_code=$(code -b "$w_jar" "http://127.0.0.1:$w_port/__dirs/$w_file_id?q=")
+[ "$w_code" = "403" ] && pass "write api: a file entry refuses directory completion with 403" || bad "write api: a file entry refuses directory completion with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"notes.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ ! -e "$tmp/work/notes copy.txt" ] && pass "write api: a file entry refuses duplicate with 403" || bad "write api: a file entry refuses duplicate with 403" "got $w_code"
+req -L -b "$w_jar" -H 'Sec-Fetch-Dest: document' "$w_file_url" >"$tmp/w-file-page.html"
+grep -q 'data-action="new-file"' "$tmp/w-file-page.html" && bad "write: a file entry page renders no write controls" || pass "write: a file entry page renders no write controls"
+w_ls=$(w_cli ls 2>/dev/null)
+w_file_col=$(printf '%s\n' "$w_ls" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
+[ "$w_file_col" = "1" ] && pass "write: a file entry is always read-only" || bad "write: a file entry is always read-only" "col=$w_file_col"
+w_status=$(w_cli status 2>/dev/null)
+w_file_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_file_id" '$1 == want {print $7}')
+[ "$w_file_status_col" = "1" ] && pass "write: status marks a file entry read-only" || bad "write: status marks a file entry read-only" "col=$w_file_status_col"
+
+# --- in-page text editing ------------------------------------------------
+printf 'line one\nline two\n' >"$tmp/work/wdir/edit-target.txt"
+chmod 640 "$tmp/work/wdir/edit-target.txt"
+printf '\000\001\002BINARY' >"$tmp/work/wdir/edit-binary.bin"
+w_edit_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-target.txt")
+printf '%s' "$w_edit_page" | grep -q 'class="edit"' && pass "edit: an editable file's pane shows Edit" || bad "edit: an editable file's pane shows Edit"
+printf '%s' "$w_edit_page" | grep -q '"editable":.*"edit-target.txt"' && pass "edit: the tree payload marks editable files" || bad "edit: the tree payload marks editable files"
+printf '%s' "$w_edit_page" | grep -q '__openxEditor' && pass "edit: a writable page carries the editor SSE hook" || bad "edit: a writable page carries the editor SSE hook"
+w_bin_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-binary.bin")
+printf '%s' "$w_bin_page" | grep -q 'class="edit"' && bad "edit: a binary file shows no Edit" || pass "edit: a binary file shows no Edit"
+printf '%s' "$w_bin_page" | grep -q 'Binary files cannot be edited.' && pass "edit: an ineligible file explains why" || bad "edit: an ineligible file explains why"
+
+w_code=$(req -o "$tmp/w-edit-load.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
+[ "$w_code" = "200" ] && grep -Fq '"content":"line one\nline two\n"' "$tmp/w-edit-load.out" && grep -q '"baseline":{"mtimeMs":' "$tmp/w-edit-load.out" && pass "edit api: loads text with its mtime+size baseline" || bad "edit api: loads text with its mtime+size baseline" "$w_code $(cat "$tmp/w-edit-load.out")"
+w_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-load.out")
+w_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"updated text","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-save.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_payload" "$w_api")
+[ "$w_code" = "200" ] && grep -q '"baseline":{"mtimeMs":' "$tmp/w-edit-save.out" && pass "edit api: saves and returns a new baseline" || bad "edit api: saves and returns a new baseline" "$w_code $(cat "$tmp/w-edit-save.out")"
+[ "$(cat "$tmp/work/wdir/edit-target.txt")" = "updated text" ] && [ "$(stat -c %a "$tmp/work/wdir/edit-target.txt" 2>/dev/null || stat -f %Lp "$tmp/work/wdir/edit-target.txt")" = "640" ] && pass "edit api: save preserves content and permissions" || bad "edit api: save preserves content and permissions" "$(cat "$tmp/work/wdir/edit-target.txt" 2>/dev/null)"
+
+printf 'external change' >"$tmp/work/wdir/edit-target.txt"
+w_stale_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"clobber","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_stale_payload" "$w_api")
+[ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-conflict.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: a stale baseline conflicts without writing" || bad "edit api: a stale baseline conflicts without writing" "$w_code $(cat "$tmp/w-edit-conflict.out")"
+w_over_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","overwrite":true,"baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-overwrite.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_over_payload" "$w_api")
+[ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-overwrite.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: overwrite never bypasses the baseline check" || bad "edit api: overwrite never bypasses the baseline check" "$w_code $(cat "$tmp/w-edit-overwrite.out")"
+w_code=$(req -o "$tmp/w-edit-latest.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
+w_latest_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-latest.out")
+w_retry_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","baseline":'; printf '%s' "$w_latest_baseline"; printf '%s' '}')
+w_code=$(req -o "$tmp/w-edit-retry.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_retry_payload" "$w_api")
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: overwrite retries with a fresh baseline" || bad "edit api: overwrite retries with a fresh baseline" "$w_code $(cat "$tmp/w-edit-retry.out")"
+
+w_code=$(req -o "$tmp/w-edit-binary.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-binary.bin"}' "$w_api")
+[ "$w_code" = "415" ] && grep -q '"error":"not-editable"' "$tmp/w-edit-binary.out" && pass "edit api: binary files are refused as not editable" || bad "edit api: binary files are refused as not editable" "$w_code $(cat "$tmp/w-edit-binary.out")"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"../outside-w/target.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: path traversal is 400" || bad "edit api: path traversal is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-save","path":"edit-target.txt","content":"x"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: a save without a baseline is 400" || bad "edit api: a save without a baseline is 400" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"moved-link.txt"}' "$w_api")
+[ "$w_code" = "400" ] && pass "edit api: a symlink is refused" || bad "edit api: a symlink is refused" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && pass "edit api: a file entry refuses edit-load with 403" || bad "edit api: a file entry refuses edit-load with 403" "got $w_code"
+
+# A save raises a change frame on the stream for other tabs; the editing tab
+# carries its own-change suppression in the shared stream script.
+printf 'sse edit\n' >"$tmp/work/wdir/edit-sse.txt"
+sleep 0.4
+w_sse2="$tmp/w-edit-sse"
+: >"$w_sse2"
+curl -sS --noproxy '*' -N --max-time 4 -H 'Accept: text/event-stream' \
+  "http://127.0.0.1:$w_port/__events/$w_dir_id?token=$w_tok" >"$w_sse2" &
+w_sse2_pid=$!
+extra_pids="$extra_pids $w_sse2_pid"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '^event: sync' "$w_sse2" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+w_code=$(req -o "$tmp/w-edit-sse-load.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-sse.txt"}' "$w_api")
+w_sse_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-sse-load.out")
+w_sse_payload=$(printf '%s' '{"op":"edit-save","path":"edit-sse.txt","content":"saved sse edit","baseline":'; printf '%s' "$w_sse_baseline"; printf '%s' '}')
+w_code=$(req -o /dev/null -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_sse_payload" "$w_api")
+[ "$w_code" = "200" ] && pass "edit api: save before the SSE check succeeds" || bad "edit api: save before the SSE check succeeds" "got $w_code"
+i=0
+while [ "$i" -lt 30 ] && ! grep -q '"path":"edit-sse.txt"' "$w_sse2" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+grep -q '"path":"edit-sse.txt"' "$w_sse2" && pass "edit api: a save raises a change frame for the file" || bad "edit api: a save raises a change frame for the file" "$(cat "$w_sse2")"
+kill "$w_sse2_pid" 2>/dev/null || true
+
+# --disable-write marks the entry read-only and survives reuse and restart.
+w_dis_url=$(w_reg --disable-write wro 2>"$tmp/w-dis.err")
+rc=$?
+[ "$rc" -eq 0 ] && [ -n "$w_dis_url" ] && pass "write: --disable-write registers the path" || bad "write: --disable-write registers the path" "rc=$rc $(cat "$tmp/w-dis.err")"
+w_dis_id=$(id_of "$w_dis_url")
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && pass "write api: a --disable-write entry is 403" || bad "write api: a --disable-write entry is 403" "got $w_code"
+[ ! -e "$tmp/work/wro/untitled" ] && pass "write api: a read-only entry creates nothing" || bad "write api: a read-only entry creates nothing"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"rename","path":"one.txt","name":"two.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && [ ! -e "$tmp/work/wro/two.txt" ] && pass "write api: a --disable-write entry refuses rename with 403" || bad "write api: a --disable-write entry refuses rename with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"one.txt","to":""}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && pass "write api: a --disable-write entry refuses move with 403" || bad "write api: a --disable-write entry refuses move with 403" "got $w_code"
+w_code=$(code -b "$w_jar" "http://127.0.0.1:$w_port/__dirs/$w_dis_id?q=")
+[ "$w_code" = "403" ] && pass "write api: a --disable-write entry refuses directory completion with 403" || bad "write api: a --disable-write entry refuses directory completion with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"duplicate","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ ! -e "$tmp/work/wro/one copy.txt" ] && pass "write api: a --disable-write entry refuses duplicate with 403" || bad "write api: a --disable-write entry refuses duplicate with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/wro/one.txt" ] && pass "write api: a --disable-write entry refuses delete with 403" || bad "write api: a --disable-write entry refuses delete with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"delete","path":"notes.txt"}' "http://127.0.0.1:$w_port/__write/$w_file_id")
+[ "$w_code" = "403" ] && [ -f "$tmp/work/notes.txt" ] && pass "write api: a file entry refuses delete with 403" || bad "write api: a file entry refuses delete with 403" "got $w_code"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"one.txt"}' "http://127.0.0.1:$w_port/__write/$w_dis_id")
+[ "$w_code" = "403" ] && pass "edit api: a --disable-write entry refuses edit-load with 403" || bad "edit api: a --disable-write entry refuses edit-load with 403" "got $w_code"
+w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: ls marks a --disable-write entry read-only" || bad "write: ls marks a --disable-write entry read-only" "col=$w_dis_col"
+w_status=$(w_cli status 2>/dev/null)
+w_dis_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_status_col" = "1" ] && pass "write: status marks a --disable-write entry read-only" || bad "write: status marks a --disable-write entry read-only" "col=$w_dis_status_col"
+
+wx_rerun=$(w_reg wro 2>/dev/null)
+[ "$(id_of "$wx_rerun")" = "$w_dis_id" ] && pass "write: plain re-registration reuses the read-only entry" || bad "write: plain re-registration reuses the read-only entry" "$wx_rerun"
+w_dis_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: plain re-registration keeps the read-only marker" || bad "write: plain re-registration keeps the read-only marker" "col=$w_dis_col"
+
+w_cli restart >/dev/null 2>"$tmp/w-restart.err"
+rc=$?
+[ "$rc" -eq 0 ] && pass "write: restart exits 0" || bad "write: restart exits 0" "rc=$rc $(cat "$tmp/w-restart.err")"
+w_status=$(w_cli status 2>/dev/null)
+printf '%s\n' "$w_status" | grep -Fxq "write on" && pass "write: restart keeps write mode from config" || bad "write: restart keeps write mode from config" "$(printf '%s' "$w_status" | head -n 4)"
+w_dis_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_dis_id" '$1 == want {print $7}')
+[ "$w_dis_col" = "1" ] && pass "write: restart keeps the read-only marker" || bad "write: restart keeps the read-only marker" "col=$w_dis_col"
+
+# close then re-register restores writability.
+w_cli close "$w_dis_id" >/dev/null 2>&1
+w_rw_url=$(w_reg wro 2>/dev/null)
+w_rw_id=$(id_of "$w_rw_url")
+w_rw_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_rw_id" '$1 == want {print $7}')
+[ "$w_rw_col" = "0" ] && pass "write: close and re-register restores writability" || bad "write: close and re-register restores writability" "col=$w_rw_col"
+
+# --disable-write on a subpath inside an existing directory entry folds into
+# that container and marks the whole entry read-only (entry-level semantics).
+mkdir -p "$tmp/work/wdir/cont-inner"
+w_cont_url=$(w_reg --disable-write wdir/cont-inner 2>"$tmp/w-cont.err")
+w_cont_id=$(id_of "$w_cont_url")
+[ "$w_cont_id" = "$w_dir_id" ] && pass "write: --disable-write subpath folds into the container entry" || bad "write: --disable-write subpath folds into the container entry" "id=$w_cont_id want=$w_dir_id $(cat "$tmp/w-cont.err")"
+w_cont_col=$(w_cli ls 2>/dev/null | awk -F '\t' -v want="$w_dir_id" '$1 == want {print $7}')
+[ "$w_cont_col" = "1" ] && pass "write: --disable-write subpath marks the container read-only" || bad "write: --disable-write subpath marks the container read-only" "col=$w_cont_col"
+w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"create","kind":"file"}' "$w_api")
+[ "$w_code" = "403" ] && pass "write api: --disable-write subpath refuses writes on the container" || bad "write api: --disable-write subpath refuses writes on the container" "got $w_code"
+
+# --disable-write outside the registration command is a usage error.
+w_cli status --disable-write >/dev/null 2>"$tmp/w-usage-flag.err"
+rc=$?
+[ "$rc" -eq 2 ] && grep -q -- "--disable-write" "$tmp/w-usage-flag.err" && pass "write: --disable-write with a subcommand is a usage error" || bad "write: --disable-write with a subcommand is a usage error" "rc=$rc"
+w_cli --disable-write >/dev/null 2>"$tmp/w-usage-nopath.err"
+rc=$?
+[ "$rc" -eq 2 ] && grep -q -- "--disable-write" "$tmp/w-usage-nopath.err" && pass "write: --disable-write without paths is a usage error" || bad "write: --disable-write without paths is a usage error" "rc=$rc"
+
+# An invalid write value warns and falls back to read-only.
+mkdir -p "$tmp/bad-write-home/.openx" "$tmp/rt-bad-write"
+chmod 700 "$tmp/rt-bad-write"
+printf 'write = "yes"\n' >"$tmp/bad-write-home/.openx/config.toml"
+bw_port=$(free_port)
+HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" --no-open --port "$bw_port" wdir >/dev/null 2>"$tmp/bw.err"
+grep -q "ignoring write" "$tmp/bw.err" && pass "write: an invalid config value warns" || bad "write: an invalid config value warns" "$(cat "$tmp/bw.err")"
+bw_status=$(HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" status 2>/dev/null)
+printf '%s\n' "$bw_status" | grep -Fxq "write off" && pass "write: an invalid config value falls back to read-only" || bad "write: an invalid config value falls back to read-only" "$(printf '%s' "$bw_status" | head -n 4)"
+HOME="$tmp/bad-write-home" OPENX_RUNTIME_DIR="$tmp/rt-bad-write" "$cli_bin" stop >/dev/null 2>&1
+
+# write = true on a non-loopback bind warns clearly at start-up.
+printf 'write = true\n' >"$tmp/wlan-home/.openx/config.toml"
+wlan_port=$(free_port)
+HOME="$tmp/wlan-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" --no-open --lan --port "$wlan_port" wdir >/dev/null 2>"$tmp/wlan.err"
+rc=$?
+if [ "$rc" -eq 0 ] && grep -q "write mode is on" "$tmp/wlan.err" && grep -qi "plaintext" "$tmp/wlan.err"; then
+  pass "write: a non-loopback writable start warns on stderr"
+else
+  bad "write: a non-loopback writable start warns on stderr" "rc=$rc $(cat "$tmp/wlan.err")"
+fi
+HOME="$tmp/wlan-home" OPENX_RUNTIME_DIR="$tmp/rt-w-lan" "$cli_bin" stop >/dev/null 2>&1
+w_cli stop >/dev/null 2>&1
+
+fi
+if [ -z "${E2E_CHILD:-}" ]; then
+  printf '\n%s failure(s)\n' "$fail"
+fi
 [ "$fail" -eq 0 ]

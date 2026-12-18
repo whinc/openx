@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-// Vendors the two bundles a generated page needs so that it never reaches the
+// Vendors the bundles a generated page needs so that it never reaches the
 // network: Prism (core plus every language component prismjs ships) and the
-// mermaid renderer (pele). Both come from pinned npm releases; the resulting
-// bytes, their licences and the content hash are committed, and --check proves
-// they still match what the pinned releases and the working tree produce.
+// mermaid renderer (pele) from pinned npm releases, plus the directory page's
+// client bundle built from src/client. The resulting bytes, their licences and
+// the content hash are committed, and --check proves they still match what the
+// pinned releases and the working tree produce.
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,10 +20,34 @@ export interface AssetFile {
 }
 
 /** The files the generated module and the page depend on, by URL name. */
-const REQUIRED: { name: string; licence: string }[] = [
+const REQUIRED: { name: string; licence: string; built?: boolean }[] = [
+  { name: "directory.js", licence: "LICENSE.trees", built: true },
   { name: "pele.js", licence: "LICENSE.pele" },
   { name: "prism.js", licence: "LICENSE.prismjs" },
 ];
+
+/** The entry point of the one bundle built from this repository's source. */
+const CLIENT_ENTRY = join("src", "client", "directory.ts");
+
+/**
+ * The directory page's client bundle: the tree and its renderer, built from
+ * src/client. It is ours, so --check rebuilds it rather than comparing with a
+ * downloaded release.
+ */
+async function buildClient(root: string): Promise<Uint8Array> {
+  const result = await Bun.build({
+    entrypoints: [join(root, CLIENT_ENTRY)],
+    target: "browser",
+    format: "esm",
+    minify: true,
+  });
+  const output = result.outputs[0];
+  if (!result.success || output === undefined) {
+    const detail = result.logs.map((entry) => entry.message).join("; ");
+    throw new Error(`bundling ${CLIENT_ENTRY} failed${detail ? ": " + detail : ""}`);
+  }
+  return new Uint8Array(await output.arrayBuffer());
+}
 
 const ASSETS = "assets";
 const GENERATED_MODULE = "src/assets.generated.ts";
@@ -79,7 +104,7 @@ function readGeneratedModule(root: string): string | null {
  * still describe itself", which is the drift a hand edit or a half-applied
  * version bump produces.
  */
-export function verifyAssets(root: string): string[] {
+export async function verifyAssets(root: string): Promise<string[]> {
   const problems: string[] = [];
   const committed = readGeneratedModule(root);
   if (committed === null) {
@@ -102,6 +127,13 @@ export function verifyAssets(root: string): string[] {
     }
   }
 
+  let rebuilt: Uint8Array | null = null;
+  try {
+    rebuilt = await buildClient(root);
+  } catch (error) {
+    problems.push(`${CLIENT_ENTRY} cannot be bundled: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   const disk: AssetFile[] = [];
   for (const required of REQUIRED) {
     const path = join(root, ASSETS, required.name);
@@ -110,6 +142,9 @@ export function verifyAssets(root: string): string[] {
       continue;
     }
     const bytes = readFileSync(path);
+    if (required.built && rebuilt !== null && sha256(bytes) !== sha256(rebuilt)) {
+      problems.push(`${ASSETS}/${required.name} does not match ${CLIENT_ENTRY}; run the vendor script`);
+    }
     const file = { name: required.name, bytes: bytes.byteLength, sha256: sha256(bytes) };
     disk.push(file);
     const known = recorded.get(required.name);
@@ -243,10 +278,24 @@ async function build(root: string): Promise<void> {
     const files: Record<string, Uint8Array> = {
       "prism.js": new TextEncoder().encode(prismBundle(prism)),
       "pele.js": readFileSync(join(pele, "dist", "pele.global.js")),
+      "directory.js": await buildClient(root),
     };
+    // The client bundle carries trees (Apache-2.0), its preact renderer (MIT)
+    // and the NOTICE trees ships for the code it derives from.
+    const treesPackage = join(root, "node_modules", "@pierre", "trees");
+    const treesLicence = join(work, "LICENSE.trees");
+    writeFileSync(
+      treesLicence,
+      [
+        readFileSync(join(treesPackage, "LICENSE.md"), "utf8"),
+        readFileSync(join(treesPackage, "NOTICE.md"), "utf8"),
+        readFileSync(join(root, "node_modules", "preact", "LICENSE"), "utf8"),
+      ].join("\n\n"),
+    );
     const licences: Record<string, string> = {
       "LICENSE.prismjs": join(prism, "LICENSE"),
       "LICENSE.pele": join(pele, "LICENSE"),
+      "LICENSE.trees": treesLicence,
     };
 
     mkdirSync(join(root, ASSETS), { recursive: true });
@@ -271,7 +320,7 @@ async function build(root: string): Promise<void> {
 async function main(): Promise<number> {
   const root = resolve(import.meta.dir, "..");
   if (process.argv.includes("--check")) {
-    const problems = verifyAssets(root);
+    const problems = await verifyAssets(root);
     for (const problem of problems) console.error(`openx: ${problem}`);
     if (problems.length) {
       console.error(`${problems.length} problem(s); run \`bun scripts/vendor-assets.ts\` and commit the result`);
@@ -281,7 +330,7 @@ async function main(): Promise<number> {
     return 0;
   }
   await build(root);
-  const problems = verifyAssets(root);
+  const problems = await verifyAssets(root);
   for (const problem of problems) console.error(`openx: ${problem}`);
   return problems.length ? 1 : 0;
 }

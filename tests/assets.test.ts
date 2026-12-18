@@ -23,8 +23,8 @@ describe("the generated asset manifest", () => {
     expect(ASSET_VERSIONS.pele).toBe("1.13.0");
   });
 
-  test("lists the Prism bundle and the mermaid renderer with their real sizes", () => {
-    expect(VENDORED_ASSETS.map((a) => a.name)).toEqual(["pele.js", "prism.js"]);
+  test("lists the client bundle, Prism and the mermaid renderer with their real sizes", () => {
+    expect(VENDORED_ASSETS.map((a) => a.name)).toEqual(["directory.js", "pele.js", "prism.js"]);
     for (const asset of VENDORED_ASSETS) {
       expect(asset.bytes).toBeGreaterThan(100_000);
       expect(asset.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -90,22 +90,38 @@ describe("the vendored mermaid renderer", () => {
       expect(readFileSync(join(repo, "assets", licence), "utf8")).toMatch(/MIT License/i);
     }
   });
+
+  test("the client bundle carries the tree's Apache licence and preact's MIT one", () => {
+    const licence = readFileSync(join(repo, "assets", "LICENSE.trees"), "utf8");
+    expect(licence).toMatch(/Apache License/i);
+    expect(licence).toMatch(/MIT License/i);
+  });
 });
 
 describe("vendor-assets --check", () => {
-  test("the committed tree is clean", () => {
-    expect(verifyAssets(repo)).toEqual([]);
+  test("the committed tree is clean", async () => {
+    expect(await verifyAssets(repo)).toEqual([]);
   });
 
-  test("drift in a bundle is reported by name", () => {
-    const dir = mkdtempSync(join(tmpdir(), "openx-assets-"));
+  test("drift in a bundle is reported by name", async () => {
+    // Inside the repo, so rebuilding the client bundle still resolves its
+    // dependencies from node_modules above it.
+    const dir = mkdtempSync(join(repo, ".openx-assets-"));
     try {
       cpSync(join(repo, "assets"), join(dir, "assets"), { recursive: true });
       mkdirSync(join(dir, "src"), { recursive: true });
       cpSync(join(repo, "src", "assets.generated.ts"), join(dir, "src", "assets.generated.ts"));
-      expect(verifyAssets(dir)).toEqual([]);
+      // The client bundle is rebuilt from src/client, so the check needs it and
+      // the tree options it shares with the server.
+      cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
+      cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
+      cpSync(join(repo, "src", "i18n.ts"), join(dir, "src", "i18n.ts"));
+      cpSync(join(repo, "src", "language.ts"), join(dir, "src", "language.ts"));
+      cpSync(join(repo, "src", "locales"), join(dir, "src", "locales"), { recursive: true });
+      cpSync(join(repo, "src", "ui"), join(dir, "src", "ui"), { recursive: true });
+      expect(await verifyAssets(dir)).toEqual([]);
       appendFileSync(join(dir, "assets", "pele.js"), "\n");
-      const problems = verifyAssets(dir);
+      const problems = await verifyAssets(dir);
       expect(problems.join("\n")).toContain("pele.js");
     } finally {
       rmSync(dir, { recursive: true, force: true });

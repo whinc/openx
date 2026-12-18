@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createEntryWatcher, type WatchBackend, type WatchHandle } from "../src/daemon.ts";
 
 interface Seen {
@@ -27,16 +30,29 @@ class FakeBackend implements WatchBackend {
     };
   }
 
-  scan(): Map<string, string> {
+  scan(_root: string, skip?: (rel: string, isDir: boolean) => boolean): Map<string, string> {
     if (this.failScan) throw new Error("readdir failed");
-    return new Map(this.files);
+    if (skip === undefined) return new Map(this.files);
+    const kept = new Map<string, string>();
+    for (const [rel, signature] of this.files) {
+      if (!skip(rel, signature === "d")) kept.set(rel, signature);
+    }
+    return kept;
   }
 }
 
 const live: { close(): void }[] = [];
+const roots: string[] = [];
 afterEach(() => {
   for (const watcher of live.splice(0)) watcher.close();
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function tempRoot(): string {
+  const dir = mkdtempSync(join(tmpdir(), "openx-watch-"));
+  roots.push(dir);
+  return dir;
+}
 
 function watcher(
   backend: FakeBackend,
@@ -110,6 +126,25 @@ describe("createEntryWatcher", () => {
     expect(changes).toEqual([["notes.md"]]);
   });
 
+  test("atomic-save temp names are ignored by both watching and polling", async () => {
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root: "/docs", path: "/docs", kind: "dir", exists: () => true });
+    backend.seen[0]!.listener(".openx-tmp-abc123");
+    backend.seen[0]!.listener("sub/.openx-tmp-def456");
+    backend.seen[0]!.listener("real.txt");
+    await tick();
+    expect(changes).toEqual([["real.txt"]]);
+
+    backend.failWatch = true;
+    const polled = new FakeBackend();
+    polled.failWatch = true;
+    const { changes: pollChanges } = watcher(polled, { root: "/docs", path: "/docs", kind: "dir" });
+    await tick(30);
+    polled.files.set(".openx-tmp-abc123", "f:1:1");
+    await tick(40);
+    expect(pollChanges).toEqual([]);
+  });
+
   test("a deletion is still reported when nothing in the burst exists", async () => {
     const backend = new FakeBackend();
     const { changes } = watcher(backend, { root: "/docs", path: "/docs/notes.md", kind: "file", exists: () => false });
@@ -140,5 +175,196 @@ describe("createEntryWatcher", () => {
     const { created } = watcher(backend);
 
     expect(created.state).toBe("off");
+  });
+
+  test("paths ignored by .gitignore are dropped while a negated match still reports", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n*.log\n!keep.log\n");
+    mkdirSync(join(root, "src"));
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("dist/app.js");
+    backend.seen[0]!.listener("app.log");
+    backend.seen[0]!.listener("keep.log");
+    await tick();
+    expect(changes).toEqual([["keep.log"]]);
+
+    backend.seen[0]!.listener("src/app.ts");
+    await tick();
+    expect(changes).toEqual([["keep.log"], ["src/app.ts"]]);
+  });
+
+  test("a nested .gitignore applies to its own subtree", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "*.tmp\n");
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub", ".gitignore"), "!keep.tmp\n");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("other.tmp");
+    backend.seen[0]!.listener("sub/keep.tmp");
+    await tick();
+    expect(changes).toEqual([["sub/keep.tmp"]]);
+  });
+
+  test("editing a .gitignore refreshes the rules the watcher applies", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([["build/out.js"]]);
+
+    writeFileSync(join(root, ".gitignore"), "build/\n");
+    backend.seen[0]!.listener(".gitignore");
+    await tick();
+    expect(changes).toEqual([["build/out.js"], [".gitignore"]]);
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([["build/out.js"], [".gitignore"]]);
+  });
+
+  test("a file entry also follows its directory's .gitignore", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "secret.md\n");
+    const backend = new FakeBackend();
+    const ignored = watcher(backend, { root, path: join(root, "secret.md"), kind: "file" });
+    const kept = watcher(backend, { root, path: join(root, "note.md"), kind: "file" });
+
+    backend.seen[0]!.listener("secret.md");
+    backend.seen[1]!.listener("note.md");
+    await tick();
+    expect(ignored.changes).toEqual([]);
+    expect(kept.changes).toEqual([["note.md"]]);
+  });
+
+  test("deleting a file named like a directory-only pattern still reports", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "build/\n");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    writeFileSync(join(root, "build"), "x");
+    backend.seen[0]!.listener("build");
+    await tick();
+    expect(changes).toEqual([["build"]]);
+
+    rmSync(join(root, "build"));
+    backend.seen[0]!.listener("build");
+    await tick();
+    expect(changes).toEqual([["build"], ["build"]]);
+  });
+
+  test("a directory event for an ignored folder is dropped", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n");
+    mkdirSync(join(root, "dist"));
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("dist");
+    await tick();
+    expect(changes).toEqual([]);
+  });
+
+  test("polling skips ignored entries and reports only the rest", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n*.log\n");
+    const backend = new FakeBackend();
+    backend.files.set("src/a.ts", "f:1:1");
+    backend.files.set("dist", "d");
+    backend.files.set("dist/bundle.js", "f:2:2");
+    backend.files.set("app.log", "f:3:3");
+    backend.failWatch = true;
+    const { created, changes } = watcher(backend, { root });
+
+    expect(created.state).toBe("polling");
+    await tick(30);
+    backend.files.set("src/a.ts", "f:1:2");
+    backend.files.set("dist/bundle.js", "f:2:3");
+    backend.files.set("app.log", "f:3:4");
+    backend.files.set("src/b.ts", "f:4:4");
+    await tick(40);
+    expect(changes).toEqual([["src/a.ts", "src/b.ts"]]);
+  });
+
+  test("polling reports a removed file but not a removed ignored directory", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "dist/\n");
+    const backend = new FakeBackend();
+    backend.files.set("dist", "d");
+    backend.files.set("dist/a.js", "f:1:1");
+    backend.files.set("src/a.ts", "f:1:1");
+    backend.failWatch = true;
+    const { changes } = watcher(backend, { root });
+
+    await tick(30);
+    backend.files.delete("dist");
+    backend.files.delete("dist/a.js");
+    backend.files.delete("src/a.ts");
+    await tick(40);
+    expect(changes).toEqual([["src/a.ts"]]);
+  });
+
+  test(".git is ignored even when no .gitignore mentions it", async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, ".git", "config"), "x");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener(".git");
+    backend.seen[0]!.listener(".git/config");
+    await tick();
+    expect(changes).toEqual([]);
+  });
+
+  test("a .gitignore added in a subdirectory takes effect for later events", async () => {
+    const root = tempRoot();
+    writeFileSync(join(root, ".gitignore"), "*.tmp\n");
+    mkdirSync(join(root, "sub"));
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("sub/x.tmp");
+    await tick();
+    expect(changes).toEqual([]);
+
+    writeFileSync(join(root, "sub", ".gitignore"), "!x.tmp\n");
+    backend.seen[0]!.listener("sub/.gitignore");
+    await tick();
+    expect(changes).toEqual([["sub/.gitignore"]]);
+
+    backend.seen[0]!.listener("sub/x.tmp");
+    await tick();
+    expect(changes).toEqual([["sub/.gitignore"], ["sub/x.tmp"]]);
+  });
+
+  test("removing a .gitignore stops ignoring the paths it covered", async () => {
+    const root = tempRoot();
+    const ignoreFile = join(root, ".gitignore");
+    writeFileSync(ignoreFile, "build/\n");
+    mkdirSync(join(root, "build"));
+    writeFileSync(join(root, "build", "out.js"), "x");
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root });
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([]);
+
+    rmSync(ignoreFile);
+    backend.seen[0]!.listener(".gitignore");
+    await tick();
+    expect(changes).toEqual([[".gitignore"]]);
+
+    backend.seen[0]!.listener("build/out.js");
+    await tick();
+    expect(changes).toEqual([[".gitignore"], ["build/out.js"]]);
   });
 });

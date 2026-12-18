@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **67 carried, 10 reworded, 16 retired** — 93 in total.
+Accounting: **63 carried, 10 reworded, 20 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (67)
+## Carried unchanged (63)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ it.
 | `traversal blocked` | `404 for $raw` | the loop covers `../`, `%2e%2e%2f`, `%2E%2E%2F`, `%00`, overlong UTF-8 and an unknown id |
 | `symlink escape blocked` | `a symlink that leaves the tree is 404` | a symlink that stays inside still serves |
 | `POST 405` | `$method without a token is 405` | method check precedes authorisation; POST/PUT/DELETE |
-| `HEAD 200` | `HEAD on a file is 200` | with `Content-Length` equal to the GET length |
+| `HEAD 200` | `HEAD on a file is 200` | a file response carries `Content-Length` equal to the GET length; generated pages are chunked and omit it |
 | `range request` | `a range request returns the slice` | 206 plus `Content-Range` |
 | `md 200` | `markdown is rendered as html` |  |
 | `md content-type html` | `markdown is rendered as html` | same case statement reads code and type |
@@ -47,18 +47,14 @@ it.
 | `md mermaid mount selector` | `md mermaid mount selector` | `pre > code.language-mermaid` |
 | `md nonce matches csp` | `the csp nonce matches the inline script` |  |
 | `md diagram icon csp` | `md diagram icon csp` | `img-src 'self' data: https: http:` — the only outbound request a page may make |
-| `github light token css` | `github light token css` | `#d73a49` |
-| `light only, no dark mode` | `light only, no dark mode` | `color-scheme: light` |
 | `uppercase .MD 200` | `the extension match ignores case` | extension-first, case-insensitive |
 | `uppercase .MD renders` | `the extension match ignores case` | same case statement reads code and heading |
 | `.markdown renders` | `.markdown renders` | the second markdown extension |
 | `md HEAD 200` | `head on markdown answers the page headers` | and reports its length |
 | `css subresource untouched` | `css subresource untouched` | a stylesheet fetched with `Sec-Fetch-Dest: style` keeps `text/css` |
 | `directory arg starts` | `a directory prints a slashed index URL` |  |
-| `listing shows dir mode` | `listing shows dir mode` | `<span class="dir">drwx` |
-| `listing shows file mode` | `listing shows file mode` | `<span class="">-rw` |
-| `listing has no pele` | `the directory index ships no renderer` | no `/__assets/` on the index |
-| `listing has $needle` | `listing has $p_name` | the loop prints one name per filename: notes.md, sub/, index.html, doc.pdf; the sub/ name also appears as a slash-suffixed child link |
+| `listing has no pele` | `the directory index ships no diagram renderer` | no `pele.js` on the index; the tree's own bundle is there |
+| `listing has $needle` | `listing has $p_name` | the loop prints one `data-item-path` per filename: notes.md, sub/, index.html, doc.pdf; the sub/ name keeps its trailing slash |
 | `dir redirects to slash` | `an un-slashed directory redirects to the slashed form` | GET only; HEAD answers 200 |
 | `subdir listing` | `the subdirectory lists its own children` |  |
 | `empty dir notice` | `empty dir notice` | `class="empty"` |
@@ -68,20 +64,20 @@ it.
 | `png content-type` | `png content-type` |  |
 | `png inline` | `png inline` |  |
 | `svg content-type` | `svg content-type` | as a subresource the type is kept |
-| `svg downloads` | `svg downloads` | on a navigation it is an attachment |
+| `svg downloads` | `svg is a page` | a navigation now renders a wrapper page whose only reference to the file is an `<img>`; the download wording is gone |
 | `mp4 content-type` | `mp4 content-type` |  |
 | `mp4 range 206` | `a video range is 206 with the slice length` |  |
 | `md inline` | `md inline` | the generated page also downloads never |
-| `txt as plain text` | `plain text is text/plain` |  |
+| `txt as plain text` | `plain text is rendered as a page` | the text viewer, not raw text, is now what a navigation returns |
 | `txt inline` | `plain text is inline` |  |
-| `txt body raw` | `text serves its raw bytes` |  |
-| `unknown ext text sniffed` | `unknown ext text sniffed` | `.zzz` has no MIME entry, so the 8 KiB sample decides |
+| `txt body raw` | `the same text URL serves the raw bytes without a navigation` | the bytes are the non-navigation answer now; a navigation gets the page |
+| `unknown ext text sniffed` | `unknown ext text rendered` | `.zzz` has no MIME entry, so the 8 KiB sample decides; the page escapes it |
 | `binary sniff falls back` | `unknown binary is octet-stream` |  |
 | `binary downloads` | `unknown binary downloads` |  |
 | `zip downloads` | `zip downloads` |  |
-| `non-ascii href encoded` | `non-ascii href encoded` | the listing's href, not only the response header |
+| `non-ascii href encoded` | `non-ascii href encoded` | the pane's href for the chosen file, not only the response header |
 | `non-ascii filename header` | `a non-ascii name is percent-encoded in filename*` |  |
-| `css top-level is text` | `css top-level is text` | a navigation on a stylesheet is plain text |
+| `css top-level is text` | `css top-level is a text page` | a navigation on a stylesheet gets the text viewer |
 | `foreign prefix still 404` | `foreign prefix still 404` | a bare path is outside every entry; the origin-wide root is gone |
 | `headerless css keeps type` | `headerless css keeps type` | no `Sec-Fetch-Dest`, `Accept: text/css` |
 | `headerless js keeps type` | `headerless js keeps type` | no `Sec-Fetch-Dest`, `Accept: */*` |
@@ -104,16 +100,16 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `cookie attributes` | the cookie is `openx_<port>` with `Path=/`, `HttpOnly` and `SameSite=Lax` | `cookie attributes` | `Lax` is required: a cross-site navigation would otherwise land on a 403; the port in the name keeps two daemons apart |
 | `old link invalid after restart` | after `stop` and a restart the old URL is 403 | `an old URL is 403 after a restart` | the token is minted at each start |
 | `root listing 200` | `/d/<id>/?token=` returns the entry's root index | `the root index is html` | the root is now an entry, not the origin |
-| `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `text serves its raw bytes` | there is no watched pid any more; the start budget replaced it |
+| `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
 
-## Retired (16)
+## Retired (20)
 
 | Baseline assertion | Why it is retired |
 | --- | --- |
 | `health needs token` | `/__health` is gone; readiness is the socket `ping` |
 | `health with token` | same endpoint; the CLI cannot reach it by design |
-| `prism core cdn` | assets are embedded and served from `/__assets/<hash>/prism.js` — see `the page loads Prism from its own origin` |
+| `prism core cdn` | assets are embedded and served from `/__assets/<hash>/prism.js`, and the Markdown page no longer loads it — see `the page ships no highlighter` |
 | `prism autoloader cdn` | the autoloader cannot run offline; the full language set ships in the bundle — see `Prism is served byte for byte` |
 | `link copied with token` | the handoff moved to the yazi adapter; the CLI prints the token-bearing URL — see `prints the canonical file URL with a token` |
 | `clipboard via ya` | yazi-specific; the adapter calls `ya.clipboard` with stdout |
@@ -127,6 +123,10 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `no watch without yazi parent` | there is no watching relationship to opt out of |
 | `port increments by one` | a busy port is retried with backoff and then reported — see `a foreign port fails the start` |
 | `port holder starts` | the fake holder is harness set-up, not an assertion; the failure it drives is `a foreign port fails the start` |
+| `listing shows dir mode` | the tree view drops the `ls -al` columns; a directory is a row of its own — see `a directory row says it is one` |
+| `listing shows file mode` | same reason; the row type is what survives — see `the index lists files` |
+| `github light token css` | the palette now carries light and dark variables — see `light and dark token variables` |
+| `light only, no dark mode` | generated pages follow `prefers-color-scheme` unless `config.toml` pins light or dark — see `implicit dark mode follows the system` |
 
 ## Port-level rules the suite now follows
 

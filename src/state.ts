@@ -18,6 +18,8 @@ export interface PersistedEntry {
   registeredAt: string;
   /** The last change id a page may have seen; keeps reconnects monotonic. */
   counter: number;
+  /** A per-entry read-only marker set at registration; survives restart. */
+  readOnly: boolean;
 }
 
 /** The entry fields a state file keeps, from a live entry or a status line. */
@@ -29,6 +31,7 @@ export function toPersistedEntry(entry: {
   reused?: string[];
   registeredAt?: string;
   counter?: number;
+  readOnly?: boolean;
 }): PersistedEntry {
   return {
     id: entry.id,
@@ -38,6 +41,7 @@ export function toPersistedEntry(entry: {
     reused: Array.isArray(entry.reused) ? [...entry.reused] : [],
     registeredAt: entry.registeredAt ?? new Date().toISOString(),
     counter: typeof entry.counter === "number" ? entry.counter : 0,
+    readOnly: entry.readOnly === true,
   };
 }
 
@@ -114,6 +118,7 @@ export function readPersistedState(file: string): PersistedState | null {
       registeredAt:
         typeof entry.registeredAt === "string" ? entry.registeredAt : new Date(0).toISOString(),
       counter: typeof entry.counter === "number" ? entry.counter : 0,
+      readOnly: entry.readOnly === true,
     });
   }
   return { ...(state as PersistedState), entries };

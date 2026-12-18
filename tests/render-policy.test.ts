@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { decide, isMarkdownPath, isTextSample, needsSample, normalizeType } from "../src/render-policy.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  codeLanguage,
+  decide,
+  isMarkdownPath,
+  isTextSample,
+  needsSample,
+  normalizeType,
+  rendererFor,
+} from "../src/render-policy.ts";
 
 describe("type normalisation", () => {
   test("a reported type is compared without its parameters or case", () => {
@@ -19,66 +30,175 @@ describe("type normalisation", () => {
 
 describe("decide", () => {
   test("html keeps its own type and runs its own scripts", () => {
-    expect(decide({ type: "text/html;charset=utf-8", navigation: true })).toEqual({
+    expect(decide({ type: "text/html;charset=utf-8", navigation: true, path: "page.html" })).toEqual({
       inline: true,
       type: "text/html;charset=utf-8",
     });
   });
 
-  test("svg downloads on a navigation but keeps its type as a subresource", () => {
-    expect(decide({ type: "image/svg+xml", navigation: true })).toEqual({
-      inline: false,
+  test("svg becomes a page on a navigation but keeps its type as a subresource", () => {
+    expect(decide({ type: "image/svg+xml", navigation: true, path: "icon.svg" })).toEqual({
+      inline: true,
       type: "image/svg+xml",
+      renderer: "svg",
     });
-    expect(decide({ type: "image/svg+xml", navigation: false })).toEqual({
+    expect(decide({ type: "image/svg+xml", navigation: false, path: "icon.svg" })).toEqual({
       inline: true,
       type: "image/svg+xml",
     });
   });
 
-  test("images, audio, video and pdf stay inline", () => {
+  test("a subresource keeps the svg type exactly as reported, parameters included", () => {
+    expect(decide({ type: "image/svg+xml; charset=utf-8", navigation: false, path: "i.svg" })).toEqual({
+      inline: true,
+      type: "image/svg+xml; charset=utf-8",
+    });
+  });
+
+  test("images, audio, video and pdf stay inline and never reach a renderer", () => {
     for (const type of ["image/png", "audio/mpeg", "video/mp4", "application/pdf"]) {
-      expect(decide({ type, navigation: true })).toEqual({ inline: true, type });
+      expect(decide({ type, navigation: true, path: "media.bin" })).toEqual({ inline: true, type });
     }
   });
 
-  test("text and the application text types become plain text", () => {
-    for (const type of [
-      "text/plain",
-      "text/markdown;charset=utf-8",
-      "application/json",
-      "application/x-yaml",
-      "application/javascript",
-      "application/x-sh",
-    ]) {
-      expect(decide({ type, navigation: true })).toEqual({
+  test("text and the application text types become plain text in the text viewer", () => {
+    const cases: [string, string][] = [
+      ["text/plain", "notes.txt"],
+      ["text/markdown;charset=utf-8", "readme.mdown"],
+      ["application/json", "data.json"],
+      ["application/x-yaml", "config.yml"],
+      ["application/javascript", "app.js"],
+      ["application/x-sh", "run.sh"],
+    ];
+    for (const [type, path] of cases) {
+      expect(decide({ type, navigation: true, path })).toEqual({
         inline: true,
         type: "text/plain; charset=utf-8",
+        renderer: "code",
       });
     }
   });
 
-  test("an unknown type with a text sample is plain text", () => {
+  // The reported type of a source file is not dependable: Bun 1.4.5 on macOS
+  // calls these four application/*, and none of those names is in the text
+  // table, so they used to fall through to an attachment.
+  test("a code extension is text whatever type the platform reports", () => {
+    const cases: [string, string][] = [
+      ["application/x-sql", "report.sql"],
+      ["application/rls-services+xml", "main.rs"],
+      ["application/x-httpd-php", "index.php"],
+      ["application/json5", "tsconfig.json5"],
+    ];
+    for (const [type, path] of cases) {
+      expect(decide({ type, navigation: true, path })).toEqual({
+        inline: true,
+        type: "text/plain; charset=utf-8",
+        renderer: "code",
+      });
+    }
+  });
+
+  test("the type Bun reports for a real file still lands on the text page", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openx-types-"));
+    try {
+      for (const name of ["a.sql", "b.rs", "c.php", "d.json5"]) {
+        writeFileSync(join(dir, name), "x\n");
+        const reported = Bun.file(join(dir, name)).type;
+        expect(decide({ type: reported, navigation: true, path: name }).renderer).toBe("code");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an unknown type with a text sample lands on the text viewer", () => {
     const sample = new TextEncoder().encode("hello\nworld\n");
-    expect(decide({ type: "application/octet-stream", navigation: true, sample })).toEqual({
-      inline: true,
-      type: "text/plain; charset=utf-8",
-    });
+    expect(
+      decide({ type: "application/octet-stream", navigation: true, path: "sample.zzz", sample }),
+    ).toEqual({ inline: true, type: "text/plain; charset=utf-8", renderer: "code" });
   });
 
   test("an unknown type with a binary sample downloads", () => {
     const sample = new Uint8Array([0x00, 0x01, 0x02]);
-    expect(decide({ type: "application/octet-stream", navigation: true, sample })).toEqual({
-      inline: false,
-      type: "application/octet-stream",
-    });
+    expect(
+      decide({ type: "application/octet-stream", navigation: true, path: "sample.zzz", sample }),
+    ).toEqual({ inline: false, type: "application/octet-stream" });
   });
 
   test("an empty file counts as text", () => {
-    expect(decide({ type: "", navigation: true, sample: new Uint8Array() })).toEqual({
+    expect(decide({ type: "", navigation: true, path: "empty.txt", sample: new Uint8Array() })).toEqual({
       inline: true,
       type: "text/plain; charset=utf-8",
+      renderer: "code",
     });
+  });
+
+  test("a non-navigation never selects a renderer", () => {
+    const sample = new TextEncoder().encode("const x = 1;\n");
+    for (const type of ["text/plain", "application/json", "application/octet-stream"]) {
+      const decision = decide({ type, navigation: false, path: "a.ts", sample });
+      expect(decision.renderer).toBeUndefined();
+    }
+  });
+});
+
+describe("rendererFor", () => {
+  test("a highlightable extension selects the text viewer", () => {
+    for (const path of [
+      "a.ts",
+      "b.py",
+      "c.json",
+      "d.yaml",
+      "e.sql",
+      "f.sh",
+      "g.log",
+      "h.diff",
+      "/x/y/Z.TS",
+      "C:\\work\\Main.PY",
+    ]) {
+      expect(rendererFor(path)).toBe("code");
+    }
+  });
+
+  test("a notebook extension selects the notebook viewer", () => {
+    for (const path of ["analysis.ipynb", "/x/y/REPORT.IPYNB", "C:\\work\\nb.ipynb"]) {
+      expect(rendererFor(path)).toBe("notebook");
+    }
+  });
+
+  test("a path no renderer claims is null, so the text fallback decides", () => {
+    for (const path of ["x.zzz", "LICENSE", "README", "notes", "/a/b/c"]) {
+      expect(rendererFor(path)).toBeNull();
+    }
+  });
+});
+
+describe("codeLanguage", () => {
+  test("the extension names the grammar, whatever its case", () => {
+    const cases: [string, string][] = [
+      ["a.ts", "typescript"],
+      ["a.tsx", "tsx"],
+      ["a.js", "javascript"],
+      ["a.py", "python"],
+      ["a.json", "json"],
+      ["a.yaml", "yaml"],
+      ["a.yml", "yaml"],
+      ["a.toml", "toml"],
+      ["a.sql", "sql"],
+      ["a.sh", "bash"],
+      ["a.log", "log"],
+      ["a.diff", "diff"],
+      ["A.TS", "typescript"],
+    ];
+    for (const [path, language] of cases) {
+      expect(codeLanguage(path)).toBe(language);
+    }
+  });
+
+  test("a file with nothing to highlight has no grammar", () => {
+    for (const path of ["notes.txt", "LICENSE", ".bashrc", "a.zzz", "noext"]) {
+      expect(codeLanguage(path)).toBeNull();
+    }
   });
 });
 
@@ -108,5 +228,23 @@ describe("isTextSample", () => {
 
   test("invalid utf-8 is binary", () => {
     expect(isTextSample(new Uint8Array([0xff, 0xfe, 0xfd]))).toBe(false);
+  });
+});
+
+describe("the table renderer", () => {
+  test("csv and tsv claim the table page, whatever their case", () => {
+    for (const path of ["a.csv", "b.tsv", "/x/y/Report.CSV", "C:\\work\\Data.TSV"]) {
+      expect(rendererFor(path)).toBe("csv");
+    }
+  });
+
+  test("a navigation of a csv hands it to the table renderer", () => {
+    const decision = decide({ type: "text/csv", navigation: true, path: "a.csv" });
+    expect(decision).toEqual({ inline: true, type: "text/plain; charset=utf-8", renderer: "csv" });
+  });
+
+  test("a non-navigation of a csv keeps its bytes", () => {
+    const decision = decide({ type: "text/csv", navigation: false, path: "a.csv" });
+    expect(decision.renderer).toBeUndefined();
   });
 });

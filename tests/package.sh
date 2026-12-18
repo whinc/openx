@@ -50,7 +50,7 @@ else
 fi
 
 tar -tzf "$tarball" >"$tmp/list"
-for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/page.ts package/src/render-policy.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele; do
+for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/page.ts package/src/render-policy.ts package/src/highlight.ts package/src/html.ts package/src/viewers.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/directory.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele package/assets/LICENSE.trees; do
   if grep -qx "$want_file" "$tmp/list"; then
     pass "tarball contains $want_file"
   else
@@ -93,7 +93,10 @@ npm_id=${npm_id%%/*}
 
 jar="$tmp/jar"
 body=$(req -L -c "$jar" -b "$jar" -H 'Sec-Fetch-Dest: document' "$npm_url")
-[ "$body" = "$want" ] && pass "the tarball install serves the file" || bad "the tarball install serves the file" "$body"
+printf '%s' "$body" | grep -q 'hello from the package' \
+  && pass "the tarball install serves the rendered page" || bad "the tarball install serves the rendered page" "$body"
+npm_raw=$(req -b "$jar" "$npm_path")
+[ "$npm_raw" = "$want" ] && pass "the tarball install serves the file bytes" || bad "the tarball install serves the file bytes" "$npm_raw"
 
 forbidden=$(req "$npm_path")
 case $forbidden in
@@ -152,7 +155,10 @@ bin_id=${bin_id%%/*}
 
 jar2="$tmp/jar2"
 bin_body=$(req -L -c "$jar2" -b "$jar2" -H 'Sec-Fetch-Dest: document' "$bin_url")
-[ "$bin_body" = "$want" ] && pass "the binary serves the same bytes" || bad "the binary serves the same bytes" "$bin_body"
+printf '%s' "$bin_body" | grep -q 'hello from the package' \
+  && pass "the binary serves the rendered page" || bad "the binary serves the rendered page" "$bin_body"
+bin_raw=$(req -b "$jar2" "$bin_path")
+[ "$bin_raw" = "$want" ] && pass "the binary serves the same bytes" || bad "the binary serves the same bytes" "$bin_raw"
 
 bin_forbidden=$(req "$bin_path")
 [ "$bin_forbidden" = "$forbidden" ] && pass "both channels answer 403 identically" || bad "both channels answer 403 identically" "$bin_forbidden"
@@ -171,7 +177,7 @@ cmp -s "$tmp/bin-pele.js" "$tmp/npm-pele.js" && pass "both channels serve identi
 bin_md_url=$(OPENX_RUNTIME_DIR="$tmp/rt-bin" "$tmp/openx-bin" --no-open --port "$port2" "$tmp/work/pack.md" 2>/dev/null | head -n 1)
 bin_md_path=$(printf '%s' "$bin_md_url" | cut -d'?' -f1)
 req -o "$tmp/bin-page.html" -b "$jar2" -H 'Sec-Fetch-Dest: document' "$bin_md_path"
-for marker in "script src=\"/__assets/$build/prism.js\"" "script src=\"/__assets/$build/pele.js\"" "Prism.manual = true" "language-js" "language-mermaid" "Mermaid render failed" "--pele-font:"; do
+for marker in "script src=\"/__assets/$build/pele.js\"" "token keyword" "language-js" "language-mermaid" "Mermaid render failed" "--pele-font:"; do
   if grep -qF -- "$marker" "$tmp/npm-page.html" && grep -qF -- "$marker" "$tmp/bin-page.html"; then
     pass "both channels carry $marker"
   else

@@ -1,15 +1,27 @@
 // Page-level concerns: the response headers every route shares, the policy of a
-// served HTML file, the single generated page shell and the two generated
-// pages built on it - a directory index and a rendered Markdown document.
+// served HTML file, the single generated page shell and the pages built on it -
+// a rendered Markdown document and (in viewers.ts) the code/text viewer. The
+// directory page itself is a React component in ui/directory.tsx.
 
-import { readdirSync, statSync } from "node:fs";
-import type { Dirent } from "node:fs";
-import { dirname, join, relative } from "node:path";
 import { assetUrl } from "./assets.ts";
-import { canonicalPath, encodePath } from "./shared.ts";
+import type { Theme } from "./config.ts";
+import { highlight } from "./highlight.ts";
+import { escapeHtml } from "./html.ts";
+import { getLanguage, t } from "./i18n.ts";
+import { textChunks, textLines } from "./stream.ts";
 
+export { escapeHtml } from "./html.ts";
+
+/**
+ * The policy of a served HTML file. A single-file report or dashboard often
+ * pulls its charting library from a CDN while it loads, so https: is an
+ * admitted script source; the price is that such a script runs with the entry's
+ * origin and can read every file it serves. object-src stays 'none' and both
+ * base-uri and form-action stay 'self'. Generated pages do not use this string
+ * — they carry pageCsp(), which allows no remote script.
+ */
 export const FILE_CSP =
-  "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'";
+  "script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 /**
  * The schemes a URL attribute may keep, one list per attribute. The page's own
@@ -49,8 +61,102 @@ export function safeUrl(attr: string, raw: string): string {
 const URL_ATTRIBUTE =
   /\b(href|src|action|formaction|poster|background|xlink:href)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
-export function sanitizeHtml(html: string): string {
-  return html.replace(
+/**
+ * Elements that execute code or embed another document. A page built here
+ * never needs one, and an output that carries one is not trusted markup: the
+ * whole element goes, body included. `<style>` belongs here too: a rule can
+ * hide the change banner or lay the document out over itself, and our own
+ * stylesheet is inlined by the shell, not carried by file content.
+ */
+const ACTIVE_ELEMENTS = ["script", "iframe", "object", "embed", "applet", "frame", "frameset", "style"];
+
+/**
+ * Elements that carry no body but act on the document: a `meta` refresh
+ * navigates the reader away and a `link` loads a stylesheet or prefetches a
+ * URL. Only the tag goes, because there is no body to take with it.
+ */
+const VOID_ELEMENTS = ["meta", "link"];
+
+function stripActive(html: string): string {
+  let out = html;
+  for (const tag of ACTIVE_ELEMENTS) {
+    // The pair first: a script's body is not markup and goes with its tags.
+    out = out.replace(new RegExp("<" + tag + "\\b[^>]*>[\\s\\S]*?<\\/" + tag + "\\s*>", "gi"), "");
+    // An unclosed one runs to the end: everything after it was its body.
+    out = out.replace(new RegExp("<" + tag + "\\b[\\s\\S]*$", "i"), "");
+    // Whatever is left is a stray close tag.
+    out = out.replace(new RegExp("<\\/?" + tag + "\\b[^>]*>", "gi"), "");
+  }
+  for (const tag of VOID_ELEMENTS) {
+    out = out.replace(new RegExp("<" + tag + "\\b[^>]*>", "gi"), "");
+  }
+  return out;
+}
+
+/** One tag: its name, the attribute text and an optional self-closing slash. */
+const TAG = /^<([a-zA-Z][^\s/>]*)([\s\S]*?)(\/?)>$/;
+
+/**
+ * An event handler attribute runs code on a DOM event. It only counts inside a
+ * tag: prose that happens to write `onerror=` around a word is a text node, and
+ * cutting the pattern out of the whole document ate the words beside it.
+ */
+function stripEventAttributes(tag: string): string {
+  const parsed = TAG.exec(tag);
+  if (parsed === null) return tag;
+  const [, name, body, selfClose] = parsed;
+  const kept: string[] = [];
+  // Another attribute's value may contain the name, so this walks the tag's
+  // attributes rather than searching the string for "on…=".
+  const attribute = /([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/g;
+  for (let match = attribute.exec(body!); match !== null; match = attribute.exec(body!)) {
+    if (!/^on/i.test(match[1]!)) kept.push(match[0]);
+  }
+  return "<" + name + (kept.length > 0 ? " " + kept.join(" ") : "") + (selfClose ? "/" : "") + ">";
+}
+
+/**
+ * Applies `map` to every tag and to nothing else. A tag ends at the first `>`
+ * outside a quoted value, the way a parser reads one; a `<` that cannot begin a
+ * tag — a stray comparison in a text node — is left where it is.
+ */
+function mapTags(html: string, map: (tag: string) => string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < html.length) {
+    const open = html.indexOf("<", cursor);
+    if (open === -1) break;
+    if (!/[a-z!/?]/i.test(html[open + 1] ?? "")) {
+      out += html.slice(cursor, open + 1);
+      cursor = open + 1;
+      continue;
+    }
+    let end = open + 1;
+    let quote = "";
+    for (; end < html.length; end++) {
+      const char = html[end]!;
+      if (quote !== "") {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    if (end >= html.length) break;
+    out += html.slice(cursor, open) + map(html.slice(open, end + 1));
+    cursor = end + 1;
+  }
+  return out + html.slice(cursor);
+}
+
+/**
+ * A tag's attributes with its event handlers gone and every URL rewritten. The
+ * URL filter runs per tag for the same reason the handler filter does: a text
+ * node that prints `href="…"` must survive as text.
+ */
+function safeAttributes(tag: string): string {
+  return stripEventAttributes(tag).replace(
     URL_ATTRIBUTE,
     (
       _match: string,
@@ -68,89 +174,621 @@ export function sanitizeHtml(html: string): string {
   );
 }
 
+export function sanitizeHtml(html: string): string {
+  return mapTags(stripActive(html), safeAttributes);
+}
+
+// DESIGN.md: Geist for everything, Geist Mono for code and identifiers. Both
+// are named, never fetched: a local file browser must read the same offline,
+// so a machine without them falls back to its own UI faces.
 const PAGE_FONT =
-  '-apple-system, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
-const PAGE_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  'Geist, "Geist Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+const PAGE_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 // One stylesheet for every generated page, inlined: a page must not fetch a
 // stylesheet, and style-src therefore allows only inline rules. The Markdown
-// rules are GitHub light (highlight.js github.css token values carried under
-// Prism class names); the directory rules only touch their own class names.
+// rules are GitHub light/dark tokens carried under Prism class names; the
+// directory rules only touch their own class names.
 const PAGE_CSS = `
 :root { color-scheme: light;
+  --bg: #fff; --surface: #fafafa; --surface-2: #f5f5f5; --hover: #eef1f4;
+  --text: #171717; --muted: #4d4d4d; --line: #eaeaea; --line-strong: #d4d4d4;
+  --selection: #eaeaea; --focus: #a3a3a3; --card: #fff;
+  --backdrop: rgba(23, 23, 23, .28);
+  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .45);
+  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .12);
+  --notice-bg: #fff8c5; --notice-line: #d4a72c; --notice-text: #4d3c05;
+  --notice-hover: #fffdf0; --notice-code: #ffffffb3;
+  --error-bg: #fff5f5; --error-line: #f0c0c4; --error-text: #a40e26;
+  --token-comment: #6a737d; --token-keyword: #b31d28; --token-function: #6f42c1;
+  --token-number: #005cc5; --token-string: #032f62; --token-builtin: #e36209; --token-tag: #22863a;
+  --pele-bg: #fff; --pele-fg: #1f1f1f; --pele-muted: #6e6e6e; --pele-line: #1f1f1f;
+  --pele-surface: #f3f3f3; --pele-surface-alt: #e6e6e6; --pele-border: #8a8a8a; --pele-accent: #5b7bd5;
   --pele-font: ${PAGE_FONT}; --pele-font-mono: ${PAGE_MONO}; }
+/* An explicit dark theme from config overrides the OS; auto follows it. */
+:root[data-theme="dark"] { color-scheme: dark;
+  --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
+  --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
+  --selection: #262626; --focus: #8a8a8a; --card: #111;
+  --backdrop: rgba(0, 0, 0, .6);
+  --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
+  --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
+  --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
+  --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
+  --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+  --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
+  --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
+  --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
+  --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark;
+    --bg: #000; --surface: #111; --surface-2: #1c1c1c; --hover: #1f1f1f;
+    --text: #ededed; --muted: #a1a1a1; --line: #2e2e2e; --line-strong: #444444;
+    --selection: #262626; --focus: #8a8a8a; --card: #111;
+    --backdrop: rgba(0, 0, 0, .6);
+    --shadow-sheet: 0 18px 40px -20px rgba(0, 0, 0, .8);
+    --shadow-banner: 0 1px 4px rgba(0, 0, 0, .4);
+    --notice-bg: #2b2307; --notice-line: #8a6d1d; --notice-text: #f0e2b6;
+    --notice-hover: #332a0b; --notice-code: rgba(255, 255, 255, .07);
+    --error-bg: #2a1416; --error-line: #6b2b31; --error-text: #ffb4b9;
+    --token-comment: #8b949e; --token-keyword: #ff7b72; --token-function: #d2a8ff;
+    --token-number: #79c0ff; --token-string: #a5d6ff; --token-builtin: #ffa657; --token-tag: #7ee787;
+    --pele-bg: #111; --pele-fg: #ededed; --pele-muted: #a1a1a1; --pele-line: #a1a1a1;
+    --pele-surface: #1c1c1c; --pele-surface-alt: #262626; --pele-border: #555555; --pele-accent: #8ab4ff; }
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: #fff; color: #24292e;
+body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.6 ${PAGE_FONT}; }
 main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
-h1, h2 { border-bottom: 1px solid #d1d9e0; padding-bottom: .3em; }
+/* hierarchy comes from type, not from a rule under every heading */
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 .6em; }
-a { color: #0969da; text-decoration: none; }
-a:hover { text-decoration: underline; }
+a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
 code, pre { font-family: ${PAGE_MONO}; }
-code { background: #f6f8fa; padding: .2em .4em; border-radius: 6px; font-size: 85%; }
-pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; padding: 16px; overflow: auto; }
+code { background: var(--surface); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+pre { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; overflow: auto; }
 pre code { background: none; padding: 0; font-size: 85%; }
 table { border-collapse: collapse; margin: 1em 0; }
-th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
-tr:nth-child(2n) { background: #f6f8fa; }
-blockquote { margin: 0 0 1em; padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
+th, td { border: 1px solid var(--line); padding: 6px 13px; }
+/* a heading over left-aligned cells reads as a misalignment, and the csv table
+   already aligns both to the start */
+th { text-align: left; }
+tr:nth-child(2n) { background: var(--surface); }
+blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--line); }
 img { max-width: 100%; }
-hr { border: 0; border-top: 1px solid #d1d9e0; margin: 24px 0; }
-/* GitHub light syntax tokens (highlight.js github.css values, Prism class names) */
-.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6a737d; }
-.token.punctuation { color: #24292e; }
-.token.keyword, .token.atrule, .token.important, .token.deleted { color: #d73a49; }
-.token.function, .token.class-name { color: #6f42c1; }
-.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: #005cc5; }
-.token.string, .token.char, .token.regex, .token.url { color: #032f62; }
-.token.builtin { color: #e36209; }
-.token.tag, .token.selector, .token.inserted { color: #22863a; }
+/* a wide table scrolls inside its own box instead of pressing on the pane's edge */
+section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
+  margin-inline: 0; overflow-x: auto; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+/* Prism class names, GitHub light tokens and their dark counterparts */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--token-comment); }
+.token.punctuation { color: var(--text); }
+/* keyword red: the stock #d73a49 was 4.3:1 on the code block grey, under AA */
+.token.keyword, .token.atrule, .token.property, .token.important, .token.deleted { color: var(--token-keyword); }
+.token.function, .token.class-name { color: var(--token-function); }
+.token.number, .token.boolean, .token.constant, .token.symbol, .token.attr-name, .token.operator, .token.variable { color: var(--token-number); }
+.token.string, .token.char, .token.regex, .token.url { color: var(--token-string); }
+.token.builtin { color: var(--token-builtin); }
+.token.tag, .token.selector, .token.inserted { color: var(--token-tag); }
 /* mermaid (pele) diagrams */
 .diagram { margin: 1em 0; }
-p.diagram-error { margin: 0 0 1em; color: #59636e; font: 85%/1.6 ${PAGE_MONO}; }
-/* a skill's frontmatter, rendered as a metadata card */
-header.frontmatter { margin: 0 0 32px; padding: 14px 18px; border: 1px solid #d1d9e0;
-  border-radius: 8px; background: #f6f8fa; }
-header.frontmatter .frontmatter-name { margin: 0 0 4px; font: 600 13px/1.4 ${PAGE_MONO}; color: #59636e; }
-header.frontmatter h1 { margin: 0 0 6px; padding: 0; border: 0; font-size: 26px; }
-header.frontmatter .frontmatter-description { margin: 0; font-size: 14px; line-height: 1.6;
-  color: #59636e; white-space: pre-wrap; }
-header.frontmatter dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px;
-  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid #d1d9e0; font-size: 13px; }
-header.frontmatter dt { color: #59636e; }
-header.frontmatter dd { margin: 0; font-family: ${PAGE_MONO}; white-space: pre-wrap; word-break: break-word; }
+p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MONO}; }
 /* landing page: the reason comes first, the guidance after */
-.notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid #d4a72c;
-  border-left: 4px solid #d4a72c; border-radius: 8px; background: #fff8c5; }
+.notice { margin: 0 0 28px; padding: 14px 18px; border: 1px solid var(--notice-line);
+  border-left: 4px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
 .notice p { margin: 0; }
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
-.notice code { background: #ffffffb3; word-break: break-all; }
-/* directory index */
-main > h1.path { margin: 0 0 16px; border: 0; padding: 0;
-  font: 600 14px/1.4 ${PAGE_MONO}; word-break: break-all; }
-pre.listing { font: 13px/1.5 ${PAGE_MONO}; white-space: pre; }
-pre.listing a { color: #24292e; text-decoration: none; }
-pre.listing a.dir { color: #0969da; font-weight: 600; }
-pre.listing a:hover { text-decoration: underline; }
-pre.listing .hid { opacity: .55; }
-p.empty { color: #59636e; }
+.notice code { background: var(--notice-code); word-break: break-all; }
+/* directory page: the tree on the left, the selected file on the right */
+/* The document scrolls, not the pane: PageDown, Home and End work wherever the
+   reader's focus is, and the scrollbar is the one the browser draws. The tree
+   is pinned beside it. */
+body.split { min-height: 100dvh; display: flex; flex-direction: column; }
+body.split main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; }
+div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
+aside.tree { display: flex; flex-direction: column; min-height: 0; background: var(--surface);
+  border-right: 1px solid var(--line); position: sticky; top: 0; height: 100dvh; }
+/* The panel is everything but the handle; on a phone the handle folds it away
+   so the file can have the screen, and the bar still says whose tree it is. */
+/* the shelf is a React island inside a grid slot: the wrapper and ui-sdk's
+   collapsible are layout-transparent, so the handle and panel stay the two
+   flex children the rules below were written for */
+#tree-aside-root, aside.tree [data-slot="collapsible"] { display: contents; }
+aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+aside.tree .tree-panel[hidden] { display: none; }
+aside.tree .tree-handle { display: none; align-items: baseline; gap: 8px; width: 100%;
+  padding: 10px 12px; border: 0; background: none; color: var(--text); cursor: pointer;
+  text-align: left; font: 12px/1.6 ${PAGE_MONO}; }
+aside.tree .tree-handle:hover { background: var(--hover); }
+aside.tree .tree-handle .handle-icon { color: var(--text); font-weight: 600; }
+aside.tree .tree-handle .handle-label { font-weight: 600; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+aside.tree .tree-handle .handle-hint { margin-left: auto; padding-left: 8px;
+  color: var(--muted); font-weight: 400; white-space: nowrap; }
+nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
+  padding: 10px 12px; border-bottom: 1px solid var(--line);
+  font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
+/* the fold control rides at the end of the trail, and only a folded-capable
+   (narrow) header ever shows it */
+nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
+  border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+nav.crumbs .fold:hover, nav.crumbs .help:hover { color: var(--text); }
+/* the help sheet: every shortcut in one place, at any width */
+nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
+  color: var(--muted); cursor: pointer; font: inherit; }
+/* ui-sdk's Dialog ships no styles: the backdrop and the sheet are placed here */
+[data-slot="dialog-backdrop"], [data-slot="alert-dialog-backdrop"] {
+  position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
+[data-slot="dialog-content"].help-sheet,
+[data-slot="dialog-content"].move-dialog,
+[data-slot="dialog-content"].info-dialog,
+[data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
+  transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px;
+  background: var(--card); color: var(--text); font: 13px/1.6 ${PAGE_FONT};
+  box-shadow: var(--shadow-sheet); }
+[data-slot="dialog-content"].help-sheet:focus,
+[data-slot="dialog-content"].move-dialog:focus,
+[data-slot="dialog-content"].info-dialog:focus,
+[data-slot="alert-dialog-content"].confirm-dialog:focus { outline: none; }
+[data-slot="dialog-content"].info-dialog { width: min(480px, calc(100vw - 32px)); }
+.info-dialog [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
+.info-dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px;
+  margin: 0 0 16px; }
+.info-dialog dt { font: 600 12px/1.6 ${PAGE_MONO}; }
+.info-dialog dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.info-dialog .info-actions { margin: 0; text-align: right; }
+.info-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--text); cursor: pointer; }
+.confirm-dialog [data-slot="alert-dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
+.confirm-dialog [data-slot="alert-dialog-description"] { margin: 0 0 16px; color: var(--muted); }
+.confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
+.confirm-dialog button,
+.move-dialog button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--text); cursor: pointer; }
+.confirm-dialog button[data-variant="solid"],
+.move-dialog button[data-variant="solid"] { background: var(--text); border-color: var(--text); color: var(--card); }
+.move-form { display: flex; flex-direction: column; gap: 12px; }
+.move-form [data-slot="dialog-title"] { margin: 0 0 8px; padding: 0; border: 0; font-size: 15px; }
+.move-form [data-slot="dialog-description"] { margin: 0; color: var(--muted); }
+.move-form [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 500; }
+.move-form [data-slot="field-description"] { margin: 4px 0 0; color: var(--muted); }
+.move-form [data-slot="field-error"] { margin: 4px 0 0; color: var(--error-text); }
+.move-form input { width: 100%; font: inherit; padding: 8px 12px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: var(--bg); color: var(--text); }
+.move-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.move-suggestions { list-style: none; margin: 0; padding: 0; max-height: 156px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 6px; }
+.move-suggestions li { margin: 0; }
+.move-suggestions button { display: block; width: 100%; border: 0; border-radius: 0; background: none;
+  color: var(--text); text-align: left; font: 12px/1.5 ${PAGE_MONO}; padding: 4px 12px; }
+.move-suggestions button:hover, .move-suggestions button:focus-visible { background: var(--hover); outline: none; }
+.move-empty { margin: 0; color: var(--muted); font: 12px/1.5 ${PAGE_FONT}; }
+.move-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
+.move-dialog button:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .move-dialog button, .move-form input { min-height: 44px; } }
+.help-sheet [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
+.help-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0 0 12px; }
+.help-sheet dt { font: 600 12px/1.6 ${PAGE_MONO}; }
+.help-sheet dd { margin: 0; color: var(--muted); }
+.help-sheet p { margin: 0 0 14px; color: var(--muted); }
+.help-sheet .touch-only { display: none; }
+/* a phone has no keyboard, so the sheet tells it what a thumb can do */
+@media (pointer: coarse), (max-width: 900px) {
+  .help-sheet .keys-only { display: none; }
+  .help-sheet .touch-only { display: block; }
+}
+.help-sheet .help-actions { margin: 0; text-align: right; }
+.help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); cursor: pointer; }
+nav.crumbs a { color: var(--text); }
+/* the prompt's trailing space is trimmed inside a flex item */
+nav.crumbs .prompt { margin-right: 5px; }
+/* crumbs are 14px of text in a flex row: padding is the only thing that gives
+   a mouse a box worth clicking */
+nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
+nav.crumbs .here { color: var(--muted); }
+nav.crumbs .prompt { color: var(--text); font-weight: 600; }
+/* writable pages: creation buttons above the tree and a status line for errors */
+aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+  flex: none; }
+aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 4px 12px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
+  cursor: pointer; }
+aside.tree .tree-actions button:hover { background: var(--hover); border-color: var(--line-strong); }
+aside.tree .tree-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (pointer: coarse) { aside.tree .tree-actions button { min-height: 44px; } }
+aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--error-text);
+  background: var(--error-bg); border-bottom: 1px solid var(--error-line);
+  font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-write-status[data-state="busy"] { color: var(--muted); background: var(--surface);
+  border-bottom-color: var(--line); }
+aside.tree p.tree-write-status[hidden] { display: none; }
+/* editable file pane: header Edit button, ineligible note and native textarea */
+section.pane header.pane-head button.edit { font: inherit; padding: 4px 0;
+  border: 0; background: none; color: var(--text); cursor: pointer; }
+section.pane header.pane-head button.edit:hover { text-decoration: underline; }
+section.pane header.pane-head button.edit:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+section.pane p.pane-edit-note { margin: -4px 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+section.pane p.pane-edit-note[hidden] { display: none; }
+section.pane.pane-editor-open > :not(header.pane-head):not(.pane-editor) { display: none !important; }
+section.pane div.pane-editor { display: flex; flex-direction: column; gap: 12px; }
+section.pane .editor-bar { display: flex; align-items: center; gap: 8px; }
+section.pane .editor-state { margin-right: auto; color: var(--muted); font-size: 13px; }
+section.pane .editor-bar button, section.pane .editor-conflict button {
+  font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+section.pane .editor-bar button:hover, section.pane .editor-conflict button:hover { background: var(--hover); }
+section.pane .editor-save { background: var(--text) !important; border-color: var(--text) !important; color: var(--card) !important; }
+section.pane .editor-notice { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+section.pane .editor-notice[data-kind="error"] { color: var(--error-text); }
+section.pane .editor-notice[hidden], section.pane .editor-conflict[hidden] { display: none; }
+section.pane .editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 12px; border: 1px solid var(--notice-line); border-radius: 8px;
+  background: var(--notice-bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+section.pane .editor-conflict span { margin-right: auto; }
+section.pane textarea.editor-text { width: 100%; min-height: min(60vh, 640px); padding: 12px 16px;
+  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface);
+  color: var(--text); font: 13px/1.55 ${PAGE_MONO}; tab-size: 2; resize: vertical; }
+section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* the ui-sdk menu used by row and blank-area actions */
+[data-slot="menu-content"].tree-menu-content { position: fixed; z-index: 30; display: flex; flex-direction: column;
+  min-width: 160px; margin: 0; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--card); box-shadow: var(--shadow-sheet); color: var(--text);
+  font: 13px/1.4 ${PAGE_FONT}; }
+.tree-menu-content [data-slot="menu-item"] { display: block; width: 100%; padding: 8px 12px; border: 0;
+  border-radius: 6px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.tree-menu-content [data-slot="menu-item"][data-highlighted] { background: var(--hover); outline: none; }
+.tree-menu-content [data-slot="menu-item"][data-destructive] { color: var(--error-text); }
+.tree-menu-content [data-slot="menu-separator"] { height: 1px; margin: 4px 0; background: var(--line); }
+aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
+  color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
+/* finding nothing is not a warning: yellow is kept for what the disk did */
+aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: var(--muted);
+  border-bottom: 1px solid var(--line); background: var(--hover);
+  font: 12px/1.5 ${PAGE_FONT}; }
+/* still looking: the same line, without the alarm a dead end would earn */
+aside.tree p.tree-nomatch[data-pending] { background: var(--surface); }
+aside.tree p.tree-nomatch[hidden] { display: none; }
+/* a failed request is a state the reader can recover from, not a dead end */
+aside.tree p.tree-retry { margin: 0; padding: 8px 12px; display: flex; gap: 8px; align-items: center;
+  justify-content: space-between; color: var(--notice-text); background: var(--notice-bg);
+  border-bottom: 1px solid var(--line); font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-retry[hidden] { display: none; }
+aside.tree p.tree-nomatch, aside.tree p.tree-retry { flex-wrap: wrap; }
+aside.tree p.tree-nomatch button, aside.tree p.tree-retry button {
+  font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line); border-radius: 6px;
+  background: var(--bg); color: var(--text); cursor: pointer; }
+aside.tree p.tree-nomatch button[hidden] { display: none; }
+/* nothing to list: the filter keeps its place and the list stops filling the column */
+.tree-host[data-nomatches] { flex: none; }
+aside.tree .tree-fallback { padding: 8px 12px; font: 12px/1.6 ${PAGE_MONO}; }
+aside.tree .tree-fallback p { margin: 0 0 6px; color: var(--muted); }
+aside.tree .tree-fallback ul { margin: 0; padding-left: 16px; word-break: break-all; }
+aside.tree .tree-fallback a { color: var(--text); }
+/* the tree's stylesheet follows the page's color-scheme, so the host inherits it;
+   the selected row stays a quiet neutral fill far enough from hover to be obvious */
+/* A row cut in half by the column's edge reads as a rendering fault, not as
+   "more below": the last 14px of the scroll box fade out instead. */
+.tree-host { display: flex; flex: 1; min-height: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
+.tree-host file-tree-container { flex: 1; min-height: 0;
+  /* the tree's own stylesheet uses light-dark(), which reads the host's
+     color-scheme; inherit so the configured page theme pins it too */
+  color-scheme: inherit;
+  /* the selected row is a quiet neutral fill, not a black box: the focus ring
+     is only for a row the reader has moved onto without choosing it (1px grey),
+     and an open file never wears a second outline around its selection */
+  --trees-bg: var(--surface); --trees-fg: var(--text); --trees-fg-muted: var(--muted);
+  --trees-input-bg: var(--bg); --trees-border-color: var(--line);
+  --trees-selected-bg: var(--selection); --trees-selected-fg: var(--text);
+  --trees-bg-muted: var(--surface-2); --trees-focus-ring-color-override: var(--focus);
+  --trees-selected-focused-border-color-override: transparent;
+  --trees-focus-ring-width-override: 1px; --trees-focus-ring-offset-override: -1px;
+  --trees-scrollbar-thumb: var(--line-strong); }
+/* No top padding: it would become the sticky header's ceiling (a scrollport's
+   sticky offset starts inside its padding), leaving a band of scrolling text
+   above the header. The header carries the top space itself. */
+section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
+/* One hard left margin: every block in the pane starts at the same x, so the
+   document has a single edge to read down. Blocks that hold layout - code, a
+   table, a picture - run wider than prose, which stops at 38rem (about 78
+   characters) because a line past that is hard to track back to. Only the
+   right edge is ragged, and that is what a column looks like. */
+section.pane > * { max-width: 56rem; margin-inline: 0 auto; }
+section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr) {
+  max-width: 38rem; }
+/* the header's own padding already holds the space under it */
+section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
+section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+/* the opening screen sits on the same left edge as the documents it leads to;
+   centring it in a wide empty pane pulled the eye off the tree */
+section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
+  align-items: flex-start; padding-top: 20px; }
+section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
+section.pane div.pane-empty p { margin: 0; font-size: 15px; }
+section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+/* the only way out of an empty filter: a plain link is 15px tall */
+section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
+/* the opening screen lists this level like ls -l: name, type, size, modified */
+section.pane table.listing { margin: 16px 0 0; width: 100%; max-width: 56rem;
+  border-collapse: collapse; font: 14px/1.4 ${PAGE_FONT}; }
+section.pane table.listing th, section.pane table.listing td
+  { border: 0; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0;
+    text-align: left; vertical-align: baseline; }
+section.pane table.listing th { color: var(--muted); font: 500 12px/1.5 ${PAGE_FONT};
+  border-bottom: 1px solid var(--line-strong); }
+section.pane table.listing tr, section.pane table.listing tr:nth-child(2n) { background: none; }
+section.pane table.listing td.name { overflow-wrap: anywhere; min-width: 0; }
+section.pane table.listing td.name a { font-weight: 500; text-decoration: none; }
+section.pane table.listing td.name a:hover { text-decoration: underline; }
+section.pane table.listing td.name .folder { font-weight: 500; }
+section.pane table.listing td.type, section.pane table.listing td.size,
+section.pane table.listing td.modified { color: var(--muted); font: 12px/1.5 ${PAGE_MONO};
+  white-space: nowrap; font-variant-numeric: tabular-nums; }
+section.pane table.listing th.size, section.pane table.listing td.size { text-align: right; }
+@media (max-width: 640px) {
+  section.pane table.listing { font-size: 13px; }
+  section.pane table.listing th:nth-child(2), section.pane table.listing td.type { display: none; }
+  section.pane table.listing th, section.pane table.listing td { padding-right: 6px; }
+}
+/* keys are for keyboards: the same sentence in two voices, one shown */
+section.pane .touch { display: none; }
+@media (max-width: 900px) {
+  section.pane .keys { display: none; }
+  section.pane .touch { display: inline; }
+}
+/* a ?file= value this directory cannot show: say so instead of an empty pane */
+section.pane div.pane-notice { max-width: 560px; margin: 24px 0 0; padding: 14px 18px;
+  border: 1px solid var(--notice-line); border-radius: 8px; background: var(--notice-bg); }
+section.pane div.pane-notice p { margin: 0; font-size: 15px; }
+section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: var(--notice-text); }
+section.pane.frame { display: flex; flex-direction: column; padding: 0; height: 100dvh; }
+section.pane.frame > * { max-width: none; }
+section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
+/* A frame keeps the full width for the document itself, but its header stays on
+   the same column as every other page: switching to a pdf must not shift the
+   file name 120px to the left. */
+/* the document inside keeps the whole width, the rule under the header spans it
+   too, and only the heading text sits on the column */
+section.pane.frame { border-bottom: 1px solid var(--line); }
+section.pane.frame header.pane-head { margin: 0; max-width: none;
+  padding: 20px clamp(16px, 3vw, 28px) 12px; }
+/* margin auto, not 0: the block's centring must apply here too, or pictures and
+   players sit 100px left of every heading on a wide screen */
+section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
+  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; }
+section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
+/* A player is an artifact like a picture, so it gets the same stage: a bordered
+   card on the column's left edge, sized to what it holds. Media is inline by
+   default, which is why it used to sit 100px off the page's axis. */
+section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface); }
+/* a sound is a player, not a stage: the card stops at the player's width
+   instead of stretching across the column (fit-content collapses, because the
+   player inside asks for 100% of it) */
+section.pane figure.pane-audio { width: min(30rem, 100%); }
+section.pane figure.pane-media video { display: block; width: 100%; }
+/* a tone is five seconds long; stretching its player across the column says
+   "something is missing" */
+section.pane figure.pane-media audio { display: block; width: 100%; max-width: 30rem; }
+section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
+  justify-content: space-between; flex-wrap: wrap;
+  max-width: none; margin: 0 0 18px;
+  font: 400 13px/1.5 ${PAGE_FONT}; word-break: break-word; }
+/* the file is the loudest thing in this row: the actions are quiet text */
+section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
+/* The path is context above the filename, set in the mono face a path belongs to. */
+section.pane .pane-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+section.pane .pane-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+section.pane .pane-dir { color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; overflow-wrap: anywhere; min-width: 0; }
+section.pane .pane-path-actions { display: inline-flex; flex: none; gap: 8px; align-items: baseline;
+  font: 400 12px/1.5 ${PAGE_FONT}; white-space: nowrap; }
+section.pane .pane-path button { font: inherit; padding: 4px 0; border: 0; background: none;
+  color: var(--muted); cursor: pointer; }
+section.pane .pane-path button:hover { color: var(--text); text-decoration: underline; }
+section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px;
+  white-space: nowrap; }
+/* a document's h1 sits inside the 38rem prose column while its tables use the
+   56rem one: an underline under the h1 alone reads as a line that stopped
+   halfway across the page, so the heading keeps only its weight. Scoped to the
+   document body, so a pane's own headings keep whatever rule they are given. */
+section.pane > div:not(.pane-empty):not(.pane-notice) > h1 { border-bottom: 0; padding-bottom: 0; }
+/* The filename and its meta moved into the View info dialog; the heading stays
+   in the document for the pane's accessible name without taking a row. */
+section.pane .pane-heading { position: absolute; width: 1px; height: 1px; padding: 0;
+  margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+section.pane .pane-title { margin: 0; padding: 0; border: 0;
+  font: 450 24px/32px ${PAGE_FONT}; letter-spacing: -0.04em; color: var(--text);
+  word-break: normal; overflow-wrap: anywhere; }
+/* the document's own first heading stepped down from h1: keep it below the title */
+section.pane > div > h2 { font-size: 20px; line-height: 1.3; }
+section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
+section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
+  flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
+/* the tools are text, but a mouse still needs a box it can hit: a link's
+   line box is 18px, so the padding carries it to 24 */
+section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
+  border: 0; background: none; color: var(--text); cursor: pointer; }
+section.pane header.pane-head .pane-tools a { padding-block: 4px; }
+/* the shelf's own help button folds with the shelf; this one is for a phone */
+section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
+  color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
+@media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
+section.pane header.pane-head button.copy:hover { text-decoration: underline; }
+/* 900, not 720: below that a fixed 280px column leaves the document under 400px
+   and the file header wraps into two rows, so the shelf is the better layout
+   earlier than the phone breakpoint. */
+@media (max-width: 900px) {
+  /* The tree becomes a shelf above the file. The shelf folds to its bar while a
+     file is open (the script does it before the first paint), so the file gets
+     the screen and one tap brings the tree back. */
+  div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  aside.tree { border-right: 0; border-bottom: 1px solid var(--line); position: static; }
+  section.pane.frame { height: auto; }
+  section.pane.frame iframe.pane-frame { min-height: 70vh; }
+  /* the pane keeps its own horizontal padding at 0 for the frame, so the header
+     takes the inset instead of sitting flush with the screen edge */
+  section.pane.frame header.pane-head { padding-inline: 16px; }
+  aside.tree p.tree-note { display: none; }
+  /* the folded bar above names the file; repeating it as an h1 44px lower costs
+     a row of screen for nothing. It stays in the document, so the pane keeps
+     its accessible name. */
+  /* the bar already says which folder this is; the headline repeated it 28px
+     lower and pushed the first sentence down */
+  body.split section.pane div.pane-empty h1 {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
+  body.split:has(aside.tree[data-collapsed]) section.pane header.pane-head .pane-title {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
+  /* the shelf scrolls inside a 44vh box, and a Mac's scrollbar is invisible:
+     the fade at the cut edge is what says the list goes on */
+  aside.tree:not([data-collapsed]) .tree-host { mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
+  aside.tree .tree-handle { display: flex; }
+  /* While the shelf is open the crumbs row is the bar, so the handle steps
+     aside rather than repeating the folder's name above it. */
+  aside.tree:not([data-collapsed]) .tree-handle { display: none; }
+  aside.tree:not([data-collapsed]) nav.crumbs .fold { display: inline; }
+  /* Open, the shelf is still only a screenful and scrolls inside; folded, it is
+     the one bar. */
+  aside.tree { height: 44vh; }
+  /* folded, the bar stays: it is the only way back to the tree while reading,
+     and it names the file the reader is in. */
+  aside.tree[data-collapsed] { height: auto; position: sticky; top: 0; z-index: 3; }
+  aside.tree[data-collapsed] .tree-panel { display: none; }
+  /* a 60vh stage on a phone is mostly empty box; the picture sets its own size */
+  section.pane figure.pane-image { min-height: 0; }
+  section.pane { padding: 0 16px 48px; }
+  section.pane header.pane-head { margin-bottom: 14px; padding-top: 18px; }
+  /* the shelf already took half the screen: the opening block starts right under
+     it instead of centring itself out of sight */
+  section.pane div.pane-empty { min-height: 0; padding-block: 28px 0; justify-content: flex-start; }
+}
+/* A thumb is not a mouse: the controls a phone shows get targets a thumb can
+   hit without changing what they look like. Every control is at least 44px in
+   both directions; inline prose links keep their line box. */
+@media (pointer: coarse), (max-width: 900px) {
+  section.pane header.pane-head button.copy,
+  section.pane header.pane-head button.edit,
+  section.pane header.pane-head .pane-tools a,
+  section.pane header.pane-head .help-inline,
+  nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
+  aside.tree .tree-handle,
+  section.pane .pane-dir,
+  section.pane .pane-path button,
+  section.pane table.listing td.name a,
+  section.pane table.listing td.name .folder,
+  section.pane div.pane-empty p.hint a,
+  section.pane div.pane-notice p.hint a,
+  aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
+  .help-sheet button,
+  .info-dialog button {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; min-width: 44px;
+  }
+  section.pane header.pane-head button.copy,
+  section.pane header.pane-head button.edit { padding: 0 12px; }
+  section.pane header.pane-head .pane-tools a { padding: 0 6px; }
+  section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
+  section.pane header.pane-head .help-inline { padding: 0 12px; }
+  nav.crumbs .fold, nav.crumbs .help { padding: 0 12px; }
+  aside.tree .tree-handle { padding: 0 12px; }
+  section.pane table.listing td { padding-block: 0; }
+  aside.tree p.tree-nomatch button, aside.tree p.tree-retry button { padding: 0 12px; }
+  section.pane details > summary { min-height: 44px; display: flex; align-items: center; }
+}
+p.empty { color: var(--muted); }
+/* code and text viewer: two pre columns, both never wrapping, so a number
+   stays beside its line however far the code scrolls */
+div.code { display: grid; grid-template-columns: max-content max-content;
+  align-items: start; overflow: auto; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface); }
+div.code pre { margin: 0; border: 0; border-radius: 0; background: none; overflow: visible;
+  padding: 12px 0; font: 13px/1.5 ${PAGE_MONO}; white-space: pre; tab-size: 4; }
+div.code pre.gutter { position: sticky; left: 0; z-index: 1; order: -1; padding: 12px 10px 12px 14px;
+  text-align: right; color: var(--token-comment); background: var(--surface); border-right: 1px solid var(--line);
+  user-select: none; }
+div.code pre.source { padding: 12px 16px 12px 14px; }
+div.code code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+/* a csv table: the head sticks while the rows scroll, and a wide or long cell
+   scrolls inside the table instead of pushing the page sideways */
+div.table { margin: 1em 0; max-height: 80vh; overflow: auto; }
+div.table table { margin: 0; }
+div.table th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; }
+div.table td { max-width: 42em; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+p.note { color: var(--muted); font-size: 14px; }
+/* "This file is empty" is a state, not a sentence that failed to render: a
+   dashed placeholder says the emptiness is the answer. */
+section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 14px; }
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
-  padding: 8px 14px; background: #fff8c5; border-bottom: 1px solid #d4a72c;
-  color: #24292e; font: 13px/1.4 ${PAGE_FONT}; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
+  color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
-#openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid #d4a72c;
-  border-radius: 6px; background: #fff; color: #24292e; cursor: pointer; }
-#openx-banner button:hover { background: #fffdf0; }
+/* On the split page the banner is a row of the layout, above the tree and the
+   pane, so it can never cover the sticky file header and it shows for a pdf
+   like it does for anything else. */
+body.split #openx-banner { position: static; z-index: auto; flex: none;
+  border: 0; border-bottom: 1px solid var(--notice-line); border-radius: 0; box-shadow: none; }
+/* The file's name travels with the reader: a long document scrolled halfway
+   still says which file it is. The hairline is what the content sliding under
+   it needs; a shadow there reads as a smudge across the page. */
+/* The file name sits on the column's left margin, over the paragraph it names. */
+body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
+  padding: 22px 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+@media (max-width: 900px) {
+  /* With the shelf above it, a sticky header either collides with the folded
+     bar or eats a tenth of a phone screen for one line: the bar carries the
+     file's name, and the header scrolls away with the document. */
+  body.split section.pane:not(.frame) > header.pane-head { position: static; }
+  section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
+}
+#openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
+  border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+#openx-banner button:hover { background: var(--notice-hover); }
+/* svg wrapper: the file is referenced as an image, so it is centred and fits
+   the viewport instead of scrolling the page */
+figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
+  padding: 24px; min-height: 60vh; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; }
+figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
+p.svg-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+/* notebook: one block per cell, its outputs framed so a long one stays bounded.
+   The cell classes are prefixed so they cannot collide with the code viewer. */
+div.cell { margin: 0 0 20px; }
+/* One cell is one box: the code it ran on top, what it printed below, under a
+   hairline. Two identical boxes made a result look like another cell. */
+div.cell.cell-code { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+div.cell.cell-code pre.source { margin: 0; border: 0; border-radius: 0; background: var(--surface); }
+div.cell pre.output { margin: 0; padding: 6px 14px; border: 0; border-top: 1px solid var(--line);
+  border-radius: 0; background: var(--bg); }
+div.cell details { border-top: 1px solid var(--line); padding: 6px 14px; background: var(--bg);
+  max-width: none; }
+div.cell details > summary { cursor: pointer; }
+div.cell pre.output.stream.stderr, div.cell pre.output.error { color: var(--error-text); }
+div.cell pre.output.error { background: var(--error-bg); border-color: var(--error-line); }
+div.cell div.output.html { margin: 8px 0 0; padding: 0 12px; border: 1px solid var(--line);
+  border-radius: 6px; overflow: auto; }
+div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid var(--line);
+  border-radius: 6px; }
+div.cell details.fold { margin: 8px 0 0; }
+div.cell details.fold > summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+div.cell details.fold > summary:hover { color: var(--text); }
 `;
 
 export interface PageCspOptions {
   nonce: string;
   /** Markdown documents may reference remote images, so diagram icons load. */
   images?: boolean;
+  /** The directory page frames a pdf or a served html from its own origin. */
+  frame?: boolean;
 }
 
 /**
@@ -159,11 +797,12 @@ export interface PageCspOptions {
  * embedded assets of ticket 07 and the nonce for the inline boot, and
  * connect-src 'self' is the change stream of ticket 08.
  */
-export function pageCsp({ nonce, images = false }: PageCspOptions): string {
+export function pageCsp({ nonce, images = false, frame = false }: PageCspOptions): string {
   return [
     "default-src 'none'",
     "img-src 'self' data:" + (images ? " https: http:" : ""),
     "media-src 'self' data:",
+    ...(frame ? ["frame-src 'self'"] : []),
     "style-src 'unsafe-inline'",
     `script-src 'self' 'nonce-${nonce}'`,
     "connect-src 'self'",
@@ -172,14 +811,6 @@ export function pageCsp({ nonce, images = false }: PageCspOptions): string {
   ].join("; ");
 }
 
-export function escapeHtml(value: string): string {
-  return String(value).replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
-  );
-}
-
-
 export interface StreamScriptInput {
   /** The entry the page belongs to. */
   id: string;
@@ -187,6 +818,8 @@ export interface StreamScriptInput {
   path: string;
   /** A directory index hears everything under `path`; a document only its subtree and ancestors. */
   index: boolean;
+  /** Writable pages may suppress the watcher echo of their own mutations. */
+  writable?: boolean;
 }
 
 /**
@@ -195,10 +828,64 @@ export interface StreamScriptInput {
  * hidden, a probe that separates expired / gone / unreachable, and a 5 s poll
  * fallback when the daemon already holds its four streams.
  */
-export function streamScript({ id, path, index }: StreamScriptInput): string {
-  return CLIENT_CODE.replace("__ID__", JSON.stringify(id))
-    .replace("__DOC__", JSON.stringify(path))
-    .replace("__INDEX__", index ? "true" : "false");
+const OWN_CHANGE_CHECK = `    var own = window.__openxOwnChanges;
+    var ownDeadline = null;
+    if (own && Object.prototype.hasOwnProperty.call(own, payload.path)) {
+      ownDeadline = own[payload.path];
+      delete own[payload.path];
+    }
+    try {
+      var ownRaw = sessionStorage.getItem("openx-own-changes");
+      if (ownRaw) {
+        var ownStored = JSON.parse(ownRaw);
+        if (ownStored && Object.prototype.hasOwnProperty.call(ownStored, payload.path)) {
+          if (ownDeadline === null) ownDeadline = ownStored[payload.path];
+          delete ownStored[payload.path];
+          sessionStorage.setItem("openx-own-changes", JSON.stringify(ownStored));
+        }
+      }
+    } catch (error) {}
+    var suppressed = typeof ownDeadline === "number" && ownDeadline > Date.now();
+    if (!suppressed && own) {
+      var cut = payload.path.lastIndexOf("/");
+      while (cut > 0) {
+        var until = own[payload.path.slice(0, cut + 1)];
+        if (typeof until === "number" && until > Date.now()) {
+          suppressed = true;
+          break;
+        }
+        cut = payload.path.lastIndexOf("/", cut - 1);
+      }
+    }
+    if (suppressed) return;
+    var editor = window.__openxEditor;
+    if (editor && editor.path === payload.path) {
+      if (typeof editor.onExternalChange === "function") editor.onExternalChange(payload.path);
+      return;
+    }`;
+
+function fillScript(source: string, values: Record<string, string>): string {
+  let out = source;
+  for (const [marker, value] of Object.entries(values)) out = out.replaceAll(marker, () => value);
+  return out;
+}
+
+export function streamScript({ id, path, index, writable = false }: StreamScriptInput): string {
+  return fillScript(CLIENT_CODE, {
+    __ID__: JSON.stringify(id),
+    __DOC__: JSON.stringify(path),
+    __INDEX__: index ? "true" : "false",
+    __OWN_CHECK__: writable ? OWN_CHANGE_CHECK : "",
+    __T_RELOAD__: JSON.stringify(t("stream.reload")),
+    __T_DISMISS__: JSON.stringify(t("stream.dismiss")),
+    __T_CHANGED_FILE__: JSON.stringify(t("stream.changedFile")),
+    __T_FILE_CHANGED__: JSON.stringify(t("stream.fileChanged")),
+    __T_FILE_CHANGED_SHORT__: JSON.stringify(t("stream.fileChangedShort")),
+    __T_ENTRY_CLOSED__: JSON.stringify(t("stream.entryClosed")),
+    __T_URL_EXPIRED__: JSON.stringify(t("stream.urlExpired")),
+    __T_NO_LONGER_SERVED__: JSON.stringify(t("stream.noLongerServed")),
+    __T_SERVER_STOPPED__: JSON.stringify(t("stream.serverStopped")),
+  });
 }
 
 const CLIENT_CODE = String.raw`(function () {
@@ -227,30 +914,54 @@ const CLIENT_CODE = String.raw`(function () {
     bar.setAttribute("role", "status");
     bar.setAttribute("aria-live", "polite");
     message = make("span", "");
-    reload = make("button", "Reload");
+    reload = make("button", __T_RELOAD__);
     reload.type = "button";
     reload.addEventListener("click", function () {
       try {
         sessionStorage.setItem("openx-scroll:" + location.pathname, String(window.scrollY));
+        // A directory page scrolls its pane, not the document.
+        var pane = document.querySelector("section.pane");
+        if (pane) sessionStorage.setItem("openx-pane:" + location.pathname + location.search, String(pane.scrollTop));
       } catch (error) {}
       location.reload();
     });
-    var dismiss = make("button", "Dismiss");
+    var dismiss = make("button", __T_DISMISS__);
     dismiss.type = "button";
-    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.setAttribute("aria-label", __T_DISMISS__);
     dismiss.addEventListener("click", function () {
       bar.classList.remove("show");
     });
     bar.appendChild(message);
     bar.appendChild(reload);
     bar.appendChild(dismiss);
-    document.body.insertBefore(bar, document.body.firstChild);
+    // The directory page puts the banner above the split, as a row of its own:
+    // there it cannot cover the sticky file header and it pushes nothing.
+    var landing = document.querySelector("section.pane") || document.body;
+    if (document.body.classList.contains("split")) {
+      document.body.insertBefore(bar, document.body.firstChild);
+    } else {
+      landing.insertBefore(bar, landing.firstChild);
+    }
     // A reload keeps the reader where they were: the position was saved on the
     // way into the reload, and is restored here on the way out.
     try {
       var saved = sessionStorage.getItem("openx-scroll:" + location.pathname);
       if (saved !== null) window.scrollTo(0, Number(saved));
       sessionStorage.removeItem("openx-scroll:" + location.pathname);
+      var paneKey = "openx-pane:" + location.pathname + location.search;
+      var paneSaved = sessionStorage.getItem(paneKey);
+      if (paneSaved !== null) {
+        var pane = document.querySelector("section.pane");
+        if (pane) pane.scrollTop = Number(paneSaved);
+        sessionStorage.removeItem(paneKey);
+        // Diagrams and images arrive after this point and make the pane
+        // taller, so the position is applied once more when loading is done.
+        var wanted = Number(paneSaved);
+        window.addEventListener("load", function () {
+          var late = document.querySelector("section.pane");
+          if (late) late.scrollTop = wanted;
+        });
+      }
     } catch (error) {}
   }
 
@@ -286,12 +997,19 @@ const CLIENT_CODE = String.raw`(function () {
       payload = JSON.parse(event.data || "{}");
     } catch (error) {}
     if (typeof payload.path !== "string") return;
-    if (concerns(payload.path)) show("File changed ·", true);
+    var base = payload.path.slice(payload.path.lastIndexOf("/") + 1);
+    if (base.indexOf(".openx-tmp-") === 0) return;
+    // This tab's own mutations suppress their watcher echo: the change was
+    // already applied locally, so no reload banner is needed.
+__OWN_CHECK__
+    // The event carries the path: naming it tells the reader whether the file
+    // they are reading is the one that moved.
+    if (concerns(payload.path)) show(__T_CHANGED_FILE__.replace("{{name}}", function () { return payload.path.split("/").pop(); }), true);
   }
 
   function replay(event) {
     counted(event);
-    show("File changed ·", true);
+    show(__T_FILE_CHANGED__, true);
   }
 
   function closed(event) {
@@ -300,7 +1018,7 @@ const CLIENT_CODE = String.raw`(function () {
     closeStream();
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
-    show("Entry closed", false);
+    show(__T_ENTRY_CLOSED__, false);
   }
 
   // The daemon declined a fifth stream: stop holding one, ignore the error the
@@ -331,14 +1049,14 @@ const CLIENT_CODE = String.raw`(function () {
   function verdict(response) {
     if (response.status === 403) {
       finished = true;
-      return "URL expired · re-run the openx command";
+      return __T_URL_EXPIRED__;
     }
     if (response.status === 404) {
       finished = true;
-      return "no longer served";
+      return __T_NO_LONGER_SERVED__;
     }
     if (response.ok || (response.status >= 300 && response.status < 400)) return "";
-    return "server stopped · re-run the openx command";
+    return __T_SERVER_STOPPED__;
   }
 
   // A dropped stream is ambiguous: the daemon may be gone, the tab may have
@@ -349,7 +1067,7 @@ const CLIENT_CODE = String.raw`(function () {
     var timer = setTimeout(function () {
       if (done) return;
       done = true;
-      show("server stopped · re-run the openx command", false);
+      show(__T_SERVER_STOPPED__, false);
     }, 3000);
     fetch(location.href, { cache: "no-store", credentials: "same-origin", redirect: "follow" })
       .then(function (response) {
@@ -364,7 +1082,7 @@ const CLIENT_CODE = String.raw`(function () {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        show("server stopped · re-run the openx command", false);
+        show(__T_SERVER_STOPPED__, false);
       });
   }
 
@@ -400,17 +1118,17 @@ const CLIENT_CODE = String.raw`(function () {
           counter = latest;
           seen = true;
         }
-        if (/(?:^|\n)event: replay/.test(body)) show("File changed ·", true);
+        if (/(?:^|\n)event: replay/.test(body)) show(__T_FILE_CHANGED_SHORT__, true);
         if (/(?:^|\n)event: closed/.test(body)) {
           finished = true;
           closeStream();
-          show("Entry closed", false);
+          show(__T_ENTRY_CLOSED__, false);
           return;
         }
         schedule(5000);
       })
       .catch(function () {
-        if (!finished) show("server stopped · re-run the openx command", false);
+        if (!finished) show(__T_SERVER_STOPPED__, false);
       });
   }
 
@@ -456,6 +1174,16 @@ const CLIENT_CODE = String.raw`(function () {
   else boot();
 })();`;
 
+/** A terminal prompt on a blue tile, encoded so it fits in an href. */
+const FAVICON = encodeURIComponent(
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
+    "<rect width='16' height='16' rx='4' fill='#171717'/>" +
+    "<path d='M4.2 5.2 7 8l-2.8 2.8' fill='none' stroke='#fff' stroke-width='1.6' " +
+    "stroke-linecap='round' stroke-linejoin='round'/>" +
+    "<path d='M8.6 10.8h3.2' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/>" +
+    "</svg>",
+);
+
 export interface GeneratedPageInput {
   title: string;
   /** Page content, placed inside <main>. Built by the caller, already escaped. */
@@ -470,6 +1198,12 @@ export interface GeneratedPageInput {
   script?: string;
   /** Embedded asset names to load, deferred, from this build's own origin. */
   assets?: string[];
+  /** A class on <body>; the directory page uses it for the two-column layout. */
+  bodyClass?: string;
+  /** The document's language, so a Chinese page is not spoken as English. */
+  lang?: string;
+  /** The configured page theme; auto follows the system colour scheme. */
+  theme?: Theme;
 }
 
 /**
@@ -477,31 +1211,41 @@ export interface GeneratedPageInput {
  * viewport, the title, the shared stylesheet and the nonced script slot. A page
  * without a nonce omits the slot (only unit callers do that).
  */
-export function generatedPage({
+export function generatedPageParts({
   title,
-  body,
   nonce,
   script = "",
   assets = [],
-}: GeneratedPageInput): string {
-  return [
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+  bodyClass = "",
+  lang = getLanguage(),
+  theme = "auto",
+}: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
+  const head = [
+    `<!doctype html><html lang="${escapeHtml(lang)}" data-theme="${theme}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    // A tab bar holding several openx pages is otherwise a row of identical
+    // default icons; this one is drawn inline, so the page still asks for nothing.
+    `<link rel="icon" href="data:image/svg+xml,${FAVICON}">`,
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style>`,
-    // The inline script comes before the deferred bundles: it is what tells
-    // Prism not to highlight on load, and both the nonce and the durable
-    // 'self' in script-src authorise this order. The change-stream boot waits
-    // for DOMContentLoaded, so running here is safe for it too.
+    // The inline script comes before the deferred bundles: the nonce and the
+    // durable 'self' in script-src authorise this order. The change-stream and
+    // diagram boots wait for DOMContentLoaded, so running here is safe for them.
     nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
-    `</head><body><main>${body}</main></body></html>`,
+    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>`,
   ].join("");
+  return { head, tail: "</main></body></html>" };
+}
+
+export function generatedPage(input: GeneratedPageInput): string {
+  const parts = generatedPageParts(input);
+  return parts.head + input.body + parts.tail;
 }
 
 /**
- * The one inline script a Markdown page carries. Both bundles load deferred and
- * same-origin, so this runs first — which is where Prism is told not to
- * highlight on load — and then at DOMContentLoaded, when pele is ready.
+ * The one inline script a Markdown page carries. The diagram bundle loads
+ * deferred and same-origin, so this runs first and its DOMContentLoaded handler
+ * finds pele ready; the code blocks are already coloured in the bytes.
  *
  * render() does not give an svg its own id prefix the way mount() does, so
  * every diagram on the page passes a different one. The two font stacks are the
@@ -509,9 +1253,7 @@ export function generatedPage({
  * options and draws them with those variables.
  */
 function mermaidBoot(): string {
-  return `window.Prism = window.Prism || {};
-window.Prism.manual = true;
-addEventListener("DOMContentLoaded", () => {
+  return `addEventListener("DOMContentLoaded", () => {
   const blocks = Array.from(document.querySelectorAll("pre > code.language-mermaid"));
   if (window.pele) blocks.forEach((code, index) => {
     const pre = code.parentElement;
@@ -547,22 +1289,57 @@ addEventListener("DOMContentLoaded", () => {
       // reported; its message is multi-line, so only the first line is shown.
       const note = document.createElement("p");
       note.className = "diagram-error";
-      const line = error && error.line ? " (line " + error.line + ")" : "";
-      const message = String((error && error.message) || error || "unknown error").split("\\n")[0];
-      note.textContent = "Mermaid render failed" + line + ": " + message;
+      const line = error && error.line
+        ? ${JSON.stringify(t("page.mermaidLinePrefix"))} + error.line + ${JSON.stringify(t("page.mermaidLineSuffix"))}
+        : "";
+      const message = String((error && error.message) || error || ${JSON.stringify(t("page.unknownError"))}).split("\\n")[0];
+      note.textContent = ${JSON.stringify(t("page.mermaidFailed"))} + line + ": " + message;
       pre.before(note);
     }
   });
-  if (!window.Prism || !window.Prism.highlightElement) return;
-  // Prism throws on a language it has no grammar for, and a throw here would
-  // stop every later block, so only known grammars are highlighted.
-  document.querySelectorAll("pre > code[class*='language-']").forEach((code) => {
-    const prefixed = code.className.split(" ").filter((name) => name.indexOf("language-") === 0)[0];
-    const language = prefixed ? prefixed.slice("language-".length) : "";
-    if (!language || language === "mermaid" || !window.Prism.languages[language]) return;
-    window.Prism.highlightElement(code);
-  });
 });`;
+}
+
+/**
+ * Bun's Markdown output escapes exactly these five entities, and a fence body
+ * has to be decoded before the highlighter sees it.
+ */
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITIES[entity]!);
+}
+
+/**
+ * A fenced block, with its language when the fence names one: Bun writes the
+ * info string straight into the class, so this match is also the whole of the
+ * grammar lookup.
+ */
+const FENCED_CODE = /<pre><code( class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g;
+
+/**
+ * Colours every fenced block in the parsed document, so the reader's browser
+ * never downloads the bundle: the body is decoded, run through the same
+ * highlighter the code page uses, and Prism escapes the result again as it
+ * emits its spans. A mermaid fence is left as source, because the page's own
+ * script reads its text to draw the diagram; a fence whose grammar the bundle
+ * does not carry comes back as escaped text. A notebook's Markdown cell goes
+ * through this too, so one fenced block is coloured the same wherever it sits.
+ */
+export function highlightFences(html: string): string {
+  return html.replace(
+    FENCED_CODE,
+    (match: string, attr: string | undefined, language: string | undefined, body: string) => {
+      if (!attr || !language || language === "mermaid") return match;
+      return `<pre><code${attr}>${highlight(decodeEntities(body), language)}</code></pre>`;
+    },
+  );
 }
 
 export interface MarkdownPageInput {
@@ -575,92 +1352,25 @@ export interface MarkdownPageInput {
   id?: string;
   /** The document's path relative to the served root, percent-encoded. */
   path?: string;
-}
-
-interface FrontmatterField {
-  key: string;
-  value: string;
-  /** A list or nested map followed the key: its text is not a scalar value. */
-  nested?: boolean;
-}
-
-/** Only a SKILL.md opens with frontmatter; any other Markdown starts as prose. */
-function isSkillFile(name: string): boolean {
-  return name.toLowerCase() === "skill.md";
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 /**
- * Splits a leading YAML frontmatter block into its top-level keys. This is not
- * a YAML parser: a value is one line, and indented lines under a key (a list or
- * a nested map) stay attached to it as text.
+ * Splits a leading frontmatter block off the body, YAML (---) or TOML (+++).
+ * The block is kept verbatim: it is shown as the source it is, so nothing here
+ * parses keys.
  */
-function splitFrontmatter(source: string): { fields: FrontmatterField[]; body: string } | null {
-  const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
+function splitFrontmatter(
+  source: string,
+): { block: string; language: "yaml" | "toml"; body: string } | null {
+  const block = /^(---|\+\+\+)[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)/.exec(source);
   if (!block) return null;
-  const fields: FrontmatterField[] = [];
-  for (const line of block[1]!.split(/\r?\n/)) {
-    const pair = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(line);
-    if (pair) {
-      // A block scalar's marker is not text; its lines arrive indented below.
-      const value = /^[|>][-+]?$/.test(pair[2]!.trim()) ? "" : unquote(pair[2]!);
-      fields.push({ key: pair[1]!, value });
-      continue;
-    }
-    const text = line.trim().replace(/^- /, "");
-    const last = fields[fields.length - 1];
-    if (last && text) {
-      last.nested = true;
-      last.value = last.value ? last.value + "\n" + text : text;
-    }
-  }
-  return { fields, body: source.slice(block[0].length) };
-}
-
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed) as string;
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
-  }
-  return trimmed;
-}
-
-/**
- * Frontmatter as the page's header: the name as its title when the body does
- * not already carry one, the description, then the remaining scalar keys. A
- * nested map or a list is only summarised by its key here, so those lines are
- * left out rather than dumped as a wall of text.
- */
-function frontmatterCard(fields: FrontmatterField[], title: string): string {
-  const value = (key: string) => fields.find((field) => field.key === key)?.value ?? "";
-  const name = value("name");
-  const description = value("description");
-  // A body that already names itself keeps that heading; the id is a label.
-  const label = title ? "" : name;
-  const rest = fields.filter(
-    (field) =>
-      field.key !== "name" &&
-      field.key !== "description" &&
-      field.value &&
-      !field.nested,
-  );
-  if (!title && !description && rest.length === 0) return "";
-  return [
-    '<header class="frontmatter">',
-    title ? `<h1>${escapeHtml(title)}</h1>` : "",
-    label ? `<p class="frontmatter-name">${escapeHtml(label)}</p>` : "",
-    description ? `<p class="frontmatter-description">${escapeHtml(description)}</p>` : "",
-    rest.length
-      ? `<dl>${rest.map((field) => `<dt>${escapeHtml(field.key)}</dt><dd>${escapeHtml(field.value)}</dd>`).join("")}</dl>`
-      : "",
-    "</header>",
-  ].join("");
+  return {
+    block: block[0].replace(/\r?\n$/, ""),
+    language: block[1] === "+++" ? "toml" : "yaml",
+    body: source.slice(block[0].length),
+  };
 }
 
 /**
@@ -668,28 +1378,296 @@ function frontmatterCard(fields: FrontmatterField[], title: string): string {
  * escaped and every URL attribute passes the allowlist, because a .md file is
  * untrusted content that shares the daemon's origin and its token cookie.
  */
-export function markdownPage({ source, name, nonce, id, path }: MarkdownPageInput): string {
-  // A skill's frontmatter read as Markdown becomes prose, and its closing ---
-  // turns the whole block into a setext heading. It becomes the page header
-  // instead, and a body heading that only repeats the name is dropped.
-  const skill = isSkillFile(name) ? splitFrontmatter(source) : null;
-  const raw = skill ? skill.body : source;
+export interface DocumentView {
+  /** The page title: the first heading, or the file name. */
+  title: string;
+  /** The document's own markup, without the page shell. */
+  html: string;
+  /** The inline boot the markup needs (diagrams, the change stream). */
+  script?: string;
+  /** Embedded assets the boot needs beside it. */
+  assets?: string[];
+}
+
+export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput, "nonce">): DocumentView {
+  // Frontmatter read as Markdown becomes prose, and its closing --- turns the
+  // block into a setext heading. Any file that opens with one shows it as YAML.
+  const meta = splitFrontmatter(source);
+  const raw = meta ? meta.body : source;
   const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(raw)?.[1]?.trim();
-  const metaName = skill?.fields.find((field) => field.key === "name")?.value ?? "";
-  const named = !!metaName && !!heading && heading.toLowerCase() === metaName.toLowerCase();
-  const doc = named ? raw.replace(/^ {0,3}#[ \t]+.+\r?\n?/m, "") : raw;
-  const title = metaName || heading || name;
-  // The name is the card's heading when that leaves exactly one on the page.
-  const cardTitle = metaName && (!heading || named) ? metaName : "";
+  const title = heading || name;
+  // The allowlist runs over the parsed document, before the highlight: Prism
+  // escapes what it emits and adds nothing but its own token spans, while the
+  // URL filter would rewrite a fence that merely prints `href="…"`.
   const body =
-    (skill ? frontmatterCard(skill.fields, cardTitle) : "") +
-    sanitizeHtml(Bun.markdown.html(doc, { noHtmlBlocks: true, noHtmlSpans: true }));
-  // One inline slot carries both boots: the diagram pass first (it is what
-  // tells Prism not to highlight on load), then the change stream.
+    (meta
+      ? `<pre><code class="language-${meta.language}">${highlight(meta.block, meta.language)}</code></pre>`
+      : "") +
+    highlightFences(
+      sanitizeHtml(Bun.markdown.html(raw, { noHtmlBlocks: true, noHtmlSpans: true })),
+    );
+  // One inline slot carries both boots: the diagram pass first, then the
+  // change stream.
   const boot = id
     ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false })
     : mermaidBoot();
-  return generatedPage({ title, body, nonce, script: boot, assets: ["pele.js", "prism.js"] });
+  return { title, html: body, script: boot, assets: ["pele.js"] };
+}
+
+export function markdownPage({ source, name, nonce, id, path, theme }: MarkdownPageInput): string {
+  const view = markdownView({ source, name, id, path });
+  return generatedPage({
+    title: view.title,
+    body: view.html,
+    nonce,
+    script: view.script,
+    assets: view.assets,
+    theme,
+  });
+}
+
+/** The diagram boot without the change stream: a pane brings its own. */
+export function markdownBoot(): string {
+  return mermaidBoot();
+}
+
+/** A line reader with push-back, shared by the Markdown title and body passes. */
+const STREAM_LIMIT = 256 * 1024;
+const FRONTMATTER_LIMIT = 64 * 1024;
+
+class LineReader {
+  private readonly lines: AsyncGenerator<string>;
+  private readonly queue: string[] = [];
+
+  constructor(chunks: AsyncIterable<string>) {
+    this.lines = textLines(chunks, STREAM_LIMIT);
+  }
+
+  push(lines: string[]): void {
+    this.queue.unshift(...lines);
+  }
+
+  async next(): Promise<string | null> {
+    if (this.queue.length > 0) return this.queue.shift()!;
+    const next = await this.lines.next();
+    return next.done ? null : next.value;
+  }
+
+  async close(): Promise<void> {
+    try {
+      await this.lines.return(undefined);
+    } catch {
+      // the stream may already be finished or errored
+    }
+  }
+}
+
+function frontmatterOpen(line: string): boolean {
+  return /^(---|\+\+\+)[ \t]*$/.test(line);
+}
+
+function frontmatterMarker(line: string): string {
+  return line.replace(/[ \t]+$/, "");
+}
+
+function headingIn(line: string): string | null {
+  const heading = /^ {0,3}#[ \t]+(.+)$/.exec(line);
+  return heading ? heading[1]!.trim() : null;
+}
+
+/**
+ * The page title comes from the first ATX heading, scanned within a bounded
+ * prefix of the document; the body is read a second time and streamed.
+ */
+export async function markdownTitle(file: string, fallback: string): Promise<string> {
+  const reader = new LineReader(textChunks(file));
+  try {
+    let scanned = 0;
+    const first = await reader.next();
+    if (first === null) return fallback;
+    let start = first;
+    if (frontmatterOpen(first)) {
+      const marker = frontmatterMarker(first);
+      const collected = [first];
+      let size = first.length;
+      let found = false;
+      while (size < FRONTMATTER_LIMIT) {
+        const line = await reader.next();
+        if (line === null) break;
+        collected.push(line);
+        size += line.length + 1;
+        if (frontmatterMarker(line) === marker) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        scanned = size;
+        start = (await reader.next()) ?? "";
+      } else {
+        // An unclosed marker is body text, not frontmatter.
+        for (const line of collected) {
+          scanned += line.length + 1;
+          if (scanned > STREAM_LIMIT) return fallback;
+          const heading = headingIn(line);
+          if (heading !== null) return heading;
+        }
+        start = "";
+      }
+    }
+    if (start !== "") {
+      scanned += start.length + 1;
+      const heading = headingIn(start);
+      if (heading !== null) return heading;
+    }
+    while (true) {
+      if (scanned > STREAM_LIMIT) return fallback;
+      const line = await reader.next();
+      if (line === null) return fallback;
+      scanned += line.length + 1;
+      const heading = headingIn(line);
+      if (heading !== null) return heading;
+    }
+  } finally {
+    await reader.close();
+  }
+}
+
+/**
+ * The Markdown body streamed block by block. Fenced code is tracked so blank
+ * lines inside it stay in one block; each block is parsed, sanitised and
+ * highlighted as before. A reference-style link defined later in the document
+ * cannot resolve in an earlier block: that is the price of not holding the
+ * whole document in memory.
+ */
+export async function* markdownChunks(
+  file: string,
+  transform?: (html: string) => string,
+): AsyncGenerator<string> {
+  const reader = new LineReader(textChunks(file));
+  try {
+    const first = await reader.next();
+    if (first === null) return;
+    if (frontmatterOpen(first)) {
+      const marker = frontmatterMarker(first);
+      const collected = [first];
+      let size = first.length;
+      let found = false;
+      while (size < FRONTMATTER_LIMIT) {
+        const line = await reader.next();
+        if (line === null) break;
+        collected.push(line);
+        size += line.length + 1;
+        if (frontmatterMarker(line) === marker) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        const language = marker === "+++" ? "toml" : "yaml";
+        const block = collected.join("\n");
+        const pre = `<pre><code class="language-${language}">${highlight(block, language)}</code></pre>`;
+        yield transform ? transform(pre) : pre;
+      } else {
+        reader.push(collected);
+      }
+    } else {
+      reader.push([first]);
+    }
+
+    const render = (lines: string[]): string => {
+      const html = highlightFences(
+        sanitizeHtml(Bun.markdown.html(lines.join("\n"), { noHtmlBlocks: true, noHtmlSpans: true })),
+      );
+      return transform ? transform(html) : html;
+    };
+    let block: string[] = [];
+    let blockSize = 0;
+    // A block is flushed at 256 KiB even without a blank line, and an open fence
+    // is closed and reopened so a huge paragraph or code block cannot sit in memory
+    // until EOF.
+    const BLOCK_LIMIT = STREAM_LIMIT;
+    const take = (): string => {
+      const html = render(block);
+      block = [];
+      blockSize = 0;
+      return html;
+    };
+    let fence: { char: string; length: number; opening: string } | null = null;
+    while (true) {
+      const line = await reader.next();
+      if (line === null) break;
+      const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence !== null) {
+        const open = fence;
+        if (block.length === 0) {
+          block.push(open.opening);
+          blockSize = open.opening.length + 1;
+        }
+        block.push(line);
+        blockSize += line.length + 1;
+        const closed =
+          fenceLine !== null &&
+          fenceLine[1]![0] === open.char &&
+          fenceLine[1]!.length >= open.length &&
+          fenceLine[2]!.trim() === "";
+        if (closed) fence = null;
+        if (blockSize >= BLOCK_LIMIT) {
+          if (closed) {
+            yield take();
+          } else {
+            yield render([...block, open.char.repeat(open.length)]);
+            block = [];
+            blockSize = 0;
+          }
+        }
+        continue;
+      }
+      if (fenceLine !== null) {
+        fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
+        block.push(line);
+        blockSize += line.length + 1;
+        continue;
+      }
+      if (line.trim() === "") {
+        if (block.length > 0) yield take();
+        continue;
+      }
+      if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
+        yield take();
+      }
+      block.push(line);
+      blockSize += line.length + 1;
+      if (blockSize >= BLOCK_LIMIT) yield take();
+    }
+    if (block.length > 0) yield take();
+  } finally {
+    await reader.close();
+  }
+}
+
+/** The standalone Markdown page, with its body streamed from disk. */
+export async function* markdownPageStream({
+  file,
+  name,
+  nonce,
+  id,
+  path,
+  theme,
+}: {
+  file: string;
+  name: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+  theme?: Theme;
+}): AsyncGenerator<string> {
+  const title = await markdownTitle(file, name);
+  const script = id ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false }) : mermaidBoot();
+  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"], theme });
+  yield parts.head;
+  yield* markdownChunks(file);
+  yield parts.tail;
 }
 
 export function baseHeaders(): Headers {
@@ -715,127 +1693,6 @@ export function contentDisposition(inline: boolean, name: string): string {
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${percentEncodeFilename(name)}`;
 }
 
-// --- directory index ------------------------------------------------------
-
-export interface DirectoryPageInput {
-  /** The entry id, which every link is addressed by. */
-  id: string;
-  /** The entry's served root; request paths resolve against it. */
-  root: string;
-  /** The absolute directory to list. */
-  dir: string;
-  /** The page's script nonce; the daemon always supplies one. */
-  nonce?: string;
-}
-
-interface Row {
-  name: string;
-  isDir: boolean;
-  mode: string;
-  nlink: number;
-  owner: string;
-  size: number;
-  mtime: string;
-  hidden: boolean;
-  href: string;
-}
-
-function modeString(mode: number): string {
-  const type = mode & 0o170000;
-  const bit = (mask: number, letter: string) => (mode & mask ? letter : "-");
-  return (
-    (type === 0o040000 ? "d" : type === 0o120000 ? "l" : "-") +
-    bit(0o400, "r") + bit(0o200, "w") + bit(0o100, "x") +
-    bit(0o040, "r") + bit(0o020, "w") + bit(0o010, "x") +
-    bit(0o004, "r") + bit(0o002, "w") + bit(0o001, "x")
-  );
-}
-
-function fmtTime(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** An absolute /d/<id>/... link: percent-encoded per segment, slashed for dirs. */
-function indexPath(id: string, root: string, target: string, isDir: boolean): string {
-  const path = canonicalPath(`/d/${id}`, root, target);
-  return isDir && !path.endsWith("/") ? path + "/" : path;
-}
-
-function rowFor(id: string, root: string, path: string, name: string, fallbackDir: boolean): Row {
-  let isDir = fallbackDir;
-  let mode = "??????????";
-  let nlink = 0;
-  let owner = "-";
-  let size = 0;
-  let mtime = "-";
-  try {
-    const stat = statSync(path);
-    isDir = stat.isDirectory();
-    mode = modeString(stat.mode);
-    nlink = stat.nlink;
-    owner = `${stat.uid}/${stat.gid}`;
-    size = stat.size;
-    mtime = fmtTime(stat.mtimeMs);
-  } catch {
-    // a broken symlink still lists, with its metadata unknown
-  }
-  return {
-    name,
-    isDir,
-    mode,
-    nlink,
-    owner,
-    size,
-    mtime,
-    hidden: name.startsWith("."),
-    href: indexPath(id, root, path, isDir),
-  };
-}
-
-function renderRow(row: Row): string {
-  const cls = (row.isDir ? "dir" : "") + (row.hidden ? " hid" : "");
-  const num = (v: number | string, width: number) => String(v).padStart(width);
-  const label = row.isDir && row.name !== ".." ? row.name + "/" : row.name;
-  const meta = `${row.mode} ${num(row.nlink, 3)} ${num(row.owner, 11)} ${num(row.size, 9)} ${row.mtime} `;
-  return `<span class="${cls}">${meta}</span><a class="${cls}" href="${row.href}">${escapeHtml(label)}</a>`;
-}
-
-/**
- * An ls -al style index. An entry's root lists without a parent; every
- * directory below it starts with a ".." row, so a reader can walk back up.
- * Links are absolute and address the entry by id, not by a relative path.
- */
-export function directoryPage({ id, root, dir, nonce }: DirectoryPageInput): string | null {
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-
-  const rows = entries.map((entry) => rowFor(id, root, join(dir, entry.name), entry.name, entry.isDirectory()));
-  rows.sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-  const parent = dir === root ? null : rowFor(id, root, dirname(dir), "..", true);
-  const listing = [...(parent ? [parent] : []), ...rows];
-  const body =
-    (listing.length ? '<pre class="listing">' + listing.map(renderRow).join("\n") + "</pre>" : "") +
-    (rows.length === 0 ? '<p class="empty">empty</p>' : "");
-
-  // A document's stream ignores events elsewhere; an index hears its whole
-  // listing, which for the entry's root is the whole entry.
-  const rel = dir === root ? "" : relative(root, dir).split("\\").join("/");
-  const script = streamScript({ id, path: encodePath(rel), index: true });
-  return generatedPage({
-    title: dir,
-    body: `<h1 class="path">${escapeHtml(dir)}</h1>${body}`,
-    nonce,
-    script,
-  });
-}
-
 // --- landing page ---------------------------------------------------------
 
 export type LandingKind = "home" | "not-found" | "bad-token" | "revoked";
@@ -845,6 +1702,8 @@ export interface LandingPageInput {
   nonce?: string;
   /** The path that missed, shown back so a reader can see what was asked for. */
   path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
 }
 
 export const REPO_URL = "https://github.com/whinc/openx";
@@ -855,24 +1714,22 @@ export const REPO_URL = "https://github.com/whinc/openx";
  * tool has no crawler to answer, so this is always 200-shaped in content; the
  * status the caller pairs it with still tells the truth.
  */
-export function landingPage({ kind, nonce, path }: LandingPageInput): string {
+export function landingPage({ kind, nonce, path, theme }: LandingPageInput): string {
   // The page answers a question first: a reason that fits the case, in a
   // banner, before anything about the tool. Only then does it introduce itself
   // and hand out the ways in.
   const alert: Record<Exclude<LandingKind, "home">, { title: string; detail: string }> = {
     "not-found": {
-      title: "Path not found",
-      detail: "The path you asked for is not registered on this daemon.",
+      title: t("landing.notFound.title"),
+      detail: t("landing.notFound.detail"),
     },
     "bad-token": {
-      title: "Token not accepted",
-      detail:
-        "This URL is missing its token, or the token is no longer valid. Re-run the command that printed this link to get a working one.",
+      title: t("landing.badToken.title"),
+      detail: t("landing.badToken.detail"),
     },
     revoked: {
-      title: "Link unavailable",
-      detail:
-        "This link is no longer registered: it was closed, or the daemon that created it is gone. Run openx again to make a new one.",
+      title: t("landing.revoked.title"),
+      detail: t("landing.revoked.detail"),
     },
   };
   const notice =
@@ -880,26 +1737,25 @@ export function landingPage({ kind, nonce, path }: LandingPageInput): string {
       ? ""
       : [
           '<section class="notice" role="status">',
-          `<p class="notice-title">${alert[kind].title}</p>`,
-          `<p class="notice-detail">${alert[kind].detail}</p>`,
+          `<p class="notice-title">${escapeHtml(alert[kind].title)}</p>`,
+          `<p class="notice-detail">${escapeHtml(alert[kind].detail)}</p>`,
           kind === "not-found" && path
-            ? `<p class="notice-detail">Requested: <code>${escapeHtml(path)}</code></p>`
+            ? `<p class="notice-detail">${escapeHtml(t("landing.requested"))}<code>${escapeHtml(path)}</code></p>`
             : "",
           "</section>",
         ].join("");
   const body = [
     notice,
     "<h1>openx</h1>",
-    "<p>Turn a local file or directory into a temporary local URL the browser renders properly.</p>",
+    `<p>${escapeHtml(t("landing.description"))}</p>`,
     kind === "home"
-      ? '<p class="empty">The daemon is running. It serves the links openx prints; nothing else is registered at this address.</p>'
+      ? `<p class="empty">${escapeHtml(t("landing.daemonRunning"))}</p>`
       : "",
-    "<h2>Install</h2>",
+    `<h2>${escapeHtml(t("landing.install"))}</h2>`,
     "<pre><code>bun install -g github:whinc/openx</code></pre>",
-    "<h2>Use</h2>",
+    `<h2>${escapeHtml(t("landing.use"))}</h2>`,
     "<pre><code>openx README.md\nopenx ./docs</code></pre>",
-    `<p>Each command prints a link. Source and releases: <a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>.</p>`,
+    `<p>${escapeHtml(t("landing.sourceLead"))}<a href="${REPO_URL}">${REPO_URL.replace("https://", "")}</a>${escapeHtml(t("landing.sourceTail"))}</p>`,
   ].join("");
-  return generatedPage({ title: "openx", body, nonce });
+  return generatedPage({ title: "openx", body, nonce, theme });
 }
-

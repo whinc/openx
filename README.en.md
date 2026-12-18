@@ -19,16 +19,21 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 
 ## What it opens
 
-| Kind | Formats | What you get |
-| --- | --- | --- |
-| Markdown | `.md` `.markdown` | A rendered page: headings, tables, highlighted code, mermaid diagrams |
-| Directory | any directory | `ls -al`-style listing with modes, sizes and mtimes, navigable at every level |
-| Web page | `.html` | Served as HTML, its own scripts run, so single-file reports and charts work |
-| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place |
-| PDF | `.pdf` | The browser's built-in viewer |
-| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place |
-| Text | `.txt` `.json` `.yaml` `.toml` `.csv` `.sql` `.sh`, extension-less files such as `LICENSE` | Plain text instead of a download; CSV is not turned into a table |
-| Everything else | `.svg`, zip, binaries, Office documents | Downloaded (a `.svg` downloads on navigation but still renders inside a page) |
+| Kind | Formats | What you get | Looks like |
+| --- | --- | --- | --- |
+| Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [![A rendered Markdown page](examples/screenshots/markdown.png)](examples/screenshots/markdown.png) |
+| Directory | any directory | a tree on the left, the chosen file on the right: folders open in place, files swap the pane, a breadcrumb walks back up | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
+| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
+| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | [![An image](examples/screenshots/image.png)](examples/screenshots/image.png) |
+| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [![An SVG wrapper page](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
+| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | [![A PDF page](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
+| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | [![A video player](examples/screenshots/media.png)](examples/screenshots/media.png) |
+| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; large tables stream in full | [![A CSV table](examples/screenshots/table.png)](examples/screenshots/table.png) |
+| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | [![A notebook page](examples/screenshots/notebook.png)](examples/screenshots/notebook.png) |
+| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | [![A code page](examples/screenshots/code.png)](examples/screenshots/code.png) |
+| Everything else | zip, binaries, Office documents | Downloaded | — |
+
+The screenshots are the samples in this repository: `openx examples/` opens the directory, and each file in it is a fixture you can also use as a reference after a change. Click an image to open it on its own.
 
 ## Install
 
@@ -60,6 +65,8 @@ openx docs/ chart.png      # one URL per path, in argument order; only the first
 openx --lan report.md      # print the LAN address a phone can open
 openx --no-open report.md  # print the URL only
 openx --idle 0 report.md   # keep the daemon up for a long read
+openx --disable-write docs/ # register the path read-only even when write mode is on
+openx examples/            # the repository's samples, one file per supported type
 ```
 
 stdout carries nothing but URLs, one per line, so it feeds a script directly; warnings go to stderr.
@@ -76,12 +83,34 @@ stdout carries nothing but URLs, one per line, so it feeds a script directly; wa
 
 `openx --help` lists every flag.
 
+## Configuration
+
+The optional TOML config file lives at `~/.openx/config.toml`; when it is absent every setting uses its default. Run `openx restart` after editing it.
+
+```toml
+idle = 600
+theme = "auto"
+language = "en"
+write = false
+```
+
+| Key | Description | Default |
+| --- | --- | --- |
+| `idle` | Seconds without activity before the daemon exits and retires its links; `0` disables idle exit | `600` |
+| `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
+| `language` | Page interface language: `en` English or `zh-CN` Simplified Chinese | `en` |
+| `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
+
+`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config file at start-up, so run `openx restart` after editing it.
+
 ## Worth knowing
 
 One background daemon serves every path on the fixed port 8087, and it exits after 10 idle
-minutes by default, which retires the links handed out so far; pass `--idle 0` to keep one alive.
+minutes by default, which retires the links handed out so far; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to keep one alive.
 A link carries a token, so it can go to someone on the same network, not somewhere public.
 `openx ~/notes/x.md` is served through `~/notes`, so do not open a directory that holds keys.
+
+Write mode is off by default: a directory entry becomes writable only after `write = true` is in the config and the daemon has been restarted. Mark one entry read-only with `openx --disable-write <path>`; the marker survives restart, plain `openx <path>` keeps it, and restoring writes means `openx close <id>` then registering again. The marker is entry-level: using the flag on a subpath inside an existing directory entry folds into that container and marks the whole container entry read-only. File entries are always read-only. A writable directory page offers New file / New folder above the tree and in a row's menu: new entries are named `untitled` / `untitled folder`, incrementing with `-1`, `-2` on a collision, and enter inline rename selected after creation; a newly created file is immediately editable, and once inline rename ends (committed, cancelled or refused by a conflict) the file opens in edit mode so creation flows into editing while rename stays available (a new folder only renames). A row's menu also offers Duplicate for files and folders: a file copy is named `name copy.ext` (splitting the last extension segment; `name copy` without one), a folder is copied recursively as `name copy`, and collisions increment to `name copy 2.ext` / `name copy 2` without overwriting anything; copies keep contents and permissions, symlinks are copied as links rather than followed, the new copy is selected in the tree, a copy of an editable file is registered editable immediately (its row menu offers Edit right away), and only the acting tab suppresses the change banner while other tabs keep the SSE notice. Inline rename also starts from F2, the visible row menu button or the right-click menu's Rename (shortcuts stay out of the way while an input is focused); a single-file name conflict is refused by default with an explicit replace confirmation, and a folder conflict aborts with the conflicting item named. Files and folders can also be dragged onto a target folder in the tree, or moved through the row menu's Move to… dialog: typing a relative path completes existing folders on disk live, accepting only existing real folders while refusing symlink targets, paths outside the root and moving a folder into its own subtree. A busy status shows the move in progress and failures report an error and restore the tree. Move conflicts match rename: refused by default, with an explicit replace confirmation for a single file while folder conflicts abort; cross-folder moves keep contents and permissions, and the moved entry and its subtree refresh and stay selected in the tree; in-root rename or move falls back to copy-then-remove on `EXDEV`, cleaning up the partial destination on a failed copy and reporting a failed source removal. Renaming or moving the open file or its parent updates `?file=` and refreshes the pane's rendered content for the new path by fetching that page and replacing the pane section (via `history.replaceState`, never a full page reload), keeps tree order, filter and expansion sensible, and suppresses only the acting tab's change banner while other tabs keep the SSE notice. Atomic-save temporary names (`.openx-tmp-*`) are ignored by watchers and own-change suppression so a save never leaks a banner. Writes stay inside the served root: clients send relative paths only and the server realpaths the parent, source and destination, refusing `..`, absolute paths and symlink components (a symlink entry itself may be renamed); creation is exclusive and reports a conflict when the name is taken. Server errors carry structured kinds mapped to HTTP status codes: a stale edit baseline is 409 `save-conflict`, a save whose target became a directory or non-regular file is 415 `not-editable`, and a failed trash move is `trash-failure` keeping the underlying status code. Edits replace through a same-directory temp file and rename. Delete is in the row menu and on Delete/Backspace for a focused row (ignored while a field is typing): a file or empty folder asks once, a non-empty folder asks twice and names how many files and folders it will affect; the entry moves to the system trash (macOS `~/.Trash`, Linux `$XDG_DATA_HOME/Trash` with freedesktop `.trashinfo`), colliding names get a numeric suffix in the trash, cross-device moves fall back to copy-then-remove, and any failure reports an error instead of falling back to a permanent delete. The row leaves the tree; deleting the open file or its parent shows the pane's File deleted empty state, removes `?file=`, and suppresses only the acting tab's change banner while other tabs keep the SSE notice.  The server decides editability from the bytes: valid UTF-8, non-binary and at most 2 MiB (the result is cached per path by `mtimeMs` + `size` and rechecked when either changes, so listings and renders do not re-read every file while the byte check remains authoritative). A writable directory page offers Edit in the file pane's tool row and in a file row's menu; read-only mode, read-only entries, file entries and ineligible files show no Edit entry (the pane explains why a file is ineligible). Editing uses a native monospace textarea with Save/Cancel and Cmd/Ctrl+S, never autosaves, and asks before discarding unsaved changes on in-page navigation, closing or reloading. Saves carry the loaded mtime+size baseline and replace the file atomically through a same-directory temp file plus rename while preserving its permissions, never writing the original inode in place (hard links keep their old content outside the root). An externally changed file makes a save answer 409 without writing, and the editor offers Reload (discard local edits and reload) or Overwrite (confirm, load the latest baseline with `edit-load`, then retry the save so the server never bypasses the check); a successful save returns the new baseline. While editing, an external change to that file shows a dedicated "changed on disk" notice instead of the ordinary refresh banner; the acting tab's own save raises no banner, while other tabs keep the existing SSE notice. Deletes move to the system trash. Read-only pages, read-only entries and file entries render no write controls or write script hooks, and write requests answer 403. A writable daemon bound to a non-loopback address prints a start-up warning on stderr: anyone on the network can modify files over plaintext HTTP, and a same-origin served HTML page shares the origin token and can call the write endpoints — the reason write mode must be opted into.
 
 To host a real site, or to get HTTPS or cache headers, use `caddy` or `nginx`. openx only turns
 one local file into a link you can open.

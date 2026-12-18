@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { directoryPage } from "../src/page.ts";
 import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { directoryPage } from "../src/ui/directory.tsx";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
@@ -78,6 +78,43 @@ describe("sanitizeHtml", () => {
     );
   });
 
+  test("script elements and event handler attributes never survive", () => {
+    const html =
+      '<p onclick="steal()">a</p><script>alert(1)</script><img src="https://x/i.png" onerror=alert(2)><iframe src="https://x">frame</iframe>';
+    expect(sanitizeHtml(html)).toBe('<p>a</p><img src="https://x/i.png">');
+  });
+
+  // The patterns used to run over the whole string, so prose that merely names
+  // an attribute lost the words around it: "<p>check the onerror=1</p>" came
+  // back as "<p>check the>". A text node is content, not markup.
+  test("text that names an attribute keeps every word", () => {
+    expect(sanitizeHtml("<p>check the onerror=1</p>")).toBe("<p>check the onerror=1</p>");
+    expect(sanitizeHtml("<p>the onclick= handler and href= value stay words</p>")).toBe(
+      "<p>the onclick= handler and href= value stay words</p>",
+    );
+  });
+
+  test("an event handler inside a tag still goes, whatever its quoting", () => {
+    expect(sanitizeHtml('<p onerror="x" class="a">t</p>')).toBe('<p class="a">t</p>');
+    expect(sanitizeHtml("<p/onclick=steal()>t</p>")).toBe("<p>t</p>");
+    expect(sanitizeHtml('<img src="a.png" ONERROR=alert(1)>')).toBe('<img src="a.png">');
+    // A value that only contains the name is not an attribute of its own.
+    expect(sanitizeHtml('<a title="see onerror=x" href="/y">z</a>')).toBe(
+      '<a title="see onerror=x" href="/y">z</a>',
+    );
+  });
+
+  test("style, meta and link elements never survive", () => {
+    // A style block can hide the change banner, and a meta refresh can navigate
+    // the reader away; neither is part of any markup this daemon emits.
+    const html =
+      '<style>#openx-banner{display:none}</style><meta http-equiv="refresh" content="0;url=https://x"><link rel="stylesheet" href="https://x/a.css"><p>a</p>';
+    expect(sanitizeHtml(html)).toBe("<p>a</p>");
+  });
+
+  test("an unclosed script takes its body with it rather than leaving it as text", () => {
+    expect(sanitizeHtml("<div>a</div><script>alert(1)")).toBe("<div>a</div>");
+  });
   test("a quote style or an attribute the parser could emit is filtered too", () => {
     const html =
       "<img src='javascript:alert(1)'><a href=javascript:x>y</a><image xlink:href=\"javascript:z\" poster='javascript:p' background=\"javascript:q\">";
@@ -152,6 +189,13 @@ describe("markdownPage", () => {
     expect(pageCsp({ nonce: scriptNonce!, images: true })).toContain(`'nonce-${scriptNonce}'`);
   });
 
+  test("the configured theme is written on the html element", () => {
+    expect(page("# hi\n")).toContain('<html lang="en" data-theme="auto">');
+    expect(
+      markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", theme: "dark" }),
+    ).toContain('<html lang="en" data-theme="dark">');
+  });
+
   test("a page with an entry boots the change stream for its own document", () => {
     const html = markdownPage({
       source: "# hi\n",
@@ -199,52 +243,54 @@ describe("markdownPage", () => {
 
   test("the page references no external script or stylesheet", () => {
     const html = page("# hi\n\n```js\nlet x = 1;\n```\n");
-    // The renderer and highlighter are the daemon's own bytes: every script tag
-    // must be same-origin, and there is no stylesheet tag at all.
+    // The diagram renderer is the daemon's own bytes: every script tag must be
+    // same-origin, and there is no stylesheet tag at all.
     expect(html).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
     expect(html).not.toMatch(/<script[^>]*src="http/i);
-    expect(html).not.toMatch(/<link\b/i);
+    // The only <link> is the icon, which is a data: URI; no stylesheet loads.
+    expect(html).not.toMatch(/<link\b(?![^>]*rel="icon")/i);
     expect(html).not.toContain("@import");
     expect(html).toContain("<style>");
   });
 
-  test("a SKILL.md frontmatter becomes a card, not a setext heading", () => {
+  test("frontmatter is shown as highlighted YAML on any Markdown file", () => {
     const html = page(
-      '---\nname: demo-skill\ndescription: "Line one\\nline two"\nallowed-tools: Bash(ls:*)\ntriggers:\n  - one\n---\n\n# Demo\n',
-      "SKILL.md",
+      '---\nname: demo-skill\ndescription: "Line one\\nline two"\ntriggers:\n  - one\n---\n\n# Demo\n',
+      "notes.md",
     );
-    expect(html).toContain('<header class="frontmatter">');
-    expect(html).toContain('<p class="frontmatter-name">demo-skill</p>');
-    expect(html).toContain('<p class="frontmatter-description">Line one\nline two</p>');
-    expect(html).toContain("<dt>allowed-tools</dt><dd>Bash(ls:*)</dd>");
-    // A list under a key is not flattened into the card.
-    expect(html).not.toContain("triggers");
-    expect(html).not.toContain("---");
-    expect(html).toContain("<title>demo-skill</title>");
-    expect(html.match(/<h1>/g)).toHaveLength(1);
+    expect(html).toContain('<pre><code class="language-yaml">');
+    // The block reaches the page as it was written, list items and all, with
+    // its own delimiters and no key dropped.
+    expect(html).toContain('<span class="token punctuation">---</span>');
+    expect(html).toContain('<span class="token key atrule">name</span>');
+    expect(html).toContain("Line one\\nline two");
+    expect(html).toContain('<span class="token punctuation">-</span> one');
+    expect(html).toContain('<span class="token key atrule">triggers</span>');
+    // It is a code block, not a setext heading, and the body keeps its own.
+    expect(html).not.toMatch(/<h2[^>]*>/);
+    expect(html).toContain("<h1>Demo</h1>");
+    expect(html).toContain("<title>Demo</title>");
   });
 
-  test("the card is the page header when the body heading repeats the name", () => {
-    const html = page(
-      "---\nname: demo-skill\ndescription: A skill.\n---\n\n# demo-skill\n\nBody.\n",
-      "SKILL.md",
-    );
-    expect(html).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
-    expect(html).toContain('<p class="frontmatter-description">A skill.</p>');
-    expect(html.match(/<h1>/g)).toHaveLength(1);
-    expect(html).toContain("<p>Body.</p>");
-    expect(html).toContain("<title>demo-skill</title>");
-    // A body with no heading of its own takes the name as the card's heading.
-    const headlessBody = page("---\nname: demo-skill\n---\n\nJust prose.\n", "SKILL.md");
-    expect(headlessBody).toContain('<header class="frontmatter"><h1>demo-skill</h1>');
-    expect(headlessBody.match(/<h1>/g)).toHaveLength(1);
+  test("a +++ block is TOML frontmatter, highlighted as toml", () => {
+    const html = page('+++\ntitle = "Demo"\ntags = ["a", "b"]\n+++\n\n# Demo\n', "post.md");
+    expect(html).toContain('<pre><code class="language-toml">');
+    expect(html).toContain('<span class="token key property">title</span>');
+    expect(html).toContain("+++");
+    expect(html).not.toMatch(/<h2[^>]*>/);
+    expect(html).toContain("<h1>Demo</h1>");
   });
 
-  test("a SKILL.md without frontmatter, and other names with it, render as before", () => {
-    expect(page("# Plain\n", "SKILL.md")).not.toContain('<header class="frontmatter">');
-    expect(page("---\nname: x\n---\n\nbody\n", "notes.md")).not.toContain(
-      '<header class="frontmatter">',
-    );
+  test("the file name no longer decides, and a body without a heading falls back to it", () => {
+    const source = "---\nname: demo-skill\n---\n\nProse.\n";
+    const skill = page(source, "SKILL.md");
+    expect(skill).toContain('<pre><code class="language-yaml">');
+    expect(skill).toContain("<p>Prose.</p>");
+    expect(skill).toContain("<title>SKILL.md</title>");
+    // A file without frontmatter is untouched.
+    const plain = page("# Plain\n", "SKILL.md");
+    expect(plain).not.toContain("language-yaml");
+    expect(plain).toContain("<title>Plain</title>");
   });
 
   test("a mermaid fence stays a language-mermaid block for the renderer", () => {
@@ -252,13 +298,40 @@ describe("markdownPage", () => {
       '<code class="language-mermaid">',
     );
   });
+
+  test("a fence is coloured in the daemon; an unknown grammar keeps its escaped text", () => {
+    const js = page("```js\nconst a = \"<b>\" && x;\n```\n");
+    expect(js).toContain('<span class="token keyword">const</span>');
+    // The source survives the decode-and-rehighlight round trip.
+    expect(js).toContain('<span class="token string">"&lt;b>"</span>');
+    const unknown = page("```notagrammar\nif (a < b) return;\n```\n");
+    expect(unknown).toContain("if (a &lt; b) return;");
+    expect(unknown).not.toContain('class="token');
+  });
 });
 
 describe("FILE_CSP", () => {
-  test("a served html file keeps its own inline and external scripts", () => {
+  // A generated page may not reach the network for a script; a served file may,
+  // because a single-file report pulls its library from a CDN while the page
+  // loads. Only script-src is widened — everything else stays locked down.
+  test("a served html file keeps its own inline and https scripts", () => {
     expect(FILE_CSP).toBe(
-      "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'",
     );
+  });
+
+  test("the widening stops at script-src: the other three directives are unchanged", () => {
+    for (const exact of ["object-src 'none'", "base-uri 'self'", "form-action 'self'"]) {
+      expect(FILE_CSP).toContain(`; ${exact}`);
+    }
+    expect(FILE_CSP.split("; ").map((directive) => directive.split(" ")[0])).toEqual([
+      "script-src",
+      "object-src",
+      "base-uri",
+      "form-action",
+    ]);
+    // https: is a source for scripts alone; it must not leak into any other slot.
+    expect(FILE_CSP.match(/https:/g)).toHaveLength(1);
   });
 });
 
@@ -270,17 +343,18 @@ describe("the page's embedded assets", () => {
     nonce: "n1",
   });
 
-  test("loads both bundles from its own build hash, same-origin", () => {
-    for (const name of ["pele.js", "prism.js"]) {
-      expect(html).toContain(`<script src="/__assets/${ASSET_BUILD}/${name}" defer></script>`);
-    }
+  test("loads only the diagram renderer from its own build hash, same-origin", () => {
+    expect(html).toContain(`<script src="/__assets/${ASSET_BUILD}/pele.js" defer></script>`);
+    expect(html).not.toContain("prism.js");
     const sources = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]!);
-    expect(sources.length).toBe(2);
-    for (const source of sources) expect(source.startsWith("/__assets/")).toBe(true);
+    expect(sources).toEqual([`/__assets/${ASSET_BUILD}/pele.js`]);
   });
 
-  test("Prism is told not to highlight on its own, so mermaid fences reach pele first", () => {
-    expect(html).toContain("Prism.manual = true");
+  test("the fenced block arrives already highlighted, and the page ships no highlighter", () => {
+    // The daemon runs the bundle the browser used to load, so the token spans
+    // are in the response bytes and the page carries no Prism of its own.
+    expect(html).toContain('<span class="token keyword">let</span>');
+    expect(html).not.toContain("window.Prism");
   });
 
   test("every mermaid fence is drawn under its own id prefix", () => {
@@ -305,9 +379,11 @@ describe("the page's embedded assets", () => {
     expect(html).toContain("pre.remove()");
   });
 
-  test("only grammars Prism knows are highlighted, so an exotic fence keeps its text", () => {
-    expect(html).toContain("window.Prism.languages[language]");
-    expect(html).toContain('language === "mermaid"');
+  test("a mermaid fence keeps its raw source for the renderer to read", () => {
+    // pele reads textContent, so a token span would still work, but the fence
+    // has no grammar worth colouring and the boot is what turns it into a
+    // diagram: the source must arrive untouched.
+    expect(html).toContain('<code class="language-mermaid">graph TD; A--&gt;B;');
   });
 
   test("the inline script is syntactically valid JavaScript", () => {
@@ -336,12 +412,13 @@ describe("the page's embedded assets", () => {
 });
 
 describe("a directory index", () => {
-  test("ships neither bundle, because it has nothing to draw", () => {
+  test("ships the tree's own bundle and neither diagram nor highlighter", () => {
     const dir = mkdtempSync(join(tmpdir(), "openx-index-"));
     try {
       writeFileSync(join(dir, "a.txt"), "a\n");
-      const html = directoryPage({ id: "abcd1234", root: dir, dir, nonce: "n1" })!;
-      expect(html).not.toContain("/__assets/");
+      const html = directoryPage({ id: "abcd1234", dir, rel: "", nonce: "n1" })!;
+      const sources = [...html.matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
+      expect(sources).toEqual([`/__assets/${ASSET_BUILD}/directory.js`]);
       expect(html).not.toContain("language-mermaid");
       expect(html).not.toContain("Prism.manual");
     } finally {

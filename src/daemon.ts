@@ -17,17 +17,40 @@ import {
 import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
+import { GitIgnore } from "./gitignore.ts";
+import type { Language, Theme } from "./config.ts";
+import { setLanguage, t } from "./i18n.ts";
 import {
   baseHeaders,
   contentDisposition,
   FILE_CSP,
-  directoryPage,
   landingPage,
-  markdownPage,
+  markdownPageStream,
   pageCsp,
   type LandingKind,
 } from "./page.ts";
-import { decide, isMarkdownPath, needsSample } from "./render-policy.ts";
+import type { PaneView } from "./pane.ts";
+import { PANE_STREAM_MARKER, paneFor, paneStreamChunks } from "./pane.ts";
+import {
+  completeDirectories,
+  createEntry,
+  deleteEntry,
+  describeEntry,
+  duplicateEntry,
+  editabilityForListing,
+  FsError,
+  fsStatusForError,
+  moveEntry,
+  readForEdit,
+  renameEntry,
+  saveForEdit,
+  type EditBaseline,
+} from "./fs-ops.ts";
+import { childListing, findListing, treePath } from "./tree.ts";
+import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
+import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
+import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
+import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
   readPersistedState,
@@ -65,6 +88,7 @@ import {
   runtimePaths,
   unixSocketAnswers,
   writeAvailable,
+  writeModeWarning,
   writeServerRecord,
   type Envelope,
   type Entry,
@@ -78,6 +102,9 @@ export interface DaemonOptions {
   port: number;
   host: string;
   idle: number;
+  theme: Theme;
+  language: Language;
+  write: boolean;
 }
 
 interface RegistryEntry extends Entry {
@@ -87,6 +114,8 @@ interface RegistryEntry extends Entry {
   reused: string[];
   /** Per-entry change counter; every stream frame carries it as its id. */
   counter: number;
+  /** Per-entry read-only marker; file entries are read-only regardless. */
+  readOnly: boolean;
   /** Absent only while a registration is being assembled. */
   watcher?: EntryWatcher;
 }
@@ -117,6 +146,8 @@ interface State {
   /** Held attach connections (ticket 09); they keep the daemon alive. */
   held: number;
   idleSeconds: number;
+  theme: Theme;
+  write: boolean;
   lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
@@ -124,17 +155,12 @@ interface State {
 }
 
 const SAMPLE_BYTES = 8192;
-/**
- * A rendered Markdown page is read and parsed on the request path, so the whole
- * document is in memory and the event loop is blocked while it renders. Past
- * this size the document is served as plain text instead, which streams.
- */
-const MARKDOWN_RENDER_LIMIT = 4 * 1024 * 1024;
 /** One IPC frame. A peer that never sends a newline must not grow the buffer. */
 const MAX_IPC_FRAME_CHARS = 1024 * 1024;
 
 export async function runDaemon(options: DaemonOptions): Promise<never> {
   process.umask(0o77);
+  setLanguage(options.language);
   prepareRuntimeDir(options.paths);
 
   const logFile = new RotatingLog(options.paths.log);
@@ -170,6 +196,8 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     streams: new Set(),
     held: 0,
     idleSeconds: options.idle,
+    theme: options.theme,
+    write: options.write,
     lastActivity: Date.now(),
     server: null,
     listener: null,
@@ -190,6 +218,8 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   log(state, `serving ${state.origin}`);
   const warning = bindWarning(state.bind, advertised);
   if (warning !== null) log(state, warning);
+  const writeWarning = writeModeWarning(state.bind, state.write);
+  if (writeWarning !== null) log(state, writeWarning);
 
   // A socket that still answers belongs to a daemon that never exited: this
   // generation lost the port and must not unlink a live path.
@@ -290,23 +320,31 @@ function unlinkStaleSocket(socketPath: string): void {
   }
 }
 
-function handleRequest(req: Request, state: State): Response {
+async function handleRequest(req: Request, state: State): Promise<Response> {
   try {
     const url = new URL(req.url);
-    if (req.method !== "GET" && req.method !== "HEAD") return plain("Method Not Allowed", 405);
+    // The write route is the one POST surface; every other route stays
+    // GET/HEAD, and a wrong method is refused before authorisation.
+    const isWrite = url.pathname.startsWith("/__write/");
+    if (req.method !== "GET" && req.method !== "HEAD" && !(isWrite && req.method === "POST")) {
+      return plain("Method Not Allowed", 405);
+    }
     if (url.pathname === "/__openx") {
       if (req.method !== "GET") return plain("Method Not Allowed", 405);
       return json({ app: APP, uid: process.getuid?.() ?? 0, pid: process.pid, version: VERSION });
     }
     // The port's own root is public: it says what this daemon is instead of
     // answering a bare 403 the visitor cannot act on.
-    if (url.pathname === "/") return landing(req, "home", 200);
+    if (url.pathname === "/") return landing(req, "home", 200, undefined, state.theme);
     const byToken = url.searchParams.get("token") === state.token;
-    if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403);
+    if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403, undefined, state.theme);
     state.lastActivity = Date.now();
     log(state, requestLine(req.method, url.pathname));
 
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
+    if (url.pathname.startsWith("/__tree/")) return serveTree(req, state, url.pathname);
+    if (url.pathname.startsWith("/__dirs/")) return serveDirs(req, state, url.pathname, url);
+    if (isWrite) return serveWrite(req, state, url.pathname);
 
     // The change stream sits inside the auth gate like every other route, and
     // answers a method other than GET with 405 rather than pretending to be a
@@ -319,14 +357,14 @@ function handleRequest(req: Request, state: State): Response {
     }
 
     const match = /^\/(f|d)\/([0-9a-z]{8})(\/.*)?$/.exec(url.pathname);
-    if (!match) return miss(req, "not-found", 404, url.pathname);
+    if (!match) return miss(req, "not-found", 404, url.pathname, state.theme);
     const [, prefix, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
-    if (!entry) return miss(req, "revoked", 404);
+    if (!entry) return miss(req, "revoked", 404, undefined, state.theme);
     // The prefix names the kind of entry, and the kind is what decides which
     // prefix an entry answers under: the other one is a miss, never a
     // second route to the same tree.
-    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return miss(req, "not-found", 404, url.pathname);
+    if (prefix !== (entry.kind === "dir" ? "d" : "f")) return miss(req, "not-found", 404, url.pathname, state.theme);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -343,11 +381,12 @@ function handleRequest(req: Request, state: State): Response {
     // A HEAD never sets a cookie: only a GET may turn a token into a session.
     if (byToken && !isHead(req)) headers.set("Set-Cookie", cookieFor(state));
 
+    const writable = state.write && entry.kind === "dir" && !entry.readOnly;
     if (rest === undefined) {
       const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
-      return serveResource(req, headers, entry, target, navigation);
+      return serveResource(req, headers, entry, target, navigation, state.token, state.theme, writable);
     }
-    return serveResource(req, headers, entry, rest, navigation);
+    return serveResource(req, headers, entry, rest, navigation, state.token, state.theme, writable);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
     return plain("Internal Error", 500);
@@ -379,7 +418,8 @@ function serveAsset(req: Request, byToken: boolean, state: State, pathname: stri
   headers.set("Content-Type", asset.mediaType);
   headers.set("Content-Length", String(asset.body.byteLength));
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  return new Response(isHead(req) ? null : asset.body, { status: 200, headers });
+  // Bun takes the bytes; the DOM types Response is declared against do not.
+  return new Response(isHead(req) ? null : (asset.body as unknown as BodyInit), { status: 200, headers });
 }
 
 function entryCanonicalUrl(entry: Entry, url: URL): URL {
@@ -424,34 +464,53 @@ function serveResource(
   entry: Entry,
   rawRest: string,
   navigation: boolean,
+  token: string,
+  theme: Theme,
+  writable: boolean,
 ): Response {
   const file = resolvePath(entry.root, rawRest);
-  if (!file) return miss(req, "not-found", 404);
+  if (!file) return miss(req, "not-found", 404, undefined, theme);
   let stat: Stats;
   try {
     stat = statSync(file);
   } catch {
-    return miss(req, "not-found", 404);
+    return miss(req, "not-found", 404, undefined, theme);
   }
-  if (stat.isDirectory()) return serveIndex(req, headers, entry, file);
+  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token, theme, writable);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
-  if (!stat.isFile()) return miss(req, "not-found", 404);
+  if (!stat.isFile()) return miss(req, "not-found", 404, undefined, theme);
 
   const name = basename(file);
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, stat.size);
+  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, theme);
 
   const reported = Bun.file(file).type || "";
-  const decision = navigation
+  const decision: Decision = navigation
     ? decide({
         type: reported,
         navigation: true,
+        path: file,
         sample: needsSample(reported) ? readSample(file) : undefined,
       })
     : { inline: true, type: reported || "application/octet-stream" };
+
+  // A navigation may be handed to a page renderer. Anything else keeps the
+  // file's own bytes and type, which is what `curl` and every subresource
+  // expect; one case per renderer is the whole routing seam.
+  switch (decision.renderer) {
+    case "code":
+      return serveCode(req, headers, entry, file, name, theme);
+    case "csv":
+      return serveCsv(req, headers, entry, file, name, theme);
+    case "svg":
+      // The wrapper reads nothing: the browser fetches the image itself.
+      return serveSvg(req, headers, entry, file, name, theme);
+    case "notebook":
+      return serveNotebook(req, headers, entry, file, name, theme);
+  }
 
   headers.set("Content-Type", decision.type);
   headers.set("Content-Disposition", contentDisposition(decision.inline, name));
@@ -472,34 +531,447 @@ function serveResource(
  * A file entry's served root is its parent directory; the directory itself is
  * there only so relative subresources resolve. It stays unlistable.
  */
-function serveIndex(req: Request, headers: Headers, entry: Entry, dir: string): Response {
-  if (entry.kind !== "dir") return miss(req, "not-found", 404);
+function serveIndex(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  dir: string,
+  token: string,
+  theme: Theme,
+  writable: boolean,
+): Response {
+  if (entry.kind !== "dir") return miss(req, "not-found", 404, undefined, theme);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
   // reports the index's headers without a redirect (a 302 cannot carry them).
-  if (!isHead(req)) {
-    const url = new URL(req.url);
-    if (!url.pathname.endsWith("/")) {
-      url.pathname += "/";
-      return redirect(url, headers);
-    }
+  const url = new URL(req.url);
+  if (!isHead(req) && !url.pathname.endsWith("/")) {
+    url.pathname += "/";
+    return redirect(url, headers);
   }
 
-  const nonce = crypto.randomUUID();
-  const html = directoryPage({ id: entry.id, root: entry.root, dir, nonce });
-  if (html === null) return miss(req, "not-found", 404);
+  // The pane's file is named by the page's own query, relative to this
+  // directory. A file that has gone missing leaves the pane empty rather than
+  // costing the reader the tree.
+  const chosen = url.searchParams.get("file");
+  let file: string | null = null;
+  let notice: PageNotice | null = null;
+  if (chosen !== null && chosen !== "") {
+    const candidate = treePath(dir, chosen);
+    try {
+      if (candidate !== null && statSync(candidate).isFile()) file = candidate;
+    } catch {
+      // a path that vanished between the two calls is simply not shown
+    }
+    if (file === null) notice = staleFile(dir, chosen);
+  }
+  const selected = file === null ? null : relative(dir, file).split(sep).join("/");
+  const pane = file === null ? null : paneForFile(dir, file);
+  // The tree's filter is part of the address: a reader who narrowed the list
+  // keeps it when they open a file, and a link can carry it.
+  const filter = (url.searchParams.get("q") ?? "").trim();
 
+  const nonce = crypto.randomUUID();
+  const html = directoryPage({
+    id: entry.id,
+    dir,
+    rel: encodePath(relative(entry.root, dir).split(sep).join("/")),
+    selected,
+    pane,
+    notice,
+    crumbs: crumbsFor(entry, dir),
+    query: filter === "" ? null : filter,
+    nonce,
+    token,
+    theme,
+    writable,
+    servedRoot: entry.root,
+  });
+  if (html === null) return miss(req, "not-found", 404, undefined, theme);
+  const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
+  if (pane?.stream === undefined) return serveGenerated(req, headers, page, html);
+  const marker = html.indexOf(PANE_STREAM_MARKER);
+  if (marker === -1) return serveGenerated(req, headers, page, html);
+  const before = html.slice(0, marker);
+  const after = html.slice(marker + PANE_STREAM_MARKER.length);
+  const stream = pane.stream;
+  async function* body(): AsyncGenerator<string> {
+    yield before;
+    yield* paneStreamChunks(stream);
+    yield after;
+  }
+  return serveGenerated(req, headers, page, body());
+}
+
+/**
+ * A `?file=` value this directory cannot show. The page keeps the tree, so the
+ * message only has to explain which of the three cases it is: a folder, a path
+ * that no longer exists, or a value that tries to leave the directory.
+ */
+function staleFile(dir: string, chosen: string): PageNotice {
+  const shown = chosen.length > 120 ? chosen.slice(0, 119) + "…" : chosen;
+  const candidate = treePath(dir, chosen);
+  if (candidate === null) {
+    return { text: t("notice.staleFileMoved", { shown }) };
+  }
+  try {
+    if (statSync(candidate).isDirectory()) {
+      return { text: t("notice.staleFolder", { shown }) };
+    }
+  } catch {
+    // it was a file a moment ago; the plain sentence below still holds
+  }
+  return { text: t("notice.staleOther", { shown }) };
+}
+
+/** The chosen file as the pane sees it: the same decisions a page makes. */
+function paneForFile(dir: string, file: string): PaneView {
+  const reported = Bun.file(file).type || "";
+  const path = relative(dir, file).split(sep).join("/");
+  return paneFor({
+    file,
+    path,
+    url: encodePath(path),
+    type: reported,
+    size: statSync(file).size,
+    sample: readSample(file),
+  });
+}
+
+/** The page's own directory, from the served root down, each step a link. */
+function crumbsFor(entry: Entry, dir: string): Crumb[] {
+  const crumbs: Crumb[] = [{ name: basename(entry.path), href: `/d/${entry.id}/` }];
+  const rel = relative(entry.root, dir);
+  let trail = "";
+  for (const part of rel === "" ? [] : rel.split(sep)) {
+    trail += encodeSegment(part) + "/";
+    crumbs.push({ name: part, href: `/d/${entry.id}/${trail}` });
+  }
+  return crumbs;
+}
+
+const TREE_PATH = /^\/__tree\/([0-9a-z]{8})(\/.*)?$/;
+
+/**
+ * One directory's direct children, for the tree's lazy expansion. The tree
+ * addresses its own paths relative to the page, so this answers with names
+ * relative to the directory asked for and the client puts the prefix back.
+ */
+function serveTree(req: Request, state: State, pathname: string): Response {
+  if (req.method !== "GET") return plain("Method Not Allowed", 405);
+  const match = TREE_PATH.exec(pathname);
+  if (match === null) return plain("Not Found", 404);
+  const entry = state.entries.get(match[1]!);
+  if (entry === undefined || entry.kind !== "dir") return plain("Not Found", 404);
+  const dir = resolvePath(entry.root, match[2] ?? "");
+  if (dir === null) return plain("Not Found", 404);
+  try {
+    if (!statSync(dir).isDirectory()) return plain("Not Found", 404);
+  } catch {
+    return plain("Not Found", 404);
+  }
+  const writable = state.write && !entry.readOnly;
+  // A filter is asked of the daemon because the tree has only loaded the levels
+  // the reader opened: a name three folders down is not in its model yet.
+  const query = new URL(req.url).searchParams.get("q");
+  if (query !== null) {
+    const found = findListing(dir, query);
+    return json({
+      ...found,
+      ...(writable ? { editable: editabilityForListing(entry.root, dir, found.paths).editable } : {}),
+    });
+  }
+  const listing = childListing(dir, "");
+  return json({
+    paths: listing.paths,
+    unloadedDirectories: listing.unloaded,
+    ...(writable ? { editable: editabilityForListing(entry.root, dir, listing.paths).editable } : {}),
+  });
+}
+
+const DIRS_PATH = /^\/__dirs\/([0-9a-z]{8})$/;
+const WRITE_PATH = /^\/__write\/([0-9a-z]{8})$/;
+/** A save carries a text file up to 2 MiB, with room for JSON escaping. */
+const WRITE_BODY_LIMIT = 9 * 1024 * 1024;
+
+function writeError(
+  status: number,
+  kind: string,
+  message: string,
+  details?: Record<string, unknown>,
+): Response {
+  return json({ ...(details ?? {}), ok: false, error: kind, message }, status);
+}
+
+function writableEntry(state: State, id: string): RegistryEntry | Response {
+  const entry = state.entries.get(id);
+  if (entry === undefined) return writeError(404, "not-found", t("daemon.noEntry"));
+  if (!state.write) return writeError(403, "forbidden", t("daemon.writeOff"));
+  if (entry.kind !== "dir") return writeError(403, "forbidden", t("daemon.fileEntryReadOnly"));
+  if (entry.readOnly) return writeError(403, "forbidden", t("daemon.entryReadOnly"));
+  return entry;
+}
+
+/**
+ * Folder suggestions for the Move to dialog: only existing real folders inside
+ * a writable directory entry's root, never symlinks. The same write-mode and
+ * read-only gates as the write surface apply, so a read-only page cannot use it.
+ */
+function serveDirs(req: Request, state: State, pathname: string, url: URL): Response {
+  if (req.method !== "GET") return writeError(405, "method-not-allowed", t("daemon.useGet"));
+  const match = DIRS_PATH.exec(pathname);
+  if (match === null) return writeError(404, "not-found", t("daemon.noEntry"));
+  const gated = writableEntry(state, match[1]!);
+  if (gated instanceof Response) return gated;
+  const query = url.searchParams.get("q") ?? "";
+  if (query.length > 1024) return writeError(400, "bad-request", t("daemon.queryTooLong"));
+  try {
+    const result = completeDirectories(gated.root, query);
+    return json({ ok: true, ...result });
+  } catch (error) {
+    if (error instanceof FsError) return writeError(fsStatusForError(error), error.kind, error.message, error.details);
+    throw error;
+  }
+}
+
+function parseBaseline(value: unknown): EditBaseline | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.mtimeMs !== "number" ||
+    !Number.isFinite(record.mtimeMs) ||
+    typeof record.size !== "number" ||
+    !Number.isInteger(record.size) ||
+    record.size < 0
+  ) {
+    return null;
+  }
+  return { mtimeMs: record.mtimeMs, size: record.size };
+}
+
+type WriteHandler = (entry: RegistryEntry, body: Record<string, unknown>) => Response;
+
+function editLoad(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  const loaded = readForEdit(entry.root, body.path);
+  return json({ ok: true, ...loaded });
+}
+
+function editSave(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  if (typeof body.content !== "string") {
+    return writeError(400, "bad-request", t("error.contentText"));
+  }
+  if (body.overwrite !== undefined && typeof body.overwrite !== "boolean") {
+    return writeError(400, "bad-request", t("error.overwriteBool"));
+  }
+  const baseline = parseBaseline(body.baseline);
+  if (baseline === null) {
+    return writeError(400, "bad-request", t("daemon.baselineParts"));
+  }
+  const saved = saveForEdit(entry.root, {
+    path: body.path,
+    content: body.content,
+    baseline,
+  });
+  return json({ ok: true, ...saved });
+}
+
+function writeDelete(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  if (body.recursive !== undefined && typeof body.recursive !== "boolean") {
+    return writeError(400, "bad-request", t("error.recursiveBool"));
+  }
+  if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
+    return writeError(400, "bad-request", t("daemon.dryRunBool"));
+  }
+  if (body.dryRun === true) {
+    return json({ ok: true, ...describeEntry(entry.root, body.path) });
+  }
+  const deleted = deleteEntry(entry.root, {
+    path: body.path,
+    recursive: body.recursive as boolean | undefined,
+  });
+  return json({ ok: true, ...deleted });
+}
+
+function writeCreate(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (body.kind !== "file" && body.kind !== "dir") {
+    return writeError(400, "bad-request", t("error.createKind"));
+  }
+  if (body.parent !== undefined && typeof body.parent !== "string") {
+    return writeError(400, "bad-request", t("daemon.parentRelative"));
+  }
+  if (body.name !== undefined && typeof body.name !== "string") {
+    return writeError(400, "bad-request", t("daemon.nameString"));
+  }
+  const created = createEntry(entry.root, {
+    kind: body.kind,
+    parent: body.parent as string | undefined,
+    name: body.name as string | undefined,
+  });
+  return json({ ok: true, ...created }, 201);
+}
+
+function writeMove(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  if (typeof body.to !== "string") {
+    return writeError(400, "bad-request", t("daemon.targetRelative"));
+  }
+  if (body.replace !== undefined && typeof body.replace !== "boolean") {
+    return writeError(400, "bad-request", t("error.replaceBool"));
+  }
+  const moved = moveEntry(entry.root, {
+    path: body.path,
+    to: body.to,
+    replace: body.replace as boolean | undefined,
+  });
+  return json({ ok: true, ...moved });
+}
+
+function writeDuplicate(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  const duplicated = duplicateEntry(entry.root, { path: body.path });
+  return json({ ok: true, ...duplicated });
+}
+
+function writeRename(entry: RegistryEntry, body: Record<string, unknown>): Response {
+  if (typeof body.path !== "string") {
+    return writeError(400, "bad-request", t("daemon.pathRelative"));
+  }
+  if (typeof body.name !== "string") {
+    return writeError(400, "bad-request", t("daemon.nameString"));
+  }
+  if (body.replace !== undefined && typeof body.replace !== "boolean") {
+    return writeError(400, "bad-request", t("error.replaceBool"));
+  }
+  const renamed = renameEntry(entry.root, {
+    path: body.path,
+    name: body.name,
+    replace: body.replace as boolean | undefined,
+  });
+  return json({ ok: true, ...renamed });
+}
+
+const WRITE_HANDLERS: Record<string, WriteHandler> = {
+  "edit-load": editLoad,
+  "edit-save": editSave,
+  delete: writeDelete,
+  create: writeCreate,
+  move: writeMove,
+  duplicate: writeDuplicate,
+  rename: writeRename,
+};
+
+/**
+ * The write surface: one JSON endpoint per operation on directory entries.
+ * Authentication is the same origin cookie/token as every other route; write
+ * mode and the entry's read-only state are checked before the body is read.
+ */
+async function serveWrite(req: Request, state: State, pathname: string): Promise<Response> {
+  if (req.method !== "POST") return writeError(405, "method-not-allowed", t("daemon.usePost"));
+  const match = WRITE_PATH.exec(pathname);
+  if (match === null) return writeError(404, "not-found", t("daemon.noEntry"));
+  const gated = writableEntry(state, match[1]!);
+  if (gated instanceof Response) return gated;
+
+  const type = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (!type.startsWith("application/json")) {
+    return writeError(400, "bad-request", t("daemon.expectedJson"));
+  }
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > WRITE_BODY_LIMIT) {
+    return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
+  }
+  const text = await req.text();
+  if (text.length > WRITE_BODY_LIMIT) {
+    return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return writeError(400, "bad-json", t("daemon.invalidJson"));
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return writeError(400, "bad-request", t("daemon.bodyObject"));
+  }
+  const body = parsed as Record<string, unknown>;
+  const handler = typeof body.op === "string" ? WRITE_HANDLERS[body.op] : undefined;
+  if (handler === undefined) return writeError(400, "bad-request", t("daemon.unsupportedOp"));
+  try {
+    return handler(gated, body);
+  } catch (error) {
+    if (error instanceof FsError) {
+      return writeError(fsStatusForError(error), error.kind, error.message, error.details);
+    }
+    throw error;
+  }
+}
+
+interface GeneratedPage {
+  /** The page's own nonce: its inline script slot is the only script it runs. */
+  nonce: string;
+  /** Present when the page is a file's: the response then names that file. */
+  name?: string;
+  /** Markdown pages may reference remote images, so diagram icons load. */
+  images?: boolean;
+  /** The directory page frames a pdf or a served html from its own origin. */
+  frame?: boolean;
+}
+
+/**
+ * The one response shape every generated page has: the page's CSP for its
+ * nonce and a streamed HTML body. Generated pages are chunked (no Content-Length
+ * is known up front); HEAD answers the same headers without buffering a body.
+ */
+function serveGenerated(
+  req: Request,
+  headers: Headers,
+  page: GeneratedPage,
+  body: string | AsyncIterable<string>,
+): Response {
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce }));
-  // A generated page has a known length, and HEAD must report what GET would.
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  headers.set(
+    "Content-Security-Policy",
+    pageCsp({ nonce: page.nonce, images: page.images === true, frame: page.frame === true }),
+  );
+  if (page.name !== undefined) headers.set("Content-Disposition", contentDisposition(true, page.name));
+  // A chunked stream carries no Content-Length, so HEAD matches GET's headers
+  // without pulling or rendering the body. Without the header Bun would turn
+  // the empty body into `content-length: 0`.
+  if (isHead(req)) {
+    headers.set("Transfer-Encoding", "chunked");
+    return new Response(null, { status: 200, headers });
+  }
+  const chunks: AsyncIterable<string> =
+    typeof body === "string"
+      ? (async function* () {
+          yield body;
+        })()
+      : body;
+  return streamResponse(chunks, headers);
+}
+
+/** The page's path in the entry, encoded the same way the stream script expects. */
+function documentPath(entry: Entry, file: string): string {
+  return encodePath(relative(entry.root, file).split(sep).join("/"));
 }
 
 /**
  * A Markdown document is rendered into the same generated page shape as the
- * directory index: one nonced inline script slot, the shared generated-page
- * CSP, a known length and a body only on GET.
+ * directory page: one nonced inline script slot, the shared generated-page
+ * CSP, and a body streamed from disk.
  */
 function serveMarkdown(
   req: Request,
@@ -507,35 +979,99 @@ function serveMarkdown(
   entry: Entry,
   file: string,
   name: string,
-  size: number,
+  theme: Theme,
 ): Response {
-  // A document past the render limit keeps its bytes but loses the rendered
-  // page: reading and parsing it here would stall every other request.
-  if (size > MARKDOWN_RENDER_LIMIT) {
-    headers.set("Content-Type", "text/plain; charset=utf-8");
-    headers.set("Content-Disposition", contentDisposition(true, name));
-    headers.set("Content-Length", String(size));
-    headers.set("Accept-Ranges", "bytes");
-    return new Response(isHead(req) ? null : Bun.file(file), { status: 200, headers });
-  }
   const nonce = crypto.randomUUID();
-  // The stream compares event paths against this one, so it is encoded the
-  // same way the daemon encodes the paths it sends.
-  const rel = relative(entry.root, file).split(sep).join("/");
-  const html = markdownPage({
-    source: readFileSync(file, "utf8"),
-    name,
-    nonce,
-    id: entry.id,
-    path: encodePath(rel),
-  });
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", pageCsp({ nonce, images: true }));
-  headers.set("Content-Disposition", contentDisposition(true, name));
-  headers.set("Content-Length", String(Buffer.byteLength(html)));
-  return new Response(isHead(req) ? null : html, { status: 200, headers });
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name, images: true },
+    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+  );
 }
 
+/** A source or text file as the text viewer's page, streamed. */
+function serveCode(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  theme: Theme,
+): Response {
+  const nonce = crypto.randomUUID();
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+  );
+}
+
+/** A csv or tsv file as a table, streamed row by row. */
+function serveCsv(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  theme: Theme,
+): Response {
+  const nonce = crypto.randomUUID();
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    csvPageStream({
+      file,
+      name,
+      nonce,
+      delimiter: /\.tsv$/i.test(file) ? "\t" : ",",
+      id: entry.id,
+      path: documentPath(entry, file),
+      theme,
+    }),
+  );
+}
+
+/**
+ * An SVG as the wrapper page. The file is not read at all: the page only names
+ * it, and the browser fetches it as an image, so a huge SVG costs this daemon
+ * nothing and renders no script.
+ */
+function serveSvg(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  theme: Theme,
+): Response {
+  const nonce = crypto.randomUUID();
+  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file), theme });
+  return serveGenerated(req, headers, { nonce, name }, html);
+}
+
+/**
+ * A notebook as the notebook page: the stored cells and outputs in the order
+ * they were written, parsed incrementally cell by cell.
+ */
+function serveNotebook(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  theme: Theme,
+): Response {
+  const nonce = crypto.randomUUID();
+  return serveGenerated(
+    req,
+    headers,
+    { nonce, name },
+    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+  );
+}
 // --- change streams -------------------------------------------------------
 
 function sseHeaders(): Headers {
@@ -715,9 +1251,9 @@ export function resolvePath(root: string, rawRest: string): string | null {
 }
 
 /** The landing page as a response, for the root and for any navigation. */
-function landing(req: Request, kind: LandingKind, status: number, path?: string): Response {
+function landing(req: Request, kind: LandingKind, status: number, path: string | undefined, theme: Theme): Response {
   const nonce = crypto.randomUUID();
-  const html = landingPage({ kind, nonce, path });
+  const html = landingPage({ kind, nonce, path, theme });
   const headers = baseHeaders();
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce }));
@@ -729,8 +1265,8 @@ function landing(req: Request, kind: LandingKind, status: number, path?: string)
  * A miss a browser can act on: the landing page when the request navigates,
  * the short plain line when it does not, so scripts keep a body they can parse.
  */
-function miss(req: Request, kind: LandingKind, status: number, path?: string): Response {
-  if (isNavigation(req)) return landing(req, kind, status, path);
+function miss(req: Request, kind: LandingKind, status: number, path: string | undefined, theme: Theme): Response {
+  if (isNavigation(req)) return landing(req, kind, status, path, theme);
   return plain(status === 403 ? FORBIDDEN_LINE : "Not Found", status);
 }
 
@@ -740,10 +1276,10 @@ function plain(body: string, status: number): Response {
   return new Response(body, { status, headers });
 }
 
-function json(value: unknown): Response {
+function json(value: unknown, status = 200): Response {
   const headers = baseHeaders();
   headers.set("Content-Type", "application/json; charset=utf-8");
-  return new Response(JSON.stringify(value), { status: 200, headers });
+  return new Response(JSON.stringify(value), { status, headers });
 }
 
 function redirect(url: URL, headers: Headers): Response {
@@ -859,11 +1395,15 @@ async function handleOp(
     case "ping":
       return reply(true, { data: { app: APP, pid: process.pid, version: VERSION } });
     case "register": {
-      const wanted = (envelope.data as { paths?: unknown } | undefined)?.paths;
+      const data = envelope.data as { paths?: unknown; disableWrite?: unknown } | undefined;
+      const wanted = data?.paths;
       if (!Array.isArray(wanted) || wanted.some((p) => typeof p !== "string")) {
         return reply(false, { error: "register needs a paths array" });
       }
-      return register(state, wanted as string[], reply);
+      if (data?.disableWrite !== undefined && typeof data.disableWrite !== "boolean") {
+        return reply(false, { error: "register needs a boolean disableWrite" });
+      }
+      return register(state, wanted as string[], data?.disableWrite === true, reply);
     }
     case "status": {
       const now = Date.now();
@@ -883,6 +1423,7 @@ async function handleOp(
         missing: pathMissing(entry.path),
         registeredAt: entry.registeredAt,
         reused: [...entry.reused],
+        readOnly: entry.kind === "file" || entry.readOnly,
       }));
       return reply(true, {
         data: {
@@ -896,6 +1437,7 @@ async function handleOp(
           idle: state.idleSeconds,
           remaining,
           state: state.stateFile,
+          write: state.write,
           entries,
         },
       });
@@ -982,6 +1524,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
       registeredAt: persisted.registeredAt,
       reused: [...persisted.reused],
       counter: persisted.counter,
+      readOnly: persisted.readOnly === true,
     };
     // A path that vanished while the daemon was down keeps its entry (status
     // says missing); there is simply nothing to watch.
@@ -1031,7 +1574,12 @@ function saveState(state: State): void {
  * a sibling of a file entry, a directory inside a file entry's tree, a parent
  * of existing entries — gets an entry of its own. File entries never absorb.
  */
-function register(state: State, wanted: string[], reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope): Envelope {
+function register(
+  state: State,
+  wanted: string[],
+  disableWrite: boolean,
+  reply: (ok: boolean, extra?: Partial<Envelope>) => Envelope,
+): Envelope {
   // Validate the whole batch and arm nothing until every path is acceptable: a
   // half-registered batch must never be observable.
   const resolved: { path: string; dir: boolean }[] = [];
@@ -1056,10 +1604,16 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
 
   const replied = resolved.map(({ path, dir }) => {
     const existing = [...state.entries.values()].find((entry) => entry.path === path);
-    if (existing) return describe(state, existing, path, false, dir);
+    if (existing) {
+      // A plain re-registration never lifts an existing marker; the flag can
+      // only tighten an entry, and restoring writes means closing it first.
+      if (disableWrite) existing.readOnly = true;
+      return describe(state, existing, path, false, dir);
+    }
 
     const container = directoryEntryContaining(state, path);
     if (container) {
+      if (disableWrite) container.readOnly = true;
       if (!container.reused.includes(path)) container.reused.push(path);
       return describe(state, container, path, true, dir);
     }
@@ -1072,6 +1626,7 @@ function register(state: State, wanted: string[], reply: (ok: boolean, extra?: P
       registeredAt: new Date().toISOString(),
       reused: [],
       counter: 0,
+      readOnly: disableWrite && dir,
     };
     watchEntry(state, entry);
     state.entries.set(entry.id, entry);
@@ -1139,8 +1694,11 @@ export interface WatchHandle {
 /** The two capabilities a watcher needs, so both failure branches are testable. */
 export interface WatchBackend {
   watch(dir: string, recursive: boolean, listener: (filename: string | null) => void): WatchHandle;
-  /** Relative path to a change signature for everything under `root`. */
-  scan(root: string): Map<string, string>;
+  /**
+   * Relative path to a change signature for everything under `root`. An optional
+   * predicate lets a scan skip ignored entries before descending into them.
+   */
+  scan(root: string, skip?: (rel: string, isDir: boolean) => boolean): Map<string, string>;
 }
 
 export interface EntryWatcher {
@@ -1178,7 +1736,7 @@ const fsBackend: WatchBackend = {
       },
     };
   },
-  scan(root) {
+  scan(root, skip) {
     const signatures = new Map<string, string>();
     const walk = (dir: string, prefix: string): void => {
       let entries: Dirent[];
@@ -1194,10 +1752,13 @@ const fsBackend: WatchBackend = {
         const rel = prefix ? prefix + "/" + entry.name : entry.name;
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
+          if (skip?.(rel, true)) continue;
           signatures.set(rel, "d");
           walk(full, rel);
           continue;
         }
+        if (entry.name.startsWith(".openx-tmp-")) continue;
+        if (skip?.(rel, false)) continue;
         try {
           const stat = statSync(full);
           signatures.set(rel, `f:${stat.size}:${stat.mtimeMs}`);
@@ -1241,14 +1802,52 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let lastScan: Map<string, string> | null = null;
   const pending = new Set<string>();
+  // Recently seen kinds, so deleting a file whose name is also a directory-only
+  // pattern does not read as deleting a directory.
+  const kinds = new Map<string, boolean>();
   let closed = false;
 
   const relevant = (rel: string): boolean => only === null || rel === only;
+  const rules = new GitIgnore(options.root);
+  const isGitignore = (rel: string): boolean => rel === ".gitignore" || rel.endsWith("/.gitignore");
+  const skipPredicate = (rel: string, isDir: boolean): boolean => rules.ignores(rel, isDir);
 
-  function queue(rel: string): void {
+  function queue(rel: string, knownDir?: boolean): void {
     if (closed) return;
     const normalized = rel.split("\\").join("/");
+    const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+    if (name.startsWith(".openx-tmp-")) return;
+    if (normalized === "" || isGitignore(normalized)) rules.invalidate();
     if (!relevant(normalized)) return;
+    if (normalized !== "") {
+      let dir = knownDir;
+      if (dir === undefined) {
+        try {
+          dir = statSync(join(options.root, normalized)).isDirectory();
+          kinds.delete(normalized);
+          kinds.set(normalized, dir);
+          if (kinds.size > 512) {
+            const oldest = kinds.keys().next().value;
+            if (oldest !== undefined) kinds.delete(oldest);
+          }
+        } catch {
+          const remembered = kinds.get(normalized);
+          if (remembered !== undefined) {
+            dir = remembered;
+            kinds.delete(normalized);
+          }
+        }
+      }
+      // Check ignored before invalidating: churn inside an ignored directory
+      // must not clear the rule cache for every directory event.
+      const ignored =
+        dir === undefined
+          ? rules.ignores(normalized, false) || rules.ignores(normalized, true)
+          : rules.ignores(normalized, dir);
+      if (ignored) return;
+      // A directory event can add or remove a nested .gitignore.
+      if (dir === true) rules.invalidate();
+    }
     pending.add(normalized);
     if (flushTimer === null) flushTimer = setTimeout(flush, debounceMs);
   }
@@ -1284,7 +1883,7 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     stopPolling();
     lastScan = null;
     try {
-      lastScan = backend.scan(options.root);
+      lastScan = backend.scan(options.root, skipPredicate);
     } catch {
       current = "off";
       return;
@@ -1297,7 +1896,7 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   function pollOnce(): void {
     let next: Map<string, string>;
     try {
-      next = backend.scan(options.root);
+      next = backend.scan(options.root, skipPredicate);
     } catch {
       stopPolling();
       current = "off";
@@ -1307,10 +1906,10 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     lastScan = next;
     if (!previous) return;
     for (const [rel, signature] of next) {
-      if (previous.get(rel) !== signature) queue(rel);
+      if (previous.get(rel) !== signature) queue(rel, signature === "d");
     }
-    for (const rel of previous.keys()) {
-      if (!next.has(rel)) queue(rel);
+    for (const [rel, signature] of previous) {
+      if (!next.has(rel)) queue(rel, signature === "d");
     }
   }
 
