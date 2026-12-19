@@ -9,6 +9,8 @@ import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { getLanguage, t } from "./i18n.ts";
 import { textChunks, textLines } from "./stream.ts";
+import type { FileTreeShell } from "./ui/file-tree.tsx";
+import { SESSION_MENU_SCRIPT } from "./ui/sessions.tsx";
 
 export { escapeHtml } from "./html.ts";
 
@@ -853,6 +855,100 @@ div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid var(--l
 div.cell details.fold { margin: 8px 0 0; }
 div.cell details.fold > summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 div.cell details.fold > summary:hover { color: var(--text); }
+/* single-file native media pages wrapped by openx */
+body.native main { max-width: none; margin: 0; padding: 0; }
+figure.native-image { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+figure.native-image img { display: block; max-width: 100%; max-height: calc(100dvh - 48px); width: auto; height: auto; }
+figure.native-media { margin: 0 auto; min-height: 100dvh; padding: 24px; display: flex; align-items: center; justify-content: center; }
+figure.native-media video { display: block; max-width: 100%; max-height: calc(100dvh - 48px); }
+figure.native-media.native-audio audio { width: min(34rem, 100%); }
+iframe.native-frame { display: block; width: 100%; height: 100dvh; border: 0; background: var(--bg); }
+/* single-file tree drawer: a quiet corner button and a left sheet */
+aside.tree[data-drawer] { position: fixed; inset: 0; z-index: 45; height: auto; min-height: 0; display: block;
+  background: none; border: 0; pointer-events: none; }
+aside.tree[data-drawer] > * { pointer-events: auto; }
+.file-tree-backdrop { position: fixed; inset: 0; z-index: 44; background: var(--backdrop); }
+aside.tree[data-drawer] .tree-handle { position: fixed; top: 12px; left: 12px; z-index: 1; display: inline-flex;
+  align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); opacity: .58; cursor: pointer; font: 600 15px/1 ${PAGE_FONT}; }
+aside.tree[data-drawer] .tree-handle:hover,
+aside.tree[data-drawer] .tree-handle:focus-visible { opacity: 1; color: var(--text); background: var(--surface); }
+aside.tree[data-drawer] .tree-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+aside.tree[data-drawer]:not([data-collapsed]) .tree-handle { display: none; }
+aside.tree[data-drawer] .tree-handle .handle-label,
+aside.tree[data-drawer] .tree-handle .handle-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+aside.tree[data-drawer] .tree-panel { position: fixed; left: 0; top: 0; bottom: 0; z-index: 1; width: 320px; max-width: 88vw;
+  border-right: 1px solid var(--line); box-shadow: var(--shadow-sheet); background: var(--surface); }
+aside.tree[data-drawer] .tree-panel[hidden] { display: none; }
+aside.tree[data-drawer] .file-tree-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px 10px 16px; flex: none; }
+.file-tree-titles { flex: 1; min-width: 0; }
+.file-tree-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
+.file-tree-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.35 ${PAGE_FONT}; }
+aside.tree[data-drawer] .file-tree-close { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+aside.tree[data-drawer] .file-tree-close:hover { background: var(--hover); color: var(--text); }
+aside.tree[data-drawer] .file-tree-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+aside.tree[data-drawer] .file-tree-close svg { width: 14px; height: 14px; }
+aside.tree[data-drawer] p.tree-note { display: block; }
+@media (pointer: coarse), (max-width: 900px) {
+  aside.tree[data-drawer] .tree-handle { width: 44px; height: 44px; }
+  aside.tree[data-drawer] .file-tree-close { width: 44px; height: 44px; }
+}
+/* open-sessions corner entry: one quiet button opening a right-hand sheet */
+details.sessions-drawer { position: fixed; top: 12px; right: 12px; z-index: 46; }
+/* Keep the directory page's sticky header actions clear of the corner button. */
+body.split section.pane:not(.frame) > header.pane-head { padding-right: 36px; }
+body.split section.pane.frame > header.pane-head { padding-right: calc(clamp(16px, 3vw, 28px) + 36px); }
+@media (max-width: 900px) {
+  body.split section.pane:not(.frame) > header.pane-head { padding-right: 52px; }
+  body.split section.pane.frame > header.pane-head { padding-right: calc(clamp(16px, 3vw, 28px) + 44px); }
+  /* The directory shelf's own bars end before the fixed sessions button. */
+  body.split aside.tree[data-collapsed] .tree-handle { padding-right: 64px; }
+  body.split nav.crumbs { padding-right: 64px; }
+}
+details.sessions-drawer > summary { list-style: none; }
+details.sessions-drawer > summary::-webkit-details-marker { display: none; }
+.sessions-trigger { position: fixed; top: 12px; right: 12px; z-index: 2; width: 28px; height: 28px; display: inline-flex;
+  align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent;
+  color: var(--muted); opacity: .58; cursor: pointer; }
+.sessions-trigger:hover, .sessions-trigger:focus-visible, details.sessions-drawer[open] .sessions-trigger {
+  opacity: 1; color: var(--text); background: var(--surface); }
+.sessions-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sessions-trigger svg { width: 16px; height: 16px; }
+.sessions-backdrop { position: fixed; inset: 0; z-index: 1; background: var(--backdrop); }
+.sessions-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 2; width: 320px; max-width: 88vw; display: flex;
+  flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-sheet); }
+.sessions-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px 10px 16px; }
+.sessions-head > div { flex: 1; min-width: 0; }
+.sessions-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
+.sessions-title { font: 600 14px/1.35 ${PAGE_FONT}; }
+.sessions-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.sessions-close:hover { background: var(--hover); color: var(--text); }
+.sessions-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sessions-close svg { width: 14px; height: 14px; }
+.sessions-body { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 10px; }
+.sessions-list { list-style: none; margin: 0; padding: 0; }
+.session-link { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--text);
+  text-decoration: none; }
+.session-link:hover { background: var(--hover); }
+.session-link[aria-current="page"] { background: var(--selection); }
+.session-link.missing { opacity: .5; }
+.session-ico { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+.session-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.session-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.35 ${PAGE_FONT}; }
+.session-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11.5px/1.4 ${PAGE_MONO}; }
+.session-badge { flex: none; align-self: center; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--muted); font: 10.5px/1.5 ${PAGE_FONT}; }
+.session-link[aria-current="page"] .session-badge { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }
+.sessions-foot { margin: 8px 6px 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted);
+  font: 11.5px/1.5 ${PAGE_FONT}; }
+@media (pointer: coarse), (max-width: 900px) {
+  .sessions-trigger { width: 44px; height: 44px; }
+  .sessions-close { width: 44px; height: 44px; }
+  .session-link { padding: 9px 8px; }
+}
 `;
 
 export interface PageCspOptions {
@@ -1276,6 +1372,10 @@ export interface GeneratedPageInput {
   lang?: string;
   /** The configured page theme; auto follows the system colour scheme. */
   theme?: Theme;
+  /** The single-file page's left tree drawer shell; absent on directory pages. */
+  tree?: FileTreeShell;
+  /** Server-rendered open-sessions menu placed after </main>. */
+  sessions?: string;
 }
 
 /**
@@ -1291,7 +1391,12 @@ export function generatedPageParts({
   bodyClass = "",
   lang = getLanguage(),
   theme = "auto",
+  tree,
+  sessions,
 }: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
+  const inlineScript = [tree?.script, script, sessions ? SESSION_MENU_SCRIPT : ""]
+    .filter((part) => part !== undefined && part !== "")
+    .join("\n");
   const head = [
     `<!doctype html><html lang="${escapeHtml(lang)}" data-theme="${theme}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -1302,11 +1407,11 @@ export function generatedPageParts({
     // The inline script comes before the deferred bundles: the nonce and the
     // durable 'self' in script-src authorise this order. The change-stream and
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
-    nonce ? `<script nonce="${escapeHtml(nonce)}">${script}</script>` : "",
+    nonce ? `<script nonce="${escapeHtml(nonce)}">${inlineScript}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
-    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>`,
+    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>${tree?.markup ?? ""}`,
   ].join("");
-  return { head, tail: "</main></body></html>" };
+  return { head, tail: `</main>${sessions ?? ""}</body></html>` };
 }
 
 export function generatedPage(input: GeneratedPageInput): string {
@@ -1426,6 +1531,10 @@ export interface MarkdownPageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  /** The single-file page's left tree drawer shell. */
+  tree?: FileTreeShell;
+  /** Server-rendered open-sessions menu. */
+  sessions?: string;
 }
 
 /**
@@ -1495,7 +1604,7 @@ export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput,
   return { title, html: body, script: boot, assets: ["pele.js"] };
 }
 
-export function markdownPage({ source, name, nonce, id, path, theme }: MarkdownPageInput): string {
+export function markdownPage({ source, name, nonce, id, path, theme, tree, sessions }: MarkdownPageInput): string {
   const view = markdownView({ source, name, id, path });
   return generatedPage({
     title: view.title,
@@ -1504,6 +1613,8 @@ export function markdownPage({ source, name, nonce, id, path, theme }: MarkdownP
     script: view.script,
     assets: view.assets,
     theme,
+    tree,
+    sessions,
   });
 }
 
@@ -1803,6 +1914,8 @@ export async function* markdownPageStream({
   id,
   path,
   theme,
+  tree,
+  sessions,
 }: {
   file: string;
   name: string;
@@ -1810,10 +1923,12 @@ export async function* markdownPageStream({
   id?: string;
   path?: string;
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }): AsyncGenerator<string> {
   const title = await markdownTitle(file, name);
   const script = id ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false }) : mermaidBoot();
-  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"], theme });
+  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"], theme, tree, sessions });
   yield parts.head;
   yield* markdownChunks(file);
   yield parts.tail;

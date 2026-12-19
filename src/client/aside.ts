@@ -10,6 +10,7 @@ export interface AsideData {
   label: string;
   paneName: string | null;
   writable?: boolean;
+  drawer?: boolean;
 }
 
 export function mountAside(data: AsideData, paths: string[], query: string | null): void {
@@ -29,6 +30,7 @@ export function mountAside(data: AsideData, paths: string[], query: string | nul
       paths,
       query,
       writable: data.writable === true,
+      drawer: data.drawer === true,
     }),
   );
 }

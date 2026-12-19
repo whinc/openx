@@ -11,6 +11,7 @@ import { formatBytes, generatedPage, generatedPageParts, renderMarkdown, sanitiz
 import { codeLanguage, extensionOf } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
+import type { FileTreeShell } from "./ui/file-tree.tsx";
 
 /**
  * Bytes of source one Prism call sees. Prism's TypeScript grammar goes
@@ -31,6 +32,8 @@ export interface CodePageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }
 
 /**
@@ -38,9 +41,9 @@ export interface CodePageInput {
  * code rather than client script: both columns are `white-space: pre`, so a
  * wrapped or scrolled line cannot move the numbering out of step.
  */
-export function codePage({ source, name, nonce, id, path, theme }: CodePageInput): string {
+export function codePage({ source, name, nonce, id, path, theme, tree, sessions }: CodePageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeView(source, name).html;
-  return entryPage({ name, body, nonce, id, path, theme });
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
 }
 
 /** The one generated-page shell shared by the per-file viewer pages. */
@@ -51,6 +54,9 @@ function entryPage({
   id,
   path,
   theme,
+  tree,
+  sessions,
+  bodyClass,
 }: {
   name: string;
   body: string;
@@ -58,9 +64,12 @@ function entryPage({
   id?: string;
   path?: string;
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
+  bodyClass?: string;
 }): string {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme });
+  return generatedPage({ title: name, body, nonce, script, theme, tree, sessions, bodyClass });
 }
 
 /** The viewer's markup alone: the page adds its heading, the pane does not. */
@@ -170,6 +179,8 @@ export async function* codePageStream({
   id,
   path,
   theme,
+  tree,
+  sessions,
 }: {
   file: string;
   name: string;
@@ -177,9 +188,11 @@ export async function* codePageStream({
   id?: string;
   path?: string;
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme });
+  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* codeViewStream(file, name);
@@ -200,6 +213,8 @@ export interface CsvPageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }
 
 /**
@@ -207,10 +222,9 @@ export interface CsvPageInput {
  * body row, and a cell's own markup is escaped rather than parsed. The row cap
  * is stated in the page instead of being silent.
  */
-export function csvPage({ source, name, nonce, delimiter, id, path, theme }: CsvPageInput): string {
+export function csvPage({ source, name, nonce, delimiter, id, path, theme, tree, sessions }: CsvPageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + csvView(source, delimiter).html;
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme });
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
 }
 
 /** The table and its row note, without the page around them. */
@@ -455,6 +469,8 @@ export async function* csvPageStream({
   id,
   path,
   theme,
+  tree,
+  sessions,
 }: {
   file: string;
   name: string;
@@ -463,9 +479,11 @@ export async function* csvPageStream({
   id?: string;
   path?: string;
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme });
+  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* csvViewStream(file, delimiter);
@@ -482,6 +500,8 @@ export interface SvgPageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }
 
 /**
@@ -489,12 +509,12 @@ export interface SvgPageInput {
  * script does not run, so the file is neither rewritten nor sanitised and a
  * navigation cannot execute what it carries.
  */
-export function svgPage({ name, nonce, id, path, theme }: SvgPageInput): string {
+export function svgPage({ name, nonce, id, path, theme, tree, sessions }: SvgPageInput): string {
   const reference = escapeHtml(lastSegment(path === undefined || path === "" ? encodePath(name) : path));
   const body =
     `<h1 class="path">${escapeHtml(name)}</h1>` +
     svgView(reference, name).html;
-  return entryPage({ name, body, nonce, id, path, theme });
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
 }
 
 /**
@@ -572,6 +592,8 @@ export interface DownloadPageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }
 
 /**
@@ -579,10 +601,45 @@ export interface DownloadPageInput {
  * own URL and adds the attachment query, which turns the response into an
  * attachment.
  */
-export function downloadPage({ name, size, nonce, id, path, theme }: DownloadPageInput): string {
+export function downloadPage({ name, size, nonce, id, path, theme, tree, sessions }: DownloadPageInput): string {
   const base = lastSegment(path === undefined || path === "" ? encodePath(name) : path);
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + downloadView({ name, size, href: downloadHref(base) });
-  return entryPage({ name, body, nonce, id, path, theme });
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
+}
+
+export type NativeKind = "image" | "video" | "audio" | "frame";
+
+/** A browser-native file wrapped in the same shell as the generated viewers. */
+export function nativePage({
+  name,
+  kind,
+  src,
+  nonce,
+  id,
+  path,
+  theme,
+  tree,
+  sessions,
+}: {
+  name: string;
+  kind: NativeKind;
+  src: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+  theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
+}): string {
+  const body =
+    kind === "image"
+      ? `<figure class="native-image"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}"></figure>`
+      : kind === "video"
+        ? `<figure class="native-media"><video controls src="${escapeHtml(src)}"></video></figure>`
+        : kind === "audio"
+          ? `<figure class="native-media native-audio"><audio controls src="${escapeHtml(src)}"></audio></figure>`
+          : `<iframe class="native-frame" src="${escapeHtml(src)}" title="${escapeHtml(name)}"></iframe>`;
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions, bodyClass: "native" });
 }
 
 export interface NotebookPageInput {
@@ -594,6 +651,8 @@ export interface NotebookPageInput {
   path?: string;
   /** The configured page theme; auto follows the system. */
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }
 
 interface NotebookCell {
@@ -629,10 +688,9 @@ function parseNotebook(source: string): Notebook | null {
  * its own form. Nothing is executed here - the file's stored outputs are all
  * this page ever shows.
  */
-export function notebookPage({ source, name, nonce, id, path, theme }: NotebookPageInput): string {
+export function notebookPage({ source, name, nonce, id, path, theme, tree, sessions }: NotebookPageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + notebookView(source).html;
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme });
+  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
 }
 
 /** The cells and their stored outputs, without the page around them. */
@@ -1239,6 +1297,8 @@ export async function* notebookPageStream({
   id,
   path,
   theme,
+  tree,
+  sessions,
 }: {
   file: string;
   name: string;
@@ -1246,9 +1306,11 @@ export async function* notebookPageStream({
   id?: string;
   path?: string;
   theme?: Theme;
+  tree?: FileTreeShell;
+  sessions?: string;
 }): AsyncGenerator<string> {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme });
+  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
   yield parts.head;
   yield `<h1 class="path">${escapeHtml(name)}</h1>`;
   yield* notebookViewStream(file);

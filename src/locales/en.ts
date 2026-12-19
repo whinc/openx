@@ -24,6 +24,9 @@ export const en = {
   "shelf.noteMove": "↑↓ move · ↵ open",
   "shelf.noteFilter": "/ filter · ? help",
 
+  "tree.browseFiles": "Show the file tree",
+  "tree.currentFolder": "Folder",
+  "tree.drawerNote": "/ filter · Esc close",
   "tree.filesIn": "Files in {{name}}",
   "tree.noMatch": "No files match.",
   "tree.couldNotOpenFolder": "Couldn't open the folder.",
@@ -277,6 +280,12 @@ export const en = {
   "daemon.unsupportedOp": "Unsupported operation.",
   "tree.filterPlaceholder": "Filter names",
   "tree.folderLoadError": "Couldn't open",
+  "sessions.trigger": "Open sessions ({{count}})",
+  "sessions.title": "Open sessions",
+  "sessions.close": "Close sessions",
+  "sessions.current": "Current",
+  "sessions.missing": "Unavailable",
+  "sessions.foot": "Links opened with openx on this machine.",
 } as const;
 
 export type Messages = Record<keyof typeof en, string>;

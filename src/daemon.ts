@@ -48,16 +48,20 @@ import {
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
+import { fileTreeShell, type FileTreeShell } from "./ui/file-tree.tsx";
+import { sessionMenuHtml, type SessionItem } from "./ui/sessions.tsx";
 import {
   codePageStream,
   csvPageStream,
   downloadPage,
   DOWNLOAD_PARAM,
   DOWNLOAD_VALUE,
+  nativePage,
   notebookPageStream,
   svgPage,
+  type NativeKind,
 } from "./viewers.ts";
-import { decide, isMarkdownPath, mediaType, needsSample, type Decision } from "./render-policy.ts";
+import { decide, isMarkdownPath, mediaType, needsSample, normalizeType, type Decision } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
@@ -392,9 +396,9 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
     const writable = state.write && entry.kind === "dir" && !entry.readOnly;
     if (rest === undefined) {
       const target = entry.kind === "dir" ? "/" : "/" + encodeSegment(basename(entry.path));
-      return serveResource(req, headers, entry, target, navigation, state.token, state.theme, writable);
+      return serveResource(req, headers, state, entry, target, navigation, writable);
     }
-    return serveResource(req, headers, entry, rest, navigation, state.token, state.theme, writable);
+    return serveResource(req, headers, state, entry, rest, navigation, writable);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
     return plain("Internal Error", 500);
@@ -466,16 +470,52 @@ function isNavigation(req: Request): boolean {
   return /(^|,)\s*text\/html\b/i.test(req.headers.get("accept") ?? "");
 }
 
+/** A path as a person reads it in the sessions list: $HOME shortened. */
+function shortenHome(path: string): string {
+  const home = process.env.HOME;
+  if (home && (path === home || path.startsWith(home + "/"))) return "~" + path.slice(home.length);
+  return path;
+}
+
+/** The daemon's registered entries as the compact sessions sheet lists them. */
+function sessionsFor(state: State, currentId: string): string {
+  const items: SessionItem[] = [];
+  for (const entry of state.entries.values()) {
+    const name = basename(entry.path) || entry.path;
+    items.push({
+      id: entry.id,
+      kind: entry.kind,
+      name,
+      path: shortenHome(entry.path),
+      href: entry.kind === "dir" ? `/d/${entry.id}/` : `/f/${entry.id}/${encodeSegment(name)}`,
+      current: entry.id === currentId,
+      missing: pathMissing(entry.path),
+    });
+  }
+  return sessionMenuHtml(items);
+}
+
+/** The page wrapper a native preview gets: image, media or a framed document. */
+function nativeKindFor(type: string): NativeKind | null {
+  const bare = normalizeType(type);
+  if (bare.startsWith("image/")) return "image";
+  if (bare.startsWith("video/")) return "video";
+  if (bare.startsWith("audio/")) return "audio";
+  if (bare === "application/pdf" || bare.startsWith("text/html")) return "frame";
+  return null;
+}
+
 function serveResource(
   req: Request,
   headers: Headers,
+  state: State,
   entry: Entry,
   rawRest: string,
   navigation: boolean,
-  token: string,
-  theme: Theme,
   writable: boolean,
 ): Response {
+  const token = state.token;
+  const theme = state.theme;
   const file = resolvePath(entry.root, rawRest);
   if (!file) return miss(req, "not-found", 404, undefined, theme);
   let stat: Stats;
@@ -484,20 +524,40 @@ function serveResource(
   } catch {
     return miss(req, "not-found", 404, undefined, theme);
   }
-  if (stat.isDirectory()) return serveIndex(req, headers, entry, file, token, theme, writable);
+  if (stat.isDirectory()) return serveIndex(req, headers, state, entry, file, writable);
   // Registering a path accepts only a regular file or a directory, so
   // anything else here — a FIFO, a device, a socket — is not served.
   if (!stat.isFile()) return miss(req, "not-found", 404, undefined, theme);
 
   const name = basename(file);
+  const url = new URL(req.url);
   // `?download=1` is what the download page's button asks for: the file's own
   // bytes as an attachment, even though the request is a navigation.
-  const wantsDownload = new URL(req.url).searchParams.get(DOWNLOAD_PARAM) === DOWNLOAD_VALUE;
+  const wantsDownload = url.searchParams.get(DOWNLOAD_PARAM) === DOWNLOAD_VALUE;
+  // Only a page built for this request needs the tree and sessions markup. A
+  // subresource or Range request keeps the raw bytes and must not read the
+  // directory or render the sheet on every chunk it asks for.
+  const pageChrome = () => {
+    const selected = relative(entry.root, file).split(sep).join("/");
+    const filter = (url.searchParams.get("q") ?? "").trim();
+    return {
+      tree:
+        fileTreeShell({
+          entryId: entry.id,
+          entryKind: entry.kind,
+          root: entry.root,
+          selected,
+          query: filter === "" ? null : filter,
+        }) ?? undefined,
+      sessions: sessionsFor(state, entry.id),
+    };
+  };
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
   if (isMarkdownPath(file) && !wantsDownload) {
-    return serveMarkdown(req, headers, entry, file, name, theme);
+    const { tree, sessions } = pageChrome();
+    return serveMarkdown(req, headers, entry, file, name, theme, tree, sessions);
   }
 
   const reported = Bun.file(file).type || "";
@@ -515,18 +575,48 @@ function serveResource(
   // A navigation may be handed to a page renderer. Anything else keeps the
   // file's own bytes and type, which is what `curl` and every subresource
   // expect; one case per renderer is the whole routing seam.
-  switch (decision.renderer) {
-    case "code":
-      return serveCode(req, headers, entry, file, name, theme);
-    case "csv":
-      return serveCsv(req, headers, entry, file, name, theme);
-    case "svg":
-      // The wrapper reads nothing: the browser fetches the image itself.
-      return serveSvg(req, headers, entry, file, name, theme);
-    case "notebook":
-      return serveNotebook(req, headers, entry, file, name, theme);
-    case "download":
-      return serveDownload(req, headers, entry, file, name, stat.size, theme);
+  if (decision.renderer !== undefined) {
+    const { tree, sessions } = pageChrome();
+    switch (decision.renderer) {
+      case "code":
+        return serveCode(req, headers, entry, file, name, theme, tree, sessions);
+      case "csv":
+        return serveCsv(req, headers, entry, file, name, theme, tree, sessions);
+      case "svg":
+        // The wrapper reads nothing: the browser fetches the image itself.
+        return serveSvg(req, headers, entry, file, name, theme, tree, sessions);
+      case "notebook":
+        return serveNotebook(req, headers, entry, file, name, theme, tree, sessions);
+      case "download":
+        return serveDownload(req, headers, entry, file, name, stat.size, theme, tree, sessions);
+    }
+  }
+
+  // A navigation to an image, video, audio, PDF or served HTML keeps the file's
+  // bytes for subresources, but the tab itself gets the same page shell as the
+  // viewers: the sessions entry and the left tree drawer. The page only names
+  // the file; the browser then fetches it from the same URL without a
+  // navigation, which falls through to the raw response below.
+  const nativeKind = navigation && !wantsDownload ? nativeKindFor(decision.type) : null;
+  if (nativeKind !== null) {
+    const { tree, sessions } = pageChrome();
+    const nonce = crypto.randomUUID();
+    const path = documentPath(entry, file);
+    // The page's own URL ends with this file, so its encoded last segment
+    // resolves to the file itself without repeating the directory.
+    const src = path.slice(path.lastIndexOf("/") + 1);
+    const html = nativePage({
+      name,
+      kind: nativeKind,
+      src,
+      nonce,
+      id: entry.id,
+      path,
+      theme,
+      tree,
+      sessions,
+    });
+    return serveGenerated(req, headers, { nonce, name, frame: nativeKind === "frame" }, html);
   }
 
   headers.set("Content-Type", decision.type);
@@ -551,12 +641,13 @@ function serveResource(
 function serveIndex(
   req: Request,
   headers: Headers,
+  state: State,
   entry: Entry,
   dir: string,
-  token: string,
-  theme: Theme,
   writable: boolean,
 ): Response {
+  const token = state.token;
+  const theme = state.theme;
   if (entry.kind !== "dir") return miss(req, "not-found", 404, undefined, theme);
 
   // Only a GET moves a pointer; HEAD answers the resolved resource, so it
@@ -600,6 +691,7 @@ function serveIndex(
     theme,
     writable,
     servedRoot: entry.root,
+    sessions: sessionsFor(state, entry.id),
   });
   if (html === null) return miss(req, "not-found", 404, undefined, theme);
   const page = { nonce, images: pane?.kind === "html", frame: pane?.kind === "frame" };
@@ -688,7 +780,7 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   const match = TREE_PATH.exec(pathname);
   if (match === null) return plain("Not Found", 404);
   const entry = state.entries.get(match[1]!);
-  if (entry === undefined || entry.kind !== "dir") return plain("Not Found", 404);
+  if (entry === undefined) return plain("Not Found", 404);
   const dir = resolvePath(entry.root, match[2] ?? "");
   if (dir === null) return plain("Not Found", 404);
   try {
@@ -696,7 +788,9 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   } catch {
     return plain("Not Found", 404);
   }
-  const writable = state.write && !entry.readOnly;
+  // A file entry's tree is read-only: its served root is the file's folder,
+  // which the tree may browse, but the entry itself is a single file.
+  const writable = state.write && entry.kind === "dir" && !entry.readOnly;
   // A filter is asked of the daemon because the tree has only loaded the levels
   // the reader opened: a name three folders down is not in its model yet.
   const query = new URL(req.url).searchParams.get("q");
@@ -1006,13 +1100,15 @@ function serveMarkdown(
   file: string,
   name: string,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name, images: true },
-    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+    markdownPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme, tree, sessions }),
   );
 }
 
@@ -1024,13 +1120,15 @@ function serveCode(
   file: string,
   name: string,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name },
-    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+    codePageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme, tree, sessions }),
   );
 }
 
@@ -1042,6 +1140,8 @@ function serveCsv(
   file: string,
   name: string,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
@@ -1056,6 +1156,8 @@ function serveCsv(
       id: entry.id,
       path: documentPath(entry, file),
       theme,
+      tree,
+      sessions,
     }),
   );
 }
@@ -1072,9 +1174,11 @@ function serveSvg(
   file: string,
   name: string,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
-  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file), theme });
+  const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file), theme, tree, sessions });
   return serveGenerated(req, headers, { nonce, name }, html);
 }
 
@@ -1087,9 +1191,11 @@ function serveDownload(
   name: string,
   size: number,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
-  const html = downloadPage({ name, size, nonce, id: entry.id, path: documentPath(entry, file), theme });
+  const html = downloadPage({ name, size, nonce, id: entry.id, path: documentPath(entry, file), theme, tree, sessions });
   return serveGenerated(req, headers, { nonce, name }, html);
 }
 
@@ -1104,13 +1210,15 @@ function serveNotebook(
   file: string,
   name: string,
   theme: Theme,
+  tree: FileTreeShell | undefined,
+  sessions: string,
 ): Response {
   const nonce = crypto.randomUUID();
   return serveGenerated(
     req,
     headers,
     { nonce, name },
-    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme }),
+    notebookPageStream({ file, name, nonce, id: entry.id, path: documentPath(entry, file), theme, tree, sessions }),
   );
 }
 // --- change streams -------------------------------------------------------

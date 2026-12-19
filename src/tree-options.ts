@@ -36,8 +36,28 @@ export function comparePaths(left: FileTreeSortEntry, right: FileTreeSortEntry):
   return a.length - b.length;
 }
 
+/** Options shared by the server preload and the client hydration for one tree. */
+export function treeOptions(
+  paths: string[],
+  unloaded: string[],
+  expanded: string[],
+  selected: string | null,
+  query: string | null,
+) {
+  return {
+    id: "openx-tree",
+    paths,
+    unloadedDirectories: unloaded,
+    initialExpandedPaths: expanded,
+    initialSelectedPaths: selected === null ? [] : [selected],
+    // The filter lives in the address too, so opening a file keeps the list
+    // the reader had narrowed it to.
+    initialSearchQuery: query ?? undefined,
+  };
+}
+
 /** What both sides pass: one filter box, one order, readable labels. */
-export function treeSurface(): {
+export function treeSurface(folderLinks = true): {
   search: boolean;
   searchBlurBehavior: "keep";
   fileTreeSearchMode: "hide-non-matches";
@@ -74,8 +94,10 @@ export function treeSurface(): {
       // A folder's name is a link to its own directory page; the chevron and
       // the row around it keep the expand behaviour. It reads as a normal row
       // until hovered or focused, then takes the accent colour and underline.
-      '[data-item-type="folder"] [data-item-section="content"] [data-truncate-container]:hover,' +
-      '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-truncate-container] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }' +
+      (folderLinks
+        ? '[data-item-type="folder"] [data-item-section="content"] [data-truncate-container]:hover,' +
+          '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-truncate-container] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }'
+        : "") +
       // the library's placeholder is #9b9b9e, 2.6:1 on the field's own grey:
       // the one hint the filter has was nearly invisible, and it must follow the theme
       'input::placeholder { color: var(--muted); opacity: 1; }' +

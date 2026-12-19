@@ -50,6 +50,10 @@ interface TreeData {
   writable?: boolean;
   /** Tree-relative file paths the server found editable; absent on read-only pages. */
   editable?: string[];
+  /** "file" on a standalone file page, whose tree drawer is closed by default. */
+  mode?: "file";
+  /** Whether the entry is a file or a directory, for building file URLs. */
+  entryKind?: "file" | "dir";
 }
 
 interface ChildPage {
@@ -114,6 +118,12 @@ function urlFor(file: string): string {
   // The filter travels with the reader: opening a file from a narrowed list
   // must not reopen the whole folder.
   const query = url.searchParams.get("q");
+  if (data?.mode === "file") {
+    const base = (data.entryKind === "dir" ? "/d/" : "/f/") + data.entry;
+    url.pathname = base + "/" + segment(file);
+    url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
+    return url.toString();
+  }
   url.search = "?file=" + segment(file) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
   return url.toString();
 }
@@ -1652,6 +1662,7 @@ function boot(data: TreeData): void {
     void openTreeFileForEdit(target ?? pending);
   }
 
+  const surface = treeSurface(data.mode !== "file" || data.entryKind === "dir");
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -1659,11 +1670,11 @@ function boot(data: TreeData): void {
     initialExpandedPaths: [...expanded],
     initialSelectedPaths: data.initialSelectedPaths,
     initialSearchQuery: data.query ?? undefined,
-    ...treeSurface(),
+    ...surface,
     ...(data.writable === true
       ? {
-          unsafeCSS: treeSurface().unsafeCSS + writeTreeCSS(),
-          labels: { ...treeSurface().labels, contextMenuTrigger: t("tree.rowActions") },
+          unsafeCSS: surface.unsafeCSS + writeTreeCSS(),
+          labels: { ...surface.labels, contextMenuTrigger: t("tree.rowActions") },
           composition: {
             contextMenu: {
               enabled: true,
@@ -1895,7 +1906,9 @@ function boot(data: TreeData): void {
   // The footer teaches the arrow keys; a page that opens with nothing focused
   // answers them with the browser's own scrolling. The chosen row (or the
   // first one) takes focus without dragging the page anywhere.
-  if (document.activeElement === document.body) {
+  const drawerCollapsedAtBoot =
+    data.mode === "file" && document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
+  if (document.activeElement === document.body && drawerCollapsedAtBoot !== true) {
     requestAnimationFrame(() => {
       const row =
         host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ??
@@ -1918,12 +1931,16 @@ function boot(data: TreeData): void {
       if (model.isSearchOpen()) model.closeSearch();
       applySearch("");
     }
-    requestAnimationFrame(() => {
-      const row =
-        host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ??
-        host.shadowRoot?.querySelector<HTMLElement>('[role="treeitem"]');
-      if (row !== null && row !== undefined) row.focus();
-    });
+    const drawerCollapsed =
+      data.mode === "file" && document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
+    if (drawerCollapsed !== true) {
+      requestAnimationFrame(() => {
+        const row =
+          host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ??
+          host.shadowRoot?.querySelector<HTMLElement>('[role="treeitem"]');
+        if (row !== null && row !== undefined) row.focus();
+      });
+    }
   });
 
   // "/" puts the cursor in the filter, the way a mail client does. Typing in a
@@ -1941,7 +1958,7 @@ function boot(data: TreeData): void {
     const field = host.shadowRoot?.querySelector<HTMLInputElement>("input");
     if (field == null) return;
     event.preventDefault();
-    field.focus();
+    requestAnimationFrame(() => field.focus());
   });
 
   const rowPath = (event: Event): string | null => {
@@ -1957,33 +1974,36 @@ function boot(data: TreeData): void {
   // A folder's name is a link to its own directory page, which opens on its
   // README by default; the chevron and the rest of the row still expand it in
   // place. Capture on the shadow root keeps the library's row click out of it.
-  host.shadowRoot?.addEventListener(
-    "click",
-    (event: Event) => {
-      const click = event as MouseEvent;
-      const source = event.composedPath()[0] as Element | undefined;
-      const folder = rowPath(event);
-      if (folder === null || !folder.endsWith("/")) return;
-      if (source?.closest?.("[data-truncate-container]") == null) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const target = directoryUrlFor(window.location.href, data.entry, data.dir, folder);
-      if (click.metaKey || click.ctrlKey || click.shiftKey) {
-        window.open(target, "_blank", "noopener");
-        return;
-      }
-      if (isEditorDirty()) {
-        void confirmDiscard().then((ok) => {
-          if (!ok) return;
-          allowUnload = true;
-          window.location.assign(target);
-        });
-        return;
-      }
-      window.location.assign(target);
-    },
-    true,
-  );
+  // A file entry has no directory page, so its folders only expand in place.
+  if (!(data.mode === "file" && data.entryKind === "file")) {
+    host.shadowRoot?.addEventListener(
+      "click",
+      (event: Event) => {
+        const click = event as MouseEvent;
+        const source = event.composedPath()[0] as Element | undefined;
+        const folder = rowPath(event);
+        if (folder === null || !folder.endsWith("/")) return;
+        if (source?.closest?.("[data-truncate-container]") == null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = directoryUrlFor(window.location.href, data.entry, data.dir, folder);
+        if (click.metaKey || click.ctrlKey || click.shiftKey) {
+          window.open(target, "_blank", "noopener");
+          return;
+        }
+        if (isEditorDirty()) {
+          void confirmDiscard().then((ok) => {
+            if (!ok) return;
+            allowUnload = true;
+            window.location.assign(target);
+          });
+          return;
+        }
+        window.location.assign(target);
+      },
+      true,
+    );
+  }
 
   // Writable pages: the header buttons create in the page's own directory and
   // a right click on blank tree space does the same where the reader clicked.
@@ -2247,6 +2267,7 @@ function boot(data: TreeData): void {
 const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) {
   setLanguage(data.language);
+  (window as unknown as { __openxTreeLoaded?: boolean }).__openxTreeLoaded = true;
   mountAside(data.aside, data.paths, data.query);
   // Boot after the shelf has hydrated, so the tree starts from the committed
   // DOM and the status lines it adds are ours alone.

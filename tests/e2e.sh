@@ -227,6 +227,39 @@ case $final in
 esac
 grep -q 'hello' "$tmp/page.out" && grep -q 'world' "$tmp/page.out" \
   && pass "a navigation renders the text file as a page" || bad "a navigation renders the text file as a page"
+notes_id=$(id_of "$url")
+grep -q 'aside class="tree" aria-label="[^"]*" data-drawer="" data-collapsed=""' "$tmp/page.out" \
+  && pass "the single-file page carries a collapsed tree drawer" \
+  || bad "the single-file page carries a collapsed tree drawer" "$(grep -o '<aside[^>]*>' "$tmp/page.out" | head -n 1)"
+grep -q '<script src="/__assets/' "$tmp/page.out" \
+  && bad "the single-file page loads no client bundle up front" \
+  || pass "the single-file page loads no client bundle up front"
+grep -q '/__assets/[0-9a-f]*/directory.js' "$tmp/page.out" \
+  && pass "the single-file page arms the lazy tree loader" \
+  || bad "the single-file page arms the lazy tree loader"
+grep -q '"mode":"file"' "$tmp/page.out" && grep -q '"entryKind":"file"' "$tmp/page.out" \
+  && pass "the single-file tree boots in file mode" \
+  || bad "the single-file tree boots in file mode"
+grep -q '"selected":"notes.txt"' "$tmp/page.out" \
+  && pass "the single-file tree marks the open file" \
+  || bad "the single-file tree marks the open file"
+grep -q 'data-item-path="notes.txt"' "$tmp/page.out" \
+  && grep -q 'data-item-path="page.html"' "$tmp/page.out" \
+  && pass "the single-file tree lists the containing folder" \
+  || bad "the single-file tree lists the containing folder"
+grep -q 'class="sessions-drawer"' "$tmp/page.out" \
+  && pass "the single-file page carries the sessions entry" \
+  || bad "the single-file page carries the sessions entry"
+grep -q 'class="session-link"[^>]*aria-current="page"' "$tmp/page.out" \
+  && pass "the sessions list marks the current file entry" \
+  || bad "the sessions list marks the current file entry"
+notes_tree=$(req -b "$jar" "$origin/__tree/$notes_id/")
+printf '%s' "$notes_tree" | grep -q '"notes.txt"' \
+  && pass "a file entry's tree expands the containing folder" \
+  || bad "a file entry's tree expands the containing folder" "$(printf '%s' "$notes_tree" | head -c 200)"
+printf '%s' "$notes_tree" | grep -q '"editable"' \
+  && bad "a file entry's tree is read-only" \
+  || pass "a file entry's tree is read-only"
 
 if grep -q "$token" "$tmp/rt/openx.log" 2>/dev/null; then
   bad "log has no token after tokenised requests"
@@ -289,12 +322,20 @@ case $got in
   "200 text/html"*) pass "html keeps its own type" ;;
   *) bad "html keeps its own type" "$got" ;;
 esac
-grep -q '<h1>inline html</h1>' "$tmp/html.out" && pass "html is served as written" || bad "html is served as written"
+grep -q '<iframe class="native-frame" src="page.html"' "$tmp/html.out" \
+  && pass "html navigation gets the native frame page" \
+  || bad "html navigation gets the native frame page" "$(grep -o '<iframe[^>]*>' "$tmp/html.out")"
+req -o "$tmp/html.raw" -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$html_path"
+grep -q '<h1>inline html</h1>' "$tmp/html.raw" && pass "html is served as written" || bad "html is served as written"
 # A remote script is admitted by the served-file policy and nothing else moves:
-# a served html file is still a file, not a generated page.
+# the frame loads the file itself, which keeps its own bytes and policy.
 cdn_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report-cdn.html 2>/dev/null | head -n 1)
 cdn_path=${cdn_url%%\?*}
-cdn_headers=$(req -D - -o "$tmp/cdn.out" -H 'Sec-Fetch-Dest: document' -b "$jar" "$cdn_path" | tr -d '\r')
+cdn_page=$(req -o "$tmp/cdn.page" -H 'Sec-Fetch-Dest: document' -b "$jar" "$cdn_path")
+grep -q '<iframe class="native-frame" src="report-cdn.html"' "$tmp/cdn.page" \
+  && pass "html with a remote script is framed too" \
+  || bad "html with a remote script is framed too" "$(grep -o '<iframe[^>]*>' "$tmp/cdn.page")"
+cdn_headers=$(req -D - -o "$tmp/cdn.out" -H 'Sec-Fetch-Dest: iframe' -b "$jar" "$cdn_path" | tr -d '\r')
 case $(printf '%s' "$cdn_headers" | sed -n 's/^[Cc]ontent-[Tt]ype: //p') in
   text/html*) pass "html with a remote script keeps its own type" ;;
   *) bad "html with a remote script keeps its own type" "$(printf '%s' "$cdn_headers" | grep -i '^content-type:')" ;;
@@ -322,8 +363,14 @@ grep -q 'aria-hidden="true">1|2</pre>' "$tmp/ts.flat" \
   && pass "every line of the file carries its number" || bad "every line of the file carries its number"
 grep -q 'class="language-typescript"' "$tmp/ts.html" \
   && pass "the extension names the grammar" || bad "the extension names the grammar"
-grep -q '/__assets/' "$tmp/ts.html" && bad "the code page ships no client bundle" \
+grep -q '<script src="/__assets/' "$tmp/ts.html" && bad "the code page ships no client bundle" \
   || pass "the code page ships no client bundle"
+grep -q 'aside.tree\[data-drawer\] .tree-handle' "$tmp/ts.html" && pass "the single-file page carries the tree drawer" \
+  || bad "the single-file page carries the tree drawer"
+grep -q '/__assets/[0-9a-f]*/directory.js' "$tmp/ts.html" && pass "the single-file page loads the tree bundle on demand" \
+  || bad "the single-file page loads the tree bundle on demand"
+grep -q 'class="sessions-drawer"' "$tmp/ts.html" && pass "the single-file page carries the sessions entry" \
+  || bad "the single-file page carries the sessions entry"
 grep -q '__events' "$tmp/ts.html" && pass "the code page carries the change stream" \
   || bad "the code page carries the change stream"
 raw_type=$(req -o "$tmp/ts.raw" -w '%{content_type}' -b "$jar" "$ts_path")
@@ -510,7 +557,7 @@ grep -q 'raw text &lt;b&gt;here&lt;/b&gt;' "$tmp/nb.html" && pass "a raw cell is
 grep -q 'Notebook heading.*Markdown .*<pre class="source">' "$tmp/nb.flat" \
   && pass "the cells keep the order they were written in" \
   || bad "the cells keep the order they were written in"
-grep -q '/__assets/' "$tmp/nb.html" && bad "the notebook page ships no client bundle" \
+grep -q '<script src="/__assets/' "$tmp/nb.html" && bad "the notebook page ships no client bundle" \
   || pass "the notebook page ships no client bundle"
 grep -q '__events' "$tmp/nb.html" && pass "the notebook page carries the change stream" \
   || bad "the notebook page carries the change stream"
@@ -727,7 +774,9 @@ grep -q 'data-item-type="folder"' "$tmp/index.out" && pass "a directory row says
 grep -q 'data-item-path=".hidden"' "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
 grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
 grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
-if grep -q 'href="/d/' "$tmp/index.out"; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+if grep -oE '<nav class="crumbs".{0,500}' "$tmp/index.out" | grep -q 'href='; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+grep -q 'class="sessions-drawer"' "$tmp/index.out" && pass "the directory index carries the sessions entry" || bad "the directory index carries the sessions entry"
+grep -q 'class="session-link"[^>]*aria-current="page"' "$tmp/index.out" && pass "the sessions list marks the current entry" || bad "the sessions list marks the current entry"
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
 [ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
@@ -1078,9 +1127,15 @@ esac
 got=$(req -b "$jar" -H 'Range: bytes=65500-' -o /dev/null -w '%{http_code} %{size_download}' "$mp4_path")
 [ "$got" = "206 36" ] && pass 'an open-ended video range seeks to the end' || bad 'an open-ended video range seeks to the end' "got $got"
 
-plain_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$mp4_path" | tr -d '\r')
+plain_page=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o "$tmp/mp4.page" -w '%{http_code} %{content_type}' "$mp4_path")
+case $plain_page in
+  "200 text/html"*) pass 'a video navigation gets the native player page' ;;
+  *) bad 'a video navigation gets the native player page' "$plain_page" ;;
+esac
+grep -q '<video controls src="clip.mp4"' "$tmp/mp4.page" && pass 'the native page names the video' || bad 'the native page names the video' "$(grep -o '<video[^>]*>' "$tmp/mp4.page")"
+plain_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: video' -D - -o /dev/null "$mp4_path" | tr -d '\r')
 printf '%s' "$plain_headers" | grep -qi '^accept-ranges: bytes' && pass 'a plain video GET advertises byte ranges' || bad 'a plain video GET advertises byte ranges' "$plain_headers"
-head_headers=$(req -I -b "$jar" -H 'Sec-Fetch-Dest: document' "$mp4_path" | tr -d '\r')
+head_headers=$(req -I -b "$jar" "$mp4_path" | tr -d '\r')
 printf '%s' "$head_headers" | grep -qi '^accept-ranges: bytes' && pass 'a video HEAD advertises byte ranges too' || bad 'a video HEAD advertises byte ranges too' "$head_headers"
 page_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$origin/d/$dir_id/" | tr -d '\r')
 printf '%s' "$page_headers" | grep -qi '^accept-ranges' && bad 'a generated page advertises no byte ranges' "$page_headers" || pass 'a generated page advertises no byte ranges'
@@ -2247,6 +2302,7 @@ printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></sv
 # An svg may carry script; the wrapper must keep it out of the page.
 printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="2" height="2"/><script>alert("svg-run")</script></svg>\n' >"$tmp/parity/scripted.svg"
 printf 'RIFF0000' >"$tmp/parity/clip.mp4"
+printf 'RIFF0000WAVE' >"$tmp/parity/tone.wav"
 printf 'PK\003\004' >"$tmp/parity/pack.zip"
 printf 'text under an extension no MIME table names\n' >"$tmp/parity/sample.zzz"
 printf 'inner\n' >"$tmp/parity/sub/inner.txt"
@@ -2280,7 +2336,7 @@ p_md2=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.markdo
 printf '%s' "$p_md2" | grep -q '<h1>Markdown Long</h1>' && pass ".markdown renders" || bad ".markdown renders"
 
 # html: the served-file policy is one exact string
-p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}index.html" | tr -d '\r')
+p_html_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: iframe' -b "$p_jar" "${p_dir_path}index.html" | tr -d '\r')
 p_want_csp="script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; form-action 'self'"
 printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp" && pass "inline html csp" || bad "inline html csp" "$(printf '%s' "$p_html_headers" | grep -i content-security-policy)"
 
@@ -2298,12 +2354,23 @@ req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b 
   && pass "html accept is a navigation" || bad "html accept is a navigation"
 
 # the type table, navigation by navigation
-p_pdf_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
+p_pdf_page=$(req -D - -o "$tmp/p-pdf.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
+printf '%s' "$p_pdf_page" | grep -qi '^content-type: text/html' \
+  && grep -q '<iframe class="native-frame" src="doc.pdf"' "$tmp/p-pdf.html" \
+  && pass "pdf gets the native frame page" || bad "pdf gets the native frame page"
+grep -q 'class="sessions-drawer"' "$tmp/p-pdf.html" && grep -q 'data-drawer=""' "$tmp/p-pdf.html" \
+  && pass "native pages carry the sessions entry and tree drawer" \
+  || bad "native pages carry the sessions entry and tree drawer"
+p_pdf_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: iframe' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
 printf '%s' "$p_pdf_headers" | grep -qi '^content-type: application/pdf' && pass "pdf content-type" || bad "pdf content-type"
 printf '%s' "$p_pdf_headers" | grep -qi '^content-disposition: inline' && pass "pdf inline" || bad "pdf inline"
-req -I -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r' | grep -qi '^content-type: application/pdf' \
+req -I -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r' | grep -qi '^content-type: application/pdf' \
   && pass "pdf HEAD content-type" || bad "pdf HEAD content-type"
-p_png_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
+p_png_page=$(req -D - -o "$tmp/p-png.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
+printf '%s' "$p_png_page" | grep -qi '^content-type: text/html' \
+  && grep -q '<img src="pic.png"' "$tmp/p-png.html" \
+  && pass "png gets the native image page" || bad "png gets the native image page"
+p_png_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
 printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png content-type" || bad "png content-type"
 printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
 req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
@@ -2333,8 +2400,18 @@ if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && ! printf '
 else
   bad "svg HEAD answers the page headers without a length" "$p_svg_head"
 fi
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
+req -D - -o "$tmp/p-mp4.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: text/html' \
+  && grep -q '<video controls src="clip.mp4"' "$tmp/p-mp4.html" \
+  && pass "mp4 gets the native player page" || bad "mp4 gets the native player page"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: video' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
   && pass "mp4 content-type" || bad "mp4 content-type"
+p_wav_page=$(req -D - -o "$tmp/p-wav.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}tone.wav" | tr -d '\r')
+printf '%s' "$p_wav_page" | grep -qi '^content-type: text/html' \
+  && grep -q '<audio controls src="tone.wav"' "$tmp/p-wav.html" \
+  && pass "audio gets the native player page" || bad "audio gets the native player page"
+p_wav_raw=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: audio' -b "$p_jar" "${p_dir_path}tone.wav" | tr -d '\r')
+printf '%s' "$p_wav_raw" | grep -qi '^content-type: audio/' \
+  && pass "audio subresource keeps its type" || bad "audio subresource keeps its type" "$(printf '%s' "$p_wav_raw" | grep -i '^content-type:')"
 req -D - -o "$tmp/p-zip.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" \
   | grep -qi '^content-type: text/html' \
   && grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip.html" \
@@ -2387,6 +2464,23 @@ printf '%s' "$p_frame" | grep -q '<iframe class="pane-frame" src="doc.pdf"' && p
 p_tree_json=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id/")
 printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists a directory" || bad "the tree expansion lists a directory" "$(printf '%s' "$p_tree_json" | head -c 200)"
 [ "$(code -b "$p_jar" -H 'Sec-Fetch-Dest: document' "${p_origin}/__tree/$p_id/notes.md")" = "404" ] && pass "the tree expansion refuses a file" || bad "the tree expansion refuses a file"
+p_sub_tree=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id/sub/")
+printf '%s' "$p_sub_tree" | grep -q '"inner.txt"' && pass "a directory's subtree expands through the tree API" || bad "a directory's subtree expands through the tree API" "$(printf '%s' "$p_sub_tree" | head -c 200)"
+# A direct file URL under a directory entry keeps the directory entry's tree as
+# its root: the selected file is nested, not a bare basename.
+p_direct=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_origin}/d/$p_id/sub/inner.txt")
+printf '%s' "$p_direct" | grep -q '"mode":"file"' \
+  && printf '%s' "$p_direct" | grep -q '"entryKind":"dir"' \
+  && printf '%s' "$p_direct" | grep -q '"selected":"sub/inner.txt"' \
+  && pass "a direct file URL under a directory entry selects the nested path" \
+  || bad "a direct file URL under a directory entry selects the nested path"
+printf '%s' "$p_direct" | grep -q 'data-item-path="sub/inner.txt"' \
+  && printf '%s' "$p_direct" | grep -q 'class="sessions-drawer"' \
+  && pass "a direct file URL under a directory entry carries the full tree and sessions entry" \
+  || bad "a direct file URL under a directory entry carries the full tree and sessions entry"
+grep -q 'class="sessions-drawer"' "$tmp/p-index.html" && grep -q 'class="session-link"[^>]*aria-current="page"' "$tmp/p-index.html" \
+  && pass "the directory page sessions list marks the current entry" \
+  || bad "the directory page sessions list marks the current entry"
 
 # the registry has no origin-wide root, so a bare path is 404 — the successor
 # to the old "a foreign prefix still 404"

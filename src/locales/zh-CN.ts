@@ -24,6 +24,9 @@ export const zhCN: Messages = {
   "shelf.noteMove": "↑↓ 移动 · ↵ 打开",
   "shelf.noteFilter": "/ 筛选 · ? 帮助",
 
+  "tree.browseFiles": "展开文件树",
+  "tree.currentFolder": "当前目录",
+  "tree.drawerNote": "/ 筛选 · Esc 关闭",
   "tree.filesIn": "{{name}} 中的文件",
   "tree.noMatch": "没有匹配的文件。",
   "tree.couldNotOpenFolder": "无法打开文件夹。",
@@ -277,4 +280,10 @@ export const zhCN: Messages = {
   "daemon.unsupportedOp": "不支持的操作。",
   "tree.filterPlaceholder": "筛选名称",
   "tree.folderLoadError": "无法打开",
+  "sessions.trigger": "已打开的会话（{{count}}）",
+  "sessions.title": "已打开的会话",
+  "sessions.close": "关闭会话列表",
+  "sessions.current": "当前",
+  "sessions.missing": "已失效",
+  "sessions.foot": "本机用 openx 打开的链接。",
 };

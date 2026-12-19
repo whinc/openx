@@ -12,7 +12,7 @@ import { formatBytes, generatedPage, streamScript } from "../page.ts";
 import { editabilityForListing, editabilityOfServedPath, type Editability } from "../fs-ops.ts";
 import type { PaneView } from "../pane.ts";
 import { treeListing } from "../tree.ts";
-import { treeSurface } from "../tree-options.ts";
+import { treeOptions, treeSurface } from "../tree-options.ts";
 import { TreeAside, type Crumb } from "./tree-aside.tsx";
 
 export type { Crumb };
@@ -45,26 +45,8 @@ export interface DirectoryPageInput {
   writable?: boolean;
   /** The served root, for resolving edit eligibility; defaults to `dir`. */
   servedRoot?: string;
-}
-
-/** The options both the server preload and the client hydration must share. */
-export function treeOptions(
-  paths: string[],
-  unloaded: string[],
-  expanded: string[],
-  selected: string | null,
-  query: string | null,
-) {
-  return {
-    id: "openx-tree",
-    paths,
-    unloadedDirectories: unloaded,
-    initialExpandedPaths: expanded,
-    initialSelectedPaths: selected === null ? [] : [selected],
-    // The filter lives in the address too, so opening a file keeps the list
-    // the reader had narrowed it to.
-    initialSearchQuery: query ?? undefined,
-  };
+  /** Server-rendered open-sessions entry, when the daemon knows the registry. */
+  sessions?: string;
 }
 
 /**
@@ -536,6 +518,7 @@ export function directoryPage({
   theme,
   writable = false,
   servedRoot,
+  sessions,
 }: DirectoryPageInput): string | null {
   try {
     readdirSync(dir);
@@ -625,5 +608,6 @@ export function directoryPage({
     assets: ["directory.js", ...(pane?.assets ?? [])],
     bodyClass: "split",
     theme,
+    sessions,
   });
 }
