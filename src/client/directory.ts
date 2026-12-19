@@ -15,6 +15,7 @@ import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
 import {
+  directoryUrlFor,
   joinRel,
   remapEditableForDuplicate,
   remapSelectedPath,
@@ -1952,6 +1953,37 @@ function boot(data: TreeData): void {
     }
     return null;
   };
+
+  // A folder's name is a link to its own directory page, which opens on its
+  // README by default; the chevron and the rest of the row still expand it in
+  // place. Capture on the shadow root keeps the library's row click out of it.
+  host.shadowRoot?.addEventListener(
+    "click",
+    (event: Event) => {
+      const click = event as MouseEvent;
+      const source = event.composedPath()[0] as Element | undefined;
+      const folder = rowPath(event);
+      if (folder === null || !folder.endsWith("/")) return;
+      if (source?.closest?.("[data-truncate-container]") == null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const target = directoryUrlFor(window.location.href, data.entry, data.dir, folder);
+      if (click.metaKey || click.ctrlKey || click.shiftKey) {
+        window.open(target, "_blank", "noopener");
+        return;
+      }
+      if (isEditorDirty()) {
+        void confirmDiscard().then((ok) => {
+          if (!ok) return;
+          allowUnload = true;
+          window.location.assign(target);
+        });
+        return;
+      }
+      window.location.assign(target);
+    },
+    true,
+  );
 
   // Writable pages: the header buttons create in the page's own directory and
   // a right click on blank tree space does the same where the reader clicked.

@@ -11,6 +11,20 @@ export function joinRel(...parts: string[]): string {
     .join("/");
 }
 
+/** The page URL of a tree folder: its own directory page, filter kept and `?file=` dropped. */
+export function directoryUrlFor(current: string, entry: string, pageDir: string, folder: string): string {
+  const url = new URL(current);
+  const base = pageDir === "" ? "" : pageDir + "/";
+  const trail = folder
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  url.pathname = `/d/${entry}/${base}${trail}`;
+  const query = url.searchParams.get("q");
+  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
+  return url.toString();
+}
+
 /** Tree-relative path for a served-root-relative path, or null when outside the page's folder. */
 export function relativeToPage(servedPath: string, pageDir: string): string | null {
   if (pageDir === "") return servedPath;

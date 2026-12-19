@@ -29,8 +29,9 @@ bundle that hydrates only the tree.
   first paint has the rows before any script runs.
 - The chosen file is the page's query, not a fragment: `?file=<tree path>`. Clicking a file
   navigates to the same URL with the parameter set, so a link to a file beside its tree is
-  bookmarkable and the server rendering stays the only renderer. Clicking a folder expands it
-  in place.
+  bookmarkable and the server rendering stays the only renderer. Clicking a folder's name
+  opens that folder's own directory page (its README by default); its icon or the rest of
+  the row expands it in place.
 - One page lists one level plus the levels leading to the chosen file; every other directory
   is marked unloaded and expands through `GET /__tree/<id>/<dir>`, which answers with that
   directory's direct children. A tree of a large repository never walks the whole repository.

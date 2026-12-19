@@ -22,7 +22,7 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 | Kind | Formats | What you get | Looks like |
 | --- | --- | --- | --- |
 | Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [![A rendered Markdown page](examples/screenshots/markdown.png)](examples/screenshots/markdown.png) |
-| Directory | any directory | a tree on the left, the chosen file on the right; opens the directory's README by default: folders open in place, files swap the pane, a breadcrumb walks back up | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
+| Directory | any directory | a tree on the left, the chosen file on the right; opens the directory's README by default: a folder's name opens that folder's own page (its README), its icon or the rest of the row expands it in place, files swap the pane, a breadcrumb walks back up | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
 | Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
 | Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | [![An image](examples/screenshots/image.png)](examples/screenshots/image.png) |
 | Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [![An SVG wrapper page](examples/screenshots/svg.png)](examples/screenshots/svg.png) |

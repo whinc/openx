@@ -69,7 +69,8 @@ in `<aside>`, the file named by `?file=` rendered in the pane beside it; with no
 the page opens the directory's README (looked up in `.github/`, the directory itself, then
 `docs/`) without changing the URL. The tree lists the page's own level plus the levels
 leading to that file; any other folder is fetched from `/__tree/<id>/<dir>` when it is
-opened. It replaced the `ls -al` index (ADR 0004).
+opened. Clicking a folder's name follows its link to that folder's own directory page
+(which opens on its README); its icon or the rest of the row expands it in place. It replaced the `ls -al` index (ADR 0004).
 
 **Idle window** — The period with no activity after which the daemon exits, 600 s by
 default. Activity is an open event stream, a held attach connection, or an authorised

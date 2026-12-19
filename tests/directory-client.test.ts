@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  directoryUrlFor,
   joinRel,
   movePathProblem,
   relativeToPage,
@@ -17,6 +18,15 @@ describe("directory client helpers", () => {
     expect(relativeToPage("other/a.txt", "sub")).toBeNull();
     expect(joinRel("sub", "deep/file.txt")).toBe("sub/deep/file.txt");
     expect(stripTrailingSlash("dir/")).toBe("dir");
+  });
+
+  test("a folder's name links to its own directory page, keeping the filter", () => {
+    expect(directoryUrlFor("http://127.0.0.1:1/d/abcd1234/?file=a.md&q=foo", "abcd1234", "", "sub/")).toBe(
+      "http://127.0.0.1:1/d/abcd1234/sub/?q=foo",
+    );
+    expect(directoryUrlFor("http://127.0.0.1:1/d/abcd1234/a%20b/", "abcd1234", "a%20b", "c d/deep/")).toBe(
+      "http://127.0.0.1:1/d/abcd1234/a%20b/c%20d/deep/",
+    );
   });
 
   test("rename and move remap tree paths and the selected open file", () => {

@@ -71,6 +71,12 @@ export function treeSurface(): {
       // matters (the selected one). The column's job is names, so the types
       // keep their shape and lose their hue.
       '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
+      // A folder's name is a link to its own directory page; the chevron and
+      // the row around it keep the expand behaviour. DESIGN.md links: accent
+      // colour, underline only on hover/focus.
+      '[data-item-type="folder"] [data-item-section="content"] [data-truncate-container] { color: var(--accent); }' +
+      '[data-item-type="folder"] [data-item-section="content"] [data-truncate-container]:hover,' +
+      '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-truncate-container] { text-decoration: underline; text-underline-offset: 2px; }' +
       // the library's placeholder is #9b9b9e, 2.6:1 on the field's own grey:
       // the one hint the filter has was nearly invisible, and it must follow the theme
       'input::placeholder { color: var(--muted); opacity: 1; }' +
