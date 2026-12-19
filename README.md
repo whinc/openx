@@ -67,7 +67,7 @@ curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | 
 
 也可以从 Releases 下载 `openx-<os>-<arch>`（darwin、linux，arm64、x64）自己 `chmod +x`。二进制约 65 MB，经 AOT 编译并裁剪了未用运行时；macOS 上被隔离属性拦住时，`xattr -d com.apple.quarantine <文件>` 清一次。
 
-升级：`openx upgrade`，或 `bun update -g @whinc/openx`。`github:whinc/openx#v0.8.0` 固定某个 release。npm 还没发布。
+升级：`openx upgrade`，或 `bun update -g @whinc/openx`。`github:whinc/openx#v0.9.0` 固定某个 release。npm 还没发布。
 
 ## 用法
 
