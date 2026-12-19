@@ -7,7 +7,14 @@ import { t } from "./i18n.ts";
 import { formatBytes, markdownBoot, markdownChunks } from "./page.ts";
 import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
 import { PANE_STREAM_MARKER } from "./stream.ts";
-import { codeViewStream, csvViewStream, downloadView, notebookViewStream, svgView } from "./viewers.ts";
+import {
+  codeViewStream,
+  csvViewStream,
+  downloadHref,
+  downloadView,
+  notebookViewStream,
+  svgView,
+} from "./viewers.ts";
 
 export { PANE_STREAM_MARKER } from "./stream.ts";
 
@@ -150,7 +157,7 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
       return {
         ...head,
         kind: "html",
-        content: downloadView({ name, size, href: url + "?download=1" }),
+        content: downloadView({ name, size, href: downloadHref(url) }),
       };
   }
   const bare = normalizeType(decision.type || type);

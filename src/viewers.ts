@@ -40,6 +40,25 @@ export interface CodePageInput {
  */
 export function codePage({ source, name, nonce, id, path, theme }: CodePageInput): string {
   const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeView(source, name).html;
+  return entryPage({ name, body, nonce, id, path, theme });
+}
+
+/** The one generated-page shell shared by the per-file viewer pages. */
+function entryPage({
+  name,
+  body,
+  nonce,
+  id,
+  path,
+  theme,
+}: {
+  name: string;
+  body: string;
+  nonce: string;
+  id?: string;
+  path?: string;
+  theme?: Theme;
+}): string {
   const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
   return generatedPage({ title: name, body, nonce, script, theme });
 }
@@ -475,8 +494,7 @@ export function svgPage({ name, nonce, id, path, theme }: SvgPageInput): string 
   const body =
     `<h1 class="path">${escapeHtml(name)}</h1>` +
     svgView(reference, name).html;
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme });
+  return entryPage({ name, body, nonce, id, path, theme });
 }
 
 /**
@@ -499,6 +517,15 @@ export function svgView(reference: string, name: string): { html: string } {
  */
 function lastSegment(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** The query pair the download button adds and the daemon recognises. */
+export const DOWNLOAD_PARAM = "download";
+export const DOWNLOAD_VALUE = "1";
+
+/** The attachment URL for a file's own encoded URL. */
+export function downloadHref(base: string): string {
+  return `${base}?${DOWNLOAD_PARAM}=${DOWNLOAD_VALUE}`;
 }
 
 export interface DownloadViewInput {
@@ -549,13 +576,13 @@ export interface DownloadPageInput {
 
 /**
  * A non-renderable file's landing page. The download link keeps the document's
- * own URL and adds `?download=1`, which turns the response into an attachment.
+ * own URL and adds the attachment query, which turns the response into an
+ * attachment.
  */
 export function downloadPage({ name, size, nonce, id, path, theme }: DownloadPageInput): string {
-  const href = lastSegment(path === undefined || path === "" ? encodePath(name) : path) + "?download=1";
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + downloadView({ name, size, href });
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme });
+  const base = lastSegment(path === undefined || path === "" ? encodePath(name) : path);
+  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + downloadView({ name, size, href: downloadHref(base) });
+  return entryPage({ name, body, nonce, id, path, theme });
 }
 
 export interface NotebookPageInput {

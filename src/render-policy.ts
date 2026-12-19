@@ -133,6 +133,16 @@ export function normalizeType(type: string): string {
   return type.split(";")[0]!.trim().toLowerCase();
 }
 
+/**
+ * The media type a browser is given. Chromium refuses a top-level
+ * `video/quicktime` navigation and a `<video>` with that type; a QuickTime
+ * movie that H.264/AAC can carry is an MP4-compatible container, so name the
+ * type every browser plays. Every other type is handed back unchanged.
+ */
+export function mediaType(type: string): string {
+  return normalizeType(type) === "video/quicktime" ? "video/mp4" : type;
+}
+
 /** Only an empty or octet-stream type needs the 8 KiB sample read for it. */
 export function needsSample(type: string): boolean {
   const bare = normalizeType(type);
@@ -184,12 +194,8 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
       ? { inline: true, type: bare, renderer: "svg" }
       : { inline: true, type };
   }
-  // Chromium refuses a top-level video/quicktime navigation; a QuickTime
-  // movie that H.264/AAC can carry is an MP4-compatible container, so name
-  // the type every browser plays.
-  if (bare === "video/quicktime") return { inline: true, type: "video/mp4" };
   if (bare.startsWith("image/") || bare.startsWith("video/") || bare.startsWith("audio/")) {
-    return { inline: true, type };
+    return { inline: true, type: mediaType(type) };
   }
   if (bare === "application/pdf") return { inline: true, type };
   // A code extension is text whatever the platform reports for it. Bun 1.4.5

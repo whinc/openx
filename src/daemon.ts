@@ -48,8 +48,16 @@ import {
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
-import { codePageStream, csvPageStream, downloadPage, notebookPageStream, svgPage } from "./viewers.ts";
-import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
+import {
+  codePageStream,
+  csvPageStream,
+  downloadPage,
+  DOWNLOAD_PARAM,
+  DOWNLOAD_VALUE,
+  notebookPageStream,
+  svgPage,
+} from "./viewers.ts";
+import { decide, isMarkdownPath, mediaType, needsSample, type Decision } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
@@ -484,7 +492,7 @@ function serveResource(
   const name = basename(file);
   // `?download=1` is what the download page's button asks for: the file's own
   // bytes as an attachment, even though the request is a navigation.
-  const wantsDownload = new URL(req.url).searchParams.get("download") === "1";
+  const wantsDownload = new URL(req.url).searchParams.get(DOWNLOAD_PARAM) === DOWNLOAD_VALUE;
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
@@ -493,10 +501,7 @@ function serveResource(
   }
 
   const reported = Bun.file(file).type || "";
-  // A video/quicktime subresource is MP4-compatible in Chromium only when the
-  // type says so; keep the same mapping the navigation policy uses.
-  const servedType =
-    reported.split(";")[0]!.trim().toLowerCase() === "video/quicktime" ? "video/mp4" : reported;
+  const servedType = mediaType(reported);
   const decision: Decision =
     navigation && !wantsDownload
       ? decide({

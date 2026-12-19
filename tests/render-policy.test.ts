@@ -7,6 +7,7 @@ import {
   decide,
   isMarkdownPath,
   isTextSample,
+  mediaType,
   needsSample,
   normalizeType,
   rendererFor,
@@ -62,6 +63,9 @@ describe("decide", () => {
   });
 
   test("a quicktime movie is served as video/mp4 so Chromium plays it", () => {
+    expect(mediaType("video/quicktime")).toBe("video/mp4");
+    expect(mediaType("video/quicktime; codecs=h264")).toBe("video/mp4");
+    expect(mediaType("video/mp4")).toBe("video/mp4");
     expect(decide({ type: "video/quicktime", navigation: true, path: "sample.mov" })).toEqual({
       inline: true,
       type: "video/mp4",
