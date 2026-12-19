@@ -74,7 +74,7 @@ Or download `openx-<os>-<arch>` from Releases (darwin and linux, arm64 and x64) 
 The binary is 90 MB to 110 MB, so the first launch takes a few seconds; on macOS, clear the
 quarantine attribute once with `xattr -d com.apple.quarantine <file>`.
 
-To upgrade, run `openx upgrade` or `bun update -g @whinc/openx`. `github:whinc/openx#v0.7.0` pins a
+To upgrade, run `openx upgrade` or `bun update -g @whinc/openx`. `github:whinc/openx#v0.8.0` pins a
 release. npm is not published yet.
 
 ## Use
