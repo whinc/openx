@@ -1,7 +1,7 @@
 #!/bin/sh
 # Both distribution channels, one suite.
 #
-#   1. build the two artifacts a release produces: a bun build --compile binary
+#   1. build the two artifacts a release produces: an AOT+trim compiled binary
 #      and an npm pack tarball installed into a throwaway prefix
 #   2. run the whole end-to-end suite against each (OPENX_E2E_CLI)
 #   3. start one daemon per channel and compare what they serve: asset bytes
@@ -43,7 +43,7 @@ chmod 700 "$tmp/rt-bin" "$tmp/rt-npm"
 printf '# Channel\n\n- alpha\n- beta\n\n```js\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n' >"$tmp/work/page.md"
 
 # --- the two artifacts ----------------------------------------------------
-"$bun_bin" build --compile --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err"
+"$bun_bin" build --compile --aot --trim --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err"
 if [ $? -eq 0 ] && [ -x "$tmp/openx-bin" ]; then
   pass "the compiled binary builds"
 else

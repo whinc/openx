@@ -11,7 +11,7 @@ the other case. The tag starts `.github/workflows/release.yml`, whose jobs run `
 `version` → `verify` → `build` → `publish`: four compiled binaries, `SHA256SUMS`, `install.sh`,
 and an npm publish when the repository holds an `NPM_TOKEN` secret.
 
-Run every command from the repository root, with Bun 1.4.5 (the version CI pins), `npm`,
+Run every command from the repository root, with Bun 1.5.0 (the version CI pins), `npm`,
 `git`, `gh` (authenticated) and `curl` on `PATH`. Step 3 installs the dev dependencies.
 
 Before tagging, tick every item in [checklist.md](checklist.md); each line states what must
@@ -61,13 +61,11 @@ set +e
   sh tests/e2e.sh
   bun run test:package
   bun run test:channels
-  for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
-    bun build --compile --target="bun-$t" --outfile "/tmp/openx-$t" src/main.ts || exit 1
-  done
+  bun build --compile --aot --trim --outfile "/tmp/openx-aot" src/main.ts || exit 1
 ) >> "$log" 2>&1
 code=$?
 set -e
-rm -f /tmp/openx-darwin-arm64 /tmp/openx-darwin-x64 /tmp/openx-linux-arm64 /tmp/openx-linux-x64
+rm -f /tmp/openx-aot
 if [ "$code" -ne 0 ]; then
   printf 'gate failed (exit %s); last lines of %s:\n' "$code" "$log" >&2
   tail -n 120 "$log" >&2
@@ -77,8 +75,9 @@ echo GATE_OK
 ```
 
 The tests install the npm tarball and run the whole e2e suite against each published
-artifact. The loop compiles all four release targets, which those tests do not: they build for
-this host only, so a broken target would otherwise surface after the tag.
+artifact. The loop compiles this host's binary with AOT and trim, matching the release build.
+AOT cannot cross-compile, so the other three targets are built only by the release workflow on
+native runners; keep the matrix runners valid when changing the workflow.
 
 `verify` also checks that the tag names the version in `package.json`; that one cannot run
 before the tag exists, so step 5 runs it.

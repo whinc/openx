@@ -56,6 +56,23 @@ Both goals hold on the compiled channel: warm is an order of magnitude under its
 15 s budget. The npm channel's warm number is Bun's own start-up (roughly 80 ms
 here) plus one registration, which is why it is reported rather than gated.
 
+## AOT and trim (2026-12-19)
+
+Bun 1.5.0 can compile the executable ahead of time (`--aot`) and remove the Bun
+and Node.js APIs the program never calls (`--trim`). Measured on the same
+machine as above with Bun 1.5.0, comparing `bun build --compile` with
+`bun build --compile --aot --trim`:
+
+| Build | Raw size | `gzip -9` | CLI peak RSS | daemon idle peak RSS | daemon busy peak RSS | warm | cold |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| plain JIT | 137.0 MiB | 66.6 MiB | 25.7 MiB | 36.8 MiB | 59.1 MiB | 28.2 ms | 100.0 ms |
+| AOT + trim | 61.7 MiB | 27.6 MiB | 21.8 MiB | 33.0 MiB | 43.1 MiB | 11.1 ms | 72.3 ms |
+
+CLI peak RSS is `/usr/bin/time -l` over `openx --version`; daemon idle is the
+peak after registering a Markdown file, and daemon busy is the peak after also
+serving a page with a highlighted code block and Mermaid five times (medians of
+ten CLI runs and five daemon runs). Warm and cold are the same series as above.
+
 ## Reproducing
 
 ```sh
@@ -64,7 +81,7 @@ sh tests/bench.sh --series warm   # one series
 sh tests/bench.sh --all           # build both artifacts and benchmark them
 ```
 
-`--all` runs `bun build --compile` and `npm pack` + `npm install --prefix` into a
+`--all` runs `bun build --compile --aot --trim` and `npm pack` + `npm install --prefix` into a
 temporary directory, so it measures exactly the bytes a release ships.
 
 ## Release log

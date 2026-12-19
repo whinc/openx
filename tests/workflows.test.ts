@@ -62,3 +62,45 @@ describe("GitHub workflows", () => {
     });
   }
 });
+
+const bunVersion = (source: string) => /BUN_VERSION:\s*"([^"]+)"/.exec(source)?.[1] ?? "";
+
+describe("AOT packaging", () => {
+  const release = () => readFileSync(join(workflowsDir, "release.yml"), "utf8");
+
+  test("ci and release pin the same Bun, new enough for AOT and trim", () => {
+    const ci = bunVersion(readFileSync(join(workflowsDir, "ci.yml"), "utf8"));
+    expect(ci).not.toBe("");
+    expect(bunVersion(release())).toBe(ci);
+    const [major, minor] = ci.split(".").map(Number);
+    expect(major! > 1 || (major === 1 && minor! >= 5)).toBe(true);
+  });
+
+  test("release compiles every target natively with AOT and trim", () => {
+    const source = release();
+    expect(source).toContain("bun build --compile --aot --trim");
+    expect(source).not.toContain("--target=bun-");
+    for (const [target, runner] of [
+      ["darwin-arm64", "macos-15"],
+      ["darwin-x64", "macos-15-intel"],
+      ["linux-arm64", "ubuntu-24.04-arm"],
+      ["linux-x64", "ubuntu-latest"],
+    ] as const) {
+      expect(source).toContain(`target: ${target}`);
+      expect(source).toContain(`os: ${runner}`);
+    }
+    expect(source).toContain("pattern: openx-*");
+    expect(source).toContain("merge-multiple: true");
+    expect(source).toContain("sha256sum openx-* > SHA256SUMS");
+  });
+
+  test("package, channels and bench compile the binary with AOT and trim", () => {
+    for (const script of ["package.sh", "channels.sh", "bench.sh"]) {
+      const source = readFileSync(join(import.meta.dir, script), "utf8");
+      expect({ script, flags: source.includes("--compile --aot --trim") }).toEqual({
+        script,
+        flags: true,
+      });
+    }
+  });
+});

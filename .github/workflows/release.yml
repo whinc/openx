@@ -14,7 +14,7 @@ permissions:
 env:
   # Pinned: the compiled binaries and the npm package must come from the same
   # Bun the release was tested against.
-  BUN_VERSION: "1.4.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # GitHub does not evaluate `paths` for tag pushes, so this is a job rather than
@@ -98,7 +98,21 @@ jobs:
 
   build:
     needs: [version, verify]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # AOT cannot cross-compile, so every target builds on a runner of its
+        # own OS and architecture with the pinned Bun.
+        include:
+          - target: darwin-arm64
+            os: macos-15
+          - target: darwin-x64
+            os: macos-15-intel
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+          - target: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -106,35 +120,27 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Install the dependencies
         run: bun install --frozen-lockfile
-      - name: Compile the four targets
+      - name: Compile with AOT and trim
         run: |
           mkdir -p dist
-          for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
-            bun build --compile --target="bun-$target" --outfile "dist/openx-$target" src/main.ts
-            chmod +x "dist/openx-$target"
-          done
+          bun build --compile --aot --trim --outfile "dist/openx-${{ matrix.target }}" src/main.ts
+          chmod +x "dist/openx-${{ matrix.target }}"
           ls -l dist
-      - name: Every asset answers --version
+      - name: The binary answers --version
         run: |
           version="${{ needs.version.outputs.value }}"
-          # Cross-compiled binaries cannot run here; the native one proves the
-          # build, and tests/package.sh proves the compiled channel's behaviour.
-          test "$(dist/openx-linux-x64 --version | head -n 1)" = "$version"
-      - name: Compress the assets and checksum every file
+          # The binary is native, so it runs here; tests/package.sh and
+          # tests/channels.sh prove the compiled channel's behaviour.
+          test "$(dist/openx-${{ matrix.target }} --version | head -n 1)" = "$version"
+      - name: Compress the asset
         run: |
-          cd dist
           # The installer downloads the .gz; the bare binary stays for the manual
           # channel, where a browser download is the whole point.
-          gzip -9 -k openx-*
-          sha256sum openx-* > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 8
-          sha256sum -c SHA256SUMS
+          gzip -9 -k "dist/openx-${{ matrix.target }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: openx-binaries
-          path: |
-            dist/openx-*
-            dist/SHA256SUMS
+          name: openx-${{ matrix.target }}
+          path: dist/openx-${{ matrix.target }}*
           if-no-files-found: error
 
   publish:
@@ -157,8 +163,9 @@ jobs:
         run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
-          name: openx-binaries
+          pattern: openx-*
           path: dist
+          merge-multiple: true
       - name: Four binaries are attached
         run: |
           for asset in openx-darwin-arm64 openx-darwin-x64 openx-linux-arm64 openx-linux-x64; do
@@ -168,7 +175,12 @@ jobs:
           test -s scripts/install.sh || { echo "::error::missing scripts/install.sh"; exit 1; }
           # The installer refuses a download that does not match these, so prove
           # they describe the bytes that are about to be published.
-          ( cd dist && sha256sum -c SHA256SUMS )
+          (
+            cd dist
+            sha256sum openx-* > SHA256SUMS
+            test "$(wc -l < SHA256SUMS)" -eq 8
+            sha256sum -c SHA256SUMS
+          )
           ls -l dist
       - name: Vendored assets are present
         run: |

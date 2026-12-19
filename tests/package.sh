@@ -1,7 +1,7 @@
 #!/bin/sh
 # Packaging: prove both install channels work from what a release produces.
 #   1. npm pack -> install the tarball globally -> smoke a served file
-#   2. bun build --compile -> the same file, the same bytes
+#   2. bun build --compile --aot --trim -> the same file, the same bytes
 #   3. the workflow that ties the two to a v* tag
 # Slow (a compile is ~10 s) but network-free; "bun test" covers the shim's
 # branches, this covers the artifacts themselves.
@@ -129,14 +129,34 @@ npm_md_path=$(printf '%s' "$npm_md_url" | cut -d'?' -f1)
 req -o "$tmp/npm-page.html" -b "$jar" -H 'Sec-Fetch-Dest: document' "$npm_md_path"
 
 # --- the compiled binary --------------------------------------------------
-"$bun_bin" build --compile --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err"
+"$bun_bin" build --compile --aot --trim --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err"
 rc=$?
 if [ "$rc" -eq 0 ] && [ -x "$tmp/openx-bin" ]; then
-  pass "bun build --compile produces a binary"
+  pass "bun build --compile --aot --trim produces a binary"
 else
-  bad "bun build --compile produces a binary" "rc=$rc $(cat "$tmp/build.err")"
+  bad "bun build --compile --aot --trim produces a binary" "rc=$rc $(cat "$tmp/build.err")"
   printf '\n%s failure(s)\n' "$fail"
   exit 1
+fi
+
+if grep -q 'trimmed' "$tmp/build.out"; then
+  pass "the compile trims the runtime"
+else
+  bad "the compile trims the runtime" "$(cat "$tmp/build.out")"
+fi
+
+"$bun_bin" build --compile --outfile "$tmp/openx-jit" "$repo/src/main.ts" >"$tmp/jit.out" 2>"$tmp/jit.err"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -x "$tmp/openx-jit" ]; then
+  trimmed_size=$(wc -c <"$tmp/openx-bin" | tr -d ' ')
+  jit_size=$(wc -c <"$tmp/openx-jit" | tr -d ' ')
+  if [ "$trimmed_size" -lt $((jit_size * 80 / 100)) ]; then
+    pass "the AOT binary is trimmed smaller than a plain compile"
+  else
+    bad "the AOT binary is trimmed smaller than a plain compile" "aot=$trimmed_size plain=$jit_size"
+  fi
+else
+  bad "the AOT binary is trimmed smaller than a plain compile" "rc=$rc $(cat "$tmp/jit.err")"
 fi
 
 bin_version=$("$tmp/openx-bin" --version 2>"$tmp/bv.err" | head -n 1)

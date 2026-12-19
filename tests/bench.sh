@@ -32,7 +32,7 @@ done
 
 if [ "$want_all" -eq 1 ]; then
   # The artifacts a release produces, so the benchmark measures what users run.
-  "$bun_bin" build --compile --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err" \
+  "$bun_bin" build --compile --aot --trim --outfile "$tmp/openx-bin" "$repo/src/main.ts" >"$tmp/build.out" 2>"$tmp/build.err" \
     || { echo "compile failed: $(cat "$tmp/build.err")" >&2; exit 1; }
   npm_bin=$(command -v npm) || { echo "npm not found" >&2; exit 1; }
   (cd "$repo" && "$npm_bin" pack --pack-destination "$tmp" --silent >"$tmp/pack.out" 2>"$tmp/pack.err") \

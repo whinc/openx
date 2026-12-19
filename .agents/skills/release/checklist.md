@@ -72,9 +72,9 @@ commands and recovery steps; this file is the consolidated release gate.
 ## Gate
 
 - [ ] The full local gate in [SKILL.md](SKILL.md) step 3 passed in one run with
-      Bun 1.4.5 (`bun --version`): frozen install, vendored-assets check,
+      Bun 1.5.0 (`bun --version`): frozen install, vendored-assets check,
       `install.sh` syntax, typecheck, unit tests, e2e, packaging, channels, and
-      all four compile targets.
+      a native `--aot --trim` compile.
 - [ ] The release commit was made without `--no-verify`, letting the global
       pre-commit hook pass (it rejects internal domains and identity leaks);
       `git log -1 --format='%an <%ae>%n%cn <%ce>' HEAD` shows the public identity.
