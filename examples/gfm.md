@@ -11,10 +11,25 @@ renders.
 
 ## Preliminaries
 
+### Backslash escapes
+
 Backslash escapes turn markup characters into text: \*not emphasis\*, \# not a
 heading.
 
+### Entity and numeric character references
+
 Entity and numeric character references decode: &amp; &copy; &#169; &#x1F600;.
+
+### Tabs
+
+A leading tab expands to four spaces, so this line is an indented code block:
+
+	const tabbed = true;
+
+### Insecure characters
+
+The null character U+0000 is replaced with the replacement character U+FFFD
+(�) before parsing.
 
 ## Leaf blocks
 
@@ -55,6 +70,18 @@ const tilde = 1;
 ### HTML blocks
 
 <div class="html-block">A raw HTML block</div>
+
+<pre class="html-pre">
+first line
+
+second line
+</pre>
+
+<!--
+a comment across
+
+a blank line
+-->
 
 ### Link reference definitions
 
@@ -187,12 +214,13 @@ The extension escapes disallowed tags such as <script>alert(1)</script>, <iframe
 
 openx follows GFM except for the sanitization applied to every generated page
 before delivery; those differences are deliberate. An unsafe link such as
-[this one](javascript:alert(1)) renders with \`href="#"\`, and an event handler
+[this one](javascript:alert(1)) renders with `href="#"`, and an event handler
 like the one above is removed before the page is sent:
 
 | Construct | Status | Note |
 | --- | --- | --- |
 | Event handler attributes and unsafe URLs in raw HTML | intentional | `sanitizeHtml` strips `on*` attributes and rewrites unsafe schemes such as `javascript:` to `#`. |
+| Active elements, void elements and inline styles in raw HTML | intentional | `sanitizeHtml` removes active elements (`object`, `embed`), void elements (`base`, `meta`, `link`) and every `style` attribute so raw HTML cannot cover the page or redirect relative URLs; GFM-disallowed tags are escaped first by tagfilter. |
 
 No `unsupported` constructs are known; a row is added here as `unsupported` when
 a verified gap cannot be fixed.

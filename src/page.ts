@@ -39,12 +39,32 @@ export const URL_SCHEMES: Record<string, string[]> = {
  * allowlist. The value is normalised first, because browsers strip whitespace
  * and control characters and decode entities before parsing a scheme.
  */
+function decodeUrlEntities(value: string): string {
+  return value.replace(
+    /&(?:#x([0-9a-f]+);?|#([0-9]+);?|(amp|colon|tab|newline));?/gi,
+    (whole: string, hex: string | undefined, dec: string | undefined, name: string | undefined) => {
+      if (hex !== undefined || dec !== undefined) {
+        const code = parseInt(hex ?? dec ?? "", hex !== undefined ? 16 : 10);
+        return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+      }
+      switch (name?.toLowerCase()) {
+        case "amp":
+          return "&";
+        case "colon":
+          return ":";
+        case "tab":
+          return "\t";
+        case "newline":
+          return "\n";
+        default:
+          return whole;
+      }
+    },
+  );
+}
+
 export function safeUrl(attr: string, raw: string): string {
-  const probe = raw
-    .replace(/&(?:amp|#0*38|#x0*26);/gi, "&")
-    .replace(/&(?:colon|#0*58|#x0*3a);/gi, ":")
-    .replace(/&(?:tab|newline|#0*9|#x0*9|#0*10|#x0*a);/gi, "")
-    .replace(/[\u0000-\u0020\u007f]/g, "");
+  const probe = decodeUrlEntities(raw).replace(/[\u0000-\u0020\u007f]/g, "");
   const m = /^([a-z][a-z0-9+.-]*):/i.exec(probe);
   const allowed = URL_SCHEMES[attr] ?? URL_SCHEMES.href!;
   if (!m || allowed.includes(m[1]!.toLowerCase() + ":")) return raw;
@@ -72,10 +92,11 @@ const ACTIVE_ELEMENTS = ["script", "iframe", "object", "embed", "applet", "frame
 
 /**
  * Elements that carry no body but act on the document: a `meta` refresh
- * navigates the reader away and a `link` loads a stylesheet or prefetches a
- * URL. Only the tag goes, because there is no body to take with it.
+ * navigates the reader away, a `link` loads a stylesheet or prefetches a URL,
+ * and a `base` rewrites where relative links and assets resolve. Only the tag
+ * goes, because there is no body to take with it.
  */
-const VOID_ELEMENTS = ["meta", "link"];
+const VOID_ELEMENTS = ["meta", "link", "base"];
 
 function stripActive(html: string): string {
   let out = html;
@@ -97,11 +118,13 @@ function stripActive(html: string): string {
 const TAG = /^<([a-zA-Z][^\s/>]*)([\s\S]*?)(\/?)>$/;
 
 /**
- * An event handler attribute runs code on a DOM event. It only counts inside a
- * tag: prose that happens to write `onerror=` around a word is a text node, and
- * cutting the pattern out of the whole document ate the words beside it.
+ * An event handler attribute runs code on a DOM event, and a `style` attribute
+ * can hide the banner or lay the document out over itself. They only count
+ * inside a tag: prose that happens to write `onerror=` around a word is a text
+ * node, and cutting the pattern out of the whole document ate the words beside
+ * it.
  */
-function stripEventAttributes(tag: string): string {
+function stripUnsafeAttributes(tag: string): string {
   const parsed = TAG.exec(tag);
   if (parsed === null) return tag;
   const [, name, body, selfClose] = parsed;
@@ -110,7 +133,8 @@ function stripEventAttributes(tag: string): string {
   // attributes rather than searching the string for "on…=".
   const attribute = /([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/g;
   for (let match = attribute.exec(body!); match !== null; match = attribute.exec(body!)) {
-    if (!/^on/i.test(match[1]!)) kept.push(match[0]);
+    const name = match[1]!.toLowerCase();
+    if (!/^on/.test(name) && name !== "style") kept.push(match[0]);
   }
   return "<" + name + (kept.length > 0 ? " " + kept.join(" ") : "") + (selfClose ? "/" : "") + ">";
 }
@@ -151,12 +175,12 @@ function mapTags(html: string, map: (tag: string) => string): string {
 }
 
 /**
- * A tag's attributes with its event handlers gone and every URL rewritten. The
- * URL filter runs per tag for the same reason the handler filter does: a text
- * node that prints `href="…"` must survive as text.
+ * A tag's attributes with its event handlers and style gone and every URL
+ * rewritten. The URL filter runs per tag for the same reason the handler filter
+ * does: a text node that prints `href="…"` must survive as text.
  */
 function safeAttributes(tag: string): string {
-  return stripEventAttributes(tag).replace(
+  return stripUnsafeAttributes(tag).replace(
     URL_ATTRIBUTE,
     (
       _match: string,
@@ -1404,6 +1428,11 @@ function splitFrontmatter(
  */
 export const MARKDOWN_OPTIONS = { autolinks: true, tagFilter: true };
 
+/** Parses, sanitises and colours one Markdown block the same way everywhere. */
+export function renderMarkdown(source: string): string {
+  return highlightFences(sanitizeHtml(Bun.markdown.html(source, MARKDOWN_OPTIONS)));
+}
+
 /**
  * Renders a Markdown document server-side.
  */
@@ -1432,9 +1461,7 @@ export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput,
     (meta
       ? `<pre><code class="language-${meta.language}">${highlight(meta.block, meta.language)}</code></pre>`
       : "") +
-    highlightFences(
-      sanitizeHtml(Bun.markdown.html(raw, MARKDOWN_OPTIONS)),
-    );
+    renderMarkdown(raw);
   // One inline slot carries both boots: the diagram pass first, then the
   // change stream.
   const boot = id
@@ -1605,33 +1632,51 @@ export async function* markdownChunks(
     }
 
     const render = (lines: string[]): string => {
-      const html = highlightFences(
-        sanitizeHtml(Bun.markdown.html(lines.join("\n"), MARKDOWN_OPTIONS)),
-      );
+      const html = renderMarkdown(lines.join("\n"));
       return transform ? transform(html) : html;
     };
     let block: string[] = [];
     let blockSize = 0;
-    // A blank line does not end a list, blockquote or indented code block: hold
-    // it until the next real line says whether the container continues, so a
-    // loose list or a multi-paragraph item is parsed as one block.
-    let pendingBlank: string[] = [];
-    let container: "quote" | "list" | "indent" | null = null;
-    const blockContainer = (line: string): typeof container => {
-      if (/^ {0,3}>/.test(line)) return "quote";
-      if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line)) return "list";
-      if (/^(?: {4}|\t)/.test(line)) return "indent";
+    // A blank line does not end a list, blockquote, indented code block or
+    // multi-line HTML block: hold one blank until the next real line says
+    // whether it continues, so loose lists and block HTML stay one block.
+    let pendingBlank = false;
+    const QUOTE = /^ {0,3}>/;
+    const LIST = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+    const INDENT = /^(?: {4}|\t)/;
+    const LIST_CONTINUATION = /^(?: {2,}|\t)/;
+    type Container = "quote" | "list" | "indent" | null;
+    const blockContainer = (line: string): Container =>
+      QUOTE.test(line)
+        ? "quote"
+        : LIST.test(line)
+          ? "list"
+          : INDENT.test(line)
+            ? "indent"
+            : null;
+    const continuesContainer = (kind: NonNullable<Container>, line: string): boolean =>
+      kind === "quote"
+        ? QUOTE.test(line)
+        : kind === "list"
+          ? LIST.test(line) || LIST_CONTINUATION.test(line)
+          : INDENT.test(line);
+    // CommonMark HTML block types 1-5 continue across blank lines until their
+    // closing marker (types 6-7 end at the blank line, which needs no tracking).
+    const HTML_BLOCKS: [RegExp, RegExp][] = [
+      [/^ {0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+      [/^ {0,3}<!--/, /-->/],
+      [/^ {0,3}<\?/, /\?>/],
+      [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+      [/^ {0,3}<![A-Za-z]/, />/],
+    ];
+    const htmlBlockClose = (line: string): RegExp | null => {
+      for (const [open, close] of HTML_BLOCKS) {
+        if (open.test(line)) return close.test(line) ? null : close;
+      }
       return null;
     };
-    const continuesContainer = (kind: NonNullable<typeof container>, line: string): boolean => {
-      if (kind === "quote") return /^ {0,3}>/.test(line);
-      if (kind === "list") {
-        return (
-          /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) || /^(?: {2,}|\t)/.test(line)
-        );
-      }
-      return /^(?: {4}|\t)/.test(line);
-    };
+    let container: Container = null;
+    let htmlClose: RegExp | null = null;
     // A block is flushed at 256 KiB even without a blank line, and an open fence
     // is closed and reopened so a huge paragraph or code block cannot sit in memory
     // until EOF.
@@ -1640,8 +1685,9 @@ export async function* markdownChunks(
       const html = render(block);
       block = [];
       blockSize = 0;
-      pendingBlank = [];
+      pendingBlank = false;
       container = null;
+      htmlClose = null;
       return html;
     };
     let fence: { char: string; length: number; opening: string } | null = null;
@@ -1670,27 +1716,28 @@ export async function* markdownChunks(
             yield render([...block, open.char.repeat(open.length)]);
             block = [];
             blockSize = 0;
+            container = null;
+            htmlClose = null;
           }
         }
         continue;
       }
       if (line.trim() === "") {
-        if (block.length > 0 || pendingBlank.length > 0) pendingBlank.push(line);
+        if (block.length > 0) pendingBlank = true;
         continue;
       }
-      if (pendingBlank.length > 0 && block.length > 0) {
-        const kept = container !== null && continuesContainer(container, line);
+      if (pendingBlank && block.length > 0) {
+        const kept =
+          htmlClose !== null || (container !== null && continuesContainer(container, line));
         if (!kept) {
           yield take();
         } else {
-          for (const blank of pendingBlank) {
-            block.push(blank);
-            blockSize += blank.length + 1;
-          }
-          pendingBlank = [];
+          block.push("");
+          blockSize += 1;
+          pendingBlank = false;
         }
-      } else if (pendingBlank.length > 0) {
-        pendingBlank = [];
+      } else if (pendingBlank) {
+        pendingBlank = false;
       }
       if (fenceLine !== null) {
         fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
@@ -1701,9 +1748,13 @@ export async function* markdownChunks(
       if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
         yield take();
       }
-      if (block.length === 0) container = blockContainer(line);
+      if (block.length === 0) {
+        container = blockContainer(line);
+        htmlClose = htmlBlockClose(line);
+      }
       block.push(line);
       blockSize += line.length + 1;
+      if (htmlClose !== null && htmlClose.test(line)) htmlClose = null;
       if (blockSize >= BLOCK_LIMIT) yield take();
     }
     if (block.length > 0) yield take();

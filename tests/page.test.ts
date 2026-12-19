@@ -60,6 +60,9 @@ describe("safeUrl", () => {
     expect(safeUrl("href", "java&#9;script:alert(1)")).toBe("#");
     expect(safeUrl("href", " java\tscript:alert(1)")).toBe("#");
     expect(safeUrl("href", "java\nscript:alert(1)")).toBe("#");
+    expect(safeUrl("href", "&#106;avascript:alert(1)")).toBe("#");
+    expect(safeUrl("href", "&#x6a;avascript:alert(1)")).toBe("#");
+    expect(safeUrl("src", "&#106;avascript:alert(1)")).toBe("#");
     expect(safeUrl("href", "https&colon;//x/y")).toBe("https&colon;//x/y");
   });
 
@@ -104,11 +107,12 @@ describe("sanitizeHtml", () => {
     );
   });
 
-  test("style, meta and link elements never survive", () => {
-    // A style block can hide the change banner, and a meta refresh can navigate
-    // the reader away; neither is part of any markup this daemon emits.
+  test("style, base, meta and link elements never survive", () => {
+    // A style block or attribute can hide the change banner, a meta refresh can
+    // navigate the reader away, and a base tag rewrites relative URLs; none is
+    // part of any markup this daemon emits.
     const html =
-      '<style>#openx-banner{display:none}</style><meta http-equiv="refresh" content="0;url=https://x"><link rel="stylesheet" href="https://x/a.css"><p>a</p>';
+      '<style>#openx-banner{display:none}</style><meta http-equiv="refresh" content="0;url=https://x"><link rel="stylesheet" href="https://x/a.css"><base href="https://evil.example/"><p style="position:fixed">a</p>';
     expect(sanitizeHtml(html)).toBe("<p>a</p>");
   });
 

@@ -34,11 +34,13 @@ describe("the GFM example fixture", () => {
     expect(MARKDOWN_OPTIONS).toEqual({ autolinks: true, tagFilter: true });
   });
 
-  test("preliminaries render escapes, entities and insecure characters", () => {
+  test("preliminaries render escapes, entities, tabs and insecure characters", () => {
     expect(view.html).toContain(
       "<p>Backslash escapes turn markup characters into text: *not emphasis*, # not a\nheading.</p>",
     );
     expect(view.html).toContain("<p>Entity and numeric character references decode: &amp; © © 😀.</p>");
+    expect(view.html).toContain("<pre><code>const tabbed = true;\n</code></pre>");
+    expect(markdownView({ source: "a\u0000b\n", name: "null.md" }).html).toContain("a\uFFFDb");
   });
 
   test("leaf blocks render thematic breaks, ATX, setext, code, HTML and paragraphs", () => {
@@ -51,6 +53,8 @@ describe("the GFM example fixture", () => {
     expect(view.html).toContain('<span class="token keyword">const</span> fenced');
     expect(view.html).toContain('<pre><code class="language-ts">');
     expect(view.html).toContain('<div class="html-block">A raw HTML block</div>');
+    expect(view.html).toContain('<pre class="html-pre">\nfirst line\n\nsecond line\n</pre>');
+    expect(view.html).toContain("<!--\na comment across\n\na blank line\n-->");
     expect(view.html).toContain(
       '<a href="https://example.com/leaf" title="Leaf reference">reference link</a>',
     );
@@ -133,6 +137,7 @@ describe("the GFM example fixture", () => {
   test("the deviations table marks the sanitization as intentional", () => {
     expect(view.html).toContain("<td>intentional</td>");
     expect(view.html).toContain("<code>sanitizeHtml</code>");
+    expect(view.html).toContain("Active elements, void elements and inline styles in raw HTML");
     expect(source).toContain("No `unsupported` constructs are known");
   });
 

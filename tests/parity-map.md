@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **63 carried, 10 reworded, 20 retired** — 93 in total.
+Accounting: **62 carried, 11 reworded, 20 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (63)
+## Carried unchanged (62)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -40,7 +40,6 @@ it.
 | `md list` | `lists keep their structure` |  |
 | `md table` | `tables keep their structure` |  |
 | `md code class` | `fenced code carries a language class` |  |
-| `md raw html escaped` | `raw html is escaped` | and `raw html does not execute` |
 | `md javascript link neutralised` | `a javascript: link is neutralised` | the allowlist rewrites to `#` |
 | `md csp` | `the page carries a locking csp` | `default-src 'none'` |
 | `md mermaid class` | `both mermaid fences reach the page` | two fences, so the count matters |
@@ -86,7 +85,7 @@ it.
 | `idle exit` | `idle exit` |  |
 | `opens http url` | `the opener receives the printed URL` | the fake opener records its argv |
 
-## Reworded (10)
+## Reworded (11)
 
 The behaviour survives; the wording of what is asserted no longer does.
 
@@ -102,6 +101,8 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `root listing 200` | `/d/<id>/?token=` returns the entry's root index | `the root index is html` | the root is now an entry, not the origin |
 | `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
+
+| `md raw html escaped` | allowed raw HTML renders while GFM-disallowed tags are escaped and active content is sanitized | `disallowed raw html is escaped`, `allowed raw html renders`, `raw html does not execute` | GFM renders raw HTML; the page shares the daemon origin and token cookie, so tagfilter and sanitizeHtml keep scripts and handlers from executing |
 
 ## Retired (20)
 

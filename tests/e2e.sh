@@ -137,7 +137,7 @@ printf '<!doctype html><html><body><h1>inline html</h1><script>document.title="s
 # An AI-generated report is one html file that pulls its charting library from a
 # CDN at load time; the served-file policy must let that script through.
 printf '<!doctype html><html><head><script src="https://cdn.example.com/chart.js"></script></head><body><h1>remote script</h1></body></html>' >"$tmp/work/report-cdn.html"
-printf '# Heading One\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com/x)\n' >"$tmp/work/readme.md"
+printf '# Heading One\n\n- alpha\n- beta\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n\n<b>bold</b>\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com/x)\n' >"$tmp/work/readme.md"
 printf '# Upper Case\n' >"$tmp/work/UPPER.MD"
 
 port=$(free_port)
@@ -547,7 +547,8 @@ grep -q '<table>' "$tmp/md.out" && grep -q '<th>a</th>' "$tmp/md.out" && pass "t
 grep -q 'class="language-js"' "$tmp/md.out" && pass "fenced code carries a language class" || bad "fenced code carries a language class"
 grep -q 'class="token keyword">let</span>' "$tmp/md.out" && pass "a fence is highlighted in the daemon" || bad "a fence is highlighted in the daemon"
 grep -q 'prism\.js' "$tmp/md.out" && bad "the page ships no highlighter" || pass "the page ships no highlighter"
-grep -q '&lt;script>alert(1)&lt;/script>' "$tmp/md.out" && pass "raw html is escaped" || bad "raw html is escaped"
+grep -q '&lt;script>alert(1)&lt;/script>' "$tmp/md.out" && pass "disallowed raw html is escaped" || bad "disallowed raw html is escaped"
+grep -q '<b>bold</b>' "$tmp/md.out" && pass "allowed raw html renders" || bad "allowed raw html renders"
 grep -q '<script>alert(1)</script>' "$tmp/md.out" && bad "raw html does not execute" || pass "raw html does not execute"
 grep -q 'href="#"' "$tmp/md.out" && pass "a javascript: link is neutralised" || bad "a javascript: link is neutralised"
 grep -q 'href="https://example.com/x"' "$tmp/md.out" && pass "an ordinary link passes" || bad "an ordinary link passes"

@@ -212,6 +212,17 @@ describe("markdownChunks", () => {
     expect(html).toContain("<p>After the list.</p>");
   });
 
+  test("a multi-line HTML block and a comment keep their blank lines together", async () => {
+    const file = put(
+      "block.md",
+      "<pre>\nline one\n\nline two\n</pre>\n\n<!--\ncomment\n\n-->\n\nAfter.\n",
+    );
+    const html = await collect(markdownChunks(file));
+    expect(html).toContain("<pre>\nline one\n\nline two\n</pre>");
+    expect(html).toContain("<!--\ncomment\n\n-->");
+    expect(html).toContain("<p>After.</p>");
+  });
+
   test("an unclosed frontmatter marker leaves the heading as the title", async () => {
     const file = put("unclosed.md", "---\n# Heading\n");
     expect(await markdownTitle(file, "unclosed.md")).toBe("Heading");

@@ -133,8 +133,8 @@ function section(heading: string): Row[] {
   return rows;
 }
 
-const carried = section("## Carried unchanged (63)");
-const reworded = section("## Reworded (10)");
+const carried = section("## Carried unchanged (62)");
+const reworded = section("## Reworded (11)");
 const retired = section("## Retired (20)");
 
 /** Backticked assertion labels in a cell. */
@@ -149,8 +149,8 @@ function holds(label: string): boolean {
 
 describe("parity map", () => {
   test("carried, reworded and retired add up to the baseline", () => {
-    expect(carried.length).toBe(63);
-    expect(reworded.length).toBe(10);
+    expect(carried.length).toBe(62);
+    expect(reworded.length).toBe(11);
     expect(retired.length).toBe(20);
     expect(carried.length + reworded.length + retired.length).toBe(baseline.length);
     expect(baseline.length).toBe(93);
