@@ -676,7 +676,6 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
   padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
   color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
-body.browser #openx-banner { top: var(--bar-h, 48px); }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
   border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
 #openx-banner button:hover { background: var(--notice-hover); }
