@@ -166,7 +166,7 @@ describe("browserHeader", () => {
     expect(html).toContain('data-relative="a/note.md"');
     expect(html).toContain(`data-absolute="${join(root, "a", "note.md")}"`);
     expect(html).toContain(
-      `<a class="pane-dir" href="/${ID}/a/" title="a/note.md" aria-label="Back to the folder"><span class="pane-dir-prefix">a/</span><span class="pane-dir-name">note.md</span></a>`,
+      `<a class="pane-dir" href="/${ID}/a/" title="a/note.md" aria-label="a/note.md · Back to the folder"><span class="pane-dir-prefix">a/</span><span class="pane-dir-name">note.md</span></a>`,
     );
     expect(html).toContain('class="pane-title" id="pane-title" title="a/note.md"');
     expect(html).toContain('class="pane-path-copy"');

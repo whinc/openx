@@ -681,8 +681,11 @@ function boot(data: TreeData): void {
       const doc = new DOMParser().parseFromString(html, "text/html");
       const nextBar = doc.querySelector<HTMLElement>("header.browser-bar");
       const currentBar = document.querySelector<HTMLElement>("header.browser-bar");
-      if (nextBar !== null && currentBar !== null) {
-        currentBar.replaceWith(document.importNode(nextBar, true));
+      if (nextBar !== null) {
+        const importedBar = document.importNode(nextBar, true);
+        if (currentBar !== null) currentBar.replaceWith(importedBar);
+        else document.querySelector("main")?.before(importedBar);
+        document.body.style.removeProperty("--bar-h");
       }
       const nextPane = doc.querySelector<HTMLElement>("section.pane");
       const currentPane = document.querySelector<HTMLElement>("section.pane");

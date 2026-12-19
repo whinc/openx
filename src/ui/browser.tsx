@@ -251,7 +251,7 @@ export function browserHeader({
           className="pane-dir"
           href={back}
           title={relativePath}
-          aria-label={t("shelf.backToFolder")}
+          aria-label={`${relativePath} · ${t("shelf.backToFolder")}`}
         >
           <span className="pane-dir-prefix">{prefix}</span>
           <span className="pane-dir-name">{displayName}</span>
