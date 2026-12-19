@@ -43,6 +43,7 @@ function sample(over: Partial<PersistedState> = {}): PersistedState {
         registeredAt: "2026-01-01T00:00:00.000Z",
         counter: 3,
         readOnly: false,
+        released: false,
       },
     ],
     ...over,
@@ -126,6 +127,22 @@ describe("readPersistedState", () => {
     expect(state?.entries[0]!.readOnly).toBe(false);
   });
 
+  test("a released entry keeps its flag across a saved-state round trip and older files default to active", () => {
+    const file = join(temp(), "state.json");
+    const base = sample();
+    const released: PersistedState = {
+      ...base,
+      entries: [{ ...base.entries[0]!, released: true }],
+    };
+    writePersistedState(file, released);
+    expect(readPersistedState(file)?.entries[0]!.released).toBe(true);
+    writeFileSync(
+      file,
+      JSON.stringify({ ...base, entries: [{ ...base.entries[0]!, released: undefined }] }),
+    );
+    expect(readPersistedState(file)?.entries[0]!.released).toBe(false);
+  });
+
   test("a read-only entry keeps its flag across a saved-state round trip", () => {
     const file = join(temp(), "state.json");
     const base = sample();
@@ -148,6 +165,8 @@ describe("toPersistedEntry", () => {
     };
     expect(toPersistedEntry({ ...base, readOnly: true }).readOnly).toBe(true);
     expect(toPersistedEntry(base).readOnly).toBe(false);
+    expect(toPersistedEntry({ ...base, released: true }).released).toBe(true);
+    expect(toPersistedEntry(base).released).toBe(false);
   });
 });
 

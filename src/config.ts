@@ -11,7 +11,7 @@ export type Theme = "light" | "dark" | "auto";
 export type { Language };
 
 export interface Config {
-  /** Seconds without activity before the daemon exits; 0 disables idle exit. */
+  /** Seconds without activity before a session releases its watchers; 0 disables release. */
   idle: number;
   /** Page theme: an explicit light/dark, or auto to follow the system. */
   theme: Theme;

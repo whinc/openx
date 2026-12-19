@@ -86,10 +86,11 @@ const USAGE = `Usage: openx [options] <path...>
        openx status | ls | url <id> | close <id...|--all> | stop | restart | upgrade
 
 Turn a local file or directory into a temporary local URL and print it.
-One daemon serves every path; it exits after --idle seconds without activity.
+One daemon serves every path; a session is released after --idle seconds without
+activity and its link stays on a release page with a restore button.
 
 Options:
-  --idle <seconds>  exit after this long with no activity (0 disables; default 600)
+  --idle <seconds>  release sessions after this long with no activity (0 disables; default 600)
   --port <port>     daemon port (default 8087)
   --host <addr>     bind address (default 127.0.0.1)
   --lan             shorthand for --host 0.0.0.0
@@ -101,7 +102,7 @@ Options:
   --help            print this help
 
 Config (~/.openx/config.toml, read at daemon start; edits need openx restart):
-  idle = 600        exit after this long with no activity (0 disables)
+  idle = 600        release sessions after this long with no activity (0 disables)
   theme = "auto"    light, dark or auto
   language = "en"   interface language: en or zh-CN
   write = false     enable file-tree writes on directory entries
@@ -116,15 +117,16 @@ Subcommands:
   restart           restart the daemon, keeping ids, tokens and links
   upgrade           install the latest release, then restart the daemon
 
-Only a generated page keeps the daemon alive while it is visible: Markdown, a
+Only a generated page keeps its session active while it is visible: Markdown, a
 directory page, a code or text file, a csv table, an svg wrapper or a notebook.
-A PDF, an image or a video does not, so pass --idle 0 to keep one up.
+A PDF, an image or a video does not. A released session's link still opens a
+release page with a restore button; a closed link is permanently revoked.
 A file entry serves its parent directory by name (unlistable) so a document's
 sibling images resolve. Ctrl-C during --attach only detaches.
 
 Four open pages share the daemon's four change streams; a fifth page polls every
 5 s instead. An occluded window still counts as visible: only a hidden tab or a
-minimised window releases its stream, which is what lets the daemon exit.
+minimised window releases its stream, which is what lets the session release.
 Binding belongs to the daemon: --host and --lan decide it when this command
 starts one, and a later registration inherits the listener it finds.
 

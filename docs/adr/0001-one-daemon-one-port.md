@@ -32,9 +32,11 @@ One daemon per runtime directory serves every entry.
   search. When the port cannot be bound, the daemon retries three times (100, 200, 400 ms),
   then diagnoses what holds it and exits 1 rather than drifting to another port that would
   invalidate links already printed.
-- The daemon exits after an idle window (600 s by default). A visible generated page holds
-  an event stream and counts as activity; a hidden tab closes it and does not. `--idle 0`
-  disables the exit for a session that must survive.
+- Each entry is released after an idle window (600 s by default): its watchers and streams
+  close while the daemon, token and link identity stay, and the link answers a release
+  page with a restore button. A visible generated page holds an event stream and counts as
+  activity; a hidden tab closes it and does not. `--idle 0` disables release for a session
+  that must keep its watchers.
 - The runtime directory is the daemon's identity: `OPENX_RUNTIME_DIR`, else
   `$XDG_RUNTIME_DIR/openx`, else `~/Library/Caches/openx`, else `/tmp/openx-<uid>`, with one
   fixed fallback when the socket path would exceed the platform limit.

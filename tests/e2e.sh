@@ -1337,7 +1337,12 @@ pid_at=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
 OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" --attach >"$tmp/attach.out" 2>"$tmp/attach.err" &
 attach_pid=$!
 sleep 5
-kill -0 "$pid_at" 2>/dev/null && pass "an attached follower holds the daemon past its idle window" || bad "an attached follower holds the daemon past its idle window"
+at_id=$(id_of "$at_url")
+at_line=$(OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$at_id" '$1 == want')
+[ "$(printf '%s' "$at_line" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "an attached follower holds sessions past the idle window" \
+  || bad "an attached follower holds sessions past the idle window" "$at_line"
+kill -0 "$pid_at" 2>/dev/null && pass "the attach daemon is up" || bad "the attach daemon is up"
 [ -s "$tmp/attach.out" ] && bad "attach writes nothing to stdout" "$(cat "$tmp/attach.out")" || pass "attach writes nothing to stdout"
 req -o /dev/null "$at_url"
 sleep 0.6
@@ -1374,7 +1379,10 @@ chmod 755 "$tmp/bin2/xdg-open"
 OPENX_ATTACH_OPENED="$tmp/attach-opened" PATH="$tmp/bin2:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-attach" \
   "$cli_bin" --attach --idle 3 --port "$port_at" notes.txt >"$tmp/attach3.out" 2>"$tmp/attach3.err" &
 attach3_pid=$!
-sleep 2
+# Wait for the startup and registration instead of guessing a fixed delay: under
+# a loaded parallel suite a cold start can take longer than two seconds.
+i=0
+while [ "$i" -lt 100 ] && [ ! -s "$tmp/attach3.out" ]; do sleep 0.1; i=$((i + 1)); done
 case $(head -n 1 "$tmp/attach3.out") in
   "$origin_at"/*) pass "attach with a path prints its URL" ;;
   *) bad "attach with a path prints its URL" "$(cat "$tmp/attach3.out") $(cat "$tmp/attach3.err")" ;;
@@ -1388,12 +1396,22 @@ pid_at3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
 kill -INT "$attach3_pid"
 wait "$attach3_pid"
 kill -0 "$pid_at3" 2>/dev/null && pass "the restarted daemon survives the detach" || bad "the restarted daemon survives the detach"
-# detaching ends the activity, so the idle window resumes from that moment
+# detaching ends the activity, so the session releases one window later
+at3_id=$(id_of "$(head -n 1 "$tmp/attach3.out")")
 i=0
-while [ "$i" -lt 40 ] && kill -0 "$pid_at3" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
+at3_released=0
+while [ "$i" -lt 40 ]; do
+  at3_line=$(OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$at3_id" '$1 == want')
+  if [ "$(printf '%s' "$at3_line" | awk -F '\t' '{print $4}')" = "released" ]; then at3_released=1; break; fi
+  sleep 0.25
+  i=$((i + 1))
+done
+[ "$at3_released" = "1" ] \
+  && pass "the idle window resumes after a detach" \
+  || bad "the idle window resumes after a detach" "$at3_line"
 kill -0 "$pid_at3" 2>/dev/null \
-  && bad "the idle window resumes after a detach" "still alive after 10s" \
-  || pass "the idle window resumes after a detach"
+  && pass "the daemon survives a release after a detach" \
+  || bad "the daemon survives a release after a detach"
 OPENX_RUNTIME_DIR="$tmp/rt-attach" "$cli_bin" stop >/dev/null 2>&1
 
 # --attach with no paths and no daemon
@@ -1527,27 +1545,157 @@ sleep 0.5
 
 fi
 if want idle; then
-# --- idle exit and a stale link -------------------------------------------
+# --- idle releases the session, not the daemon ----------------------------
 port2=$(free_port)
 old_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" --idle 2 notes.txt 2>/dev/null | head -n 1)
+old_id=$(id_of "$old_url")
+old_tok=$(printf '%s' "$old_url" | sed 's/.*token=//')
+old_path=$(url_path "$old_url")
 pid2=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-idle/server.json")
-i=0
-while [ "$i" -lt 80 ] && kill -0 "$pid2" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
-if kill -0 "$pid2" 2>/dev/null; then bad "idle exit" "still alive after 20s"; else pass "idle exit"; fi
-[ -f "$tmp/rt-idle/server.json" ] && bad "a clean exit clears server.json" || pass "a clean exit clears server.json"
+ijar="$tmp/idle.jar"
+req -c "$ijar" -b "$ijar" -L -o /dev/null -H 'Sec-Fetch-Dest: document' "$old_url"
 
-OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" notes.txt >"$tmp/new.out" 2>/dev/null
+idle_released=0
+i=0
+while [ "$i" -lt 80 ]; do
+  line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$old_id" '$1 == want')
+  if [ -n "$line" ] && [ "$(printf '%s' "$line" | awk -F '\t' '{print $4}')" = "released" ]; then
+    idle_released=1
+    break
+  fi
+  sleep 0.25
+  i=$((i + 1))
+done
+[ "$idle_released" = "1" ] && pass "idle release" || bad "idle release" "entry never marked released"
+kill -0 "$pid2" 2>/dev/null && pass "an idle release keeps the daemon alive" || bad "an idle release keeps the daemon alive"
+[ -f "$tmp/rt-idle/server.json" ] && pass "an idle release keeps server.json" || bad "an idle release keeps server.json"
+
+got=$(req -o "$tmp/idle-released.html" -w '%{http_code} %{content_type}' -b "$ijar" -H 'Sec-Fetch-Dest: document' "$old_path")
+case $got in
+  "200 text/html"*) pass "the idle link stays on the release page" ;;
+  *) bad "the idle link stays on the release page" "$got" ;;
+esac
+grep -q "data-released-restore=\"$old_id\"" "$tmp/idle-released.html" \
+  && grep -q 'data-released-error' "$tmp/idle-released.html" \
+  && pass "the release page offers a restore button" \
+  || bad "the release page offers a restore button"
+grep -q "data-session-restore=\"$old_id\"" "$tmp/idle-released.html" \
+  && grep -q 'data-session-close-released' "$tmp/idle-released.html" \
+  && pass "the release page carries the sessions switcher with restore and close-released" \
+  || bad "the release page carries the sessions switcher with restore and close-released"
+got=$(code -b "$ijar" "$old_path")
+[ "$got" = "410" ] && pass "a non-navigation request to a released link is 410" || bad "a non-navigation request to a released link is 410" "got $got"
+
+restore_out=$(req -X POST -b "$ijar" "http://127.0.0.1:$port2/__sessions/$old_id/restore")
+printf '%s' "$restore_out" | grep -q '"ok":true' && pass "restore accepts a POST" || bad "restore accepts a POST" "$restore_out"
+got=$(req -o "$tmp/idle-restored.out" -w '%{http_code}' -b "$ijar" "$old_path")
+[ "$got" = "200" ] && grep -q hello "$tmp/idle-restored.out" \
+  && pass "a restored session serves its old URL again" \
+  || bad "a restored session serves its old URL again" "got $got"
+req -o "$tmp/idle-restored.html" -b "$ijar" -H 'Sec-Fetch-Dest: document' "$old_path"
+grep -q 'data-released-restore' "$tmp/idle-restored.html" \
+  && bad "a refresh after restore leaves the release page" \
+  || pass "a refresh after restore leaves the release page"
+line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$old_id" '$1 == want')
+case $(printf '%s' "$line" | awk -F '\t' '{print $4}') in
+  watching|polling|off) pass "a restored entry reports a watcher again" ;;
+  *) bad "a restored entry reports a watcher again" "$line" ;;
+esac
+
+# restoring a vanished path fails on the release page and stays retryable
+printf 'gone\n' >"$tmp/work/gone.txt"
+gone_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" --idle 2 gone.txt 2>/dev/null | head -n 1)
+gone_id=$(id_of "$gone_url")
+gone_tok=$(printf '%s' "$gone_url" | sed 's/.*token=//')
+gone_released=0
+i=0
+while [ "$i" -lt 80 ]; do
+  line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$gone_id" '$1 == want')
+  if [ -n "$line" ] && [ "$(printf '%s' "$line" | awk -F '\t' '{print $4}')" = "released" ]; then gone_released=1; break; fi
+  sleep 0.25
+  i=$((i + 1))
+done
+[ "$gone_released" = "1" ] && pass "a second entry releases on its own" || bad "a second entry releases on its own"
+rm -f "$tmp/work/gone.txt"
+gone_restore=$(req -o "$tmp/gone-restore.json" -w '%{http_code}' -X POST "http://127.0.0.1:$port2/__sessions/$gone_id/restore?token=$gone_tok")
+[ "$gone_restore" = "409" ] && grep -q 'cannot be restored' "$tmp/gone-restore.json" \
+  && pass "restoring a vanished path refuses with a message" \
+  || bad "restoring a vanished path refuses with a message" "got $gone_restore $(cat "$tmp/gone-restore.json")"
+line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$gone_id" '$1 == want')
+[ "$(printf '%s' "$line" | awk -F '\t' '{print $4}')" = "released" ] \
+  && pass "a failed restore keeps the entry released" \
+  || bad "a failed restore keeps the entry released" "$line"
+printf 'back\n' >"$tmp/work/gone.txt"
+req -X POST "http://127.0.0.1:$port2/__sessions/$gone_id/restore?token=$gone_tok" | grep -q '"ok":true' \
+  && pass "a failed restore works once the path returns" \
+  || bad "a failed restore works once the path returns"
+
+# per-entry clocks: touching one session does not hold another
+printf 'one\n' >"$tmp/work/idle-one.txt"
+printf 'two\n' >"$tmp/work/idle-two.txt"
+mkdir -p "$tmp/rt-idle2"
+chmod 700 "$tmp/rt-idle2"
+port2b=$(free_port)
+one_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" --no-open --port "$port2b" --idle 5 idle-one.txt 2>/dev/null | head -n 1)
+two_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" --no-open --port "$port2b" --idle 5 idle-two.txt 2>/dev/null | head -n 1)
+one_id=$(id_of "$one_url")
+two_id=$(id_of "$two_url")
+sleep 2
+[ "$(code "$two_url")" = "200" ] && pass "the second entry answers before release" || bad "the second entry answers before release"
+one_released=0
+i=0
+while [ "$i" -lt 100 ]; do
+  line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$one_id" '$1 == want')
+  if [ -n "$line" ] && [ "$(printf '%s' "$line" | awk -F '\t' '{print $4}')" = "released" ]; then one_released=1; break; fi
+  sleep 0.2
+  i=$((i + 1))
+done
+two_line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$two_id" '$1 == want')
+[ "$one_released" = "1" ] && [ "$(printf '%s' "$two_line" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "touching one entry keeps only that entry active" \
+  || bad "touching one entry keeps only that entry active" "one=$line two=$two_line"
+
+# sessions actions: release, close all released, and permanent close needs release first
+printf 'third\n' >"$tmp/work/third.txt"
+third_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" --no-open --port "$port2b" third.txt 2>/dev/null | head -n 1)
+third_id=$(id_of "$third_url")
+got=$(code -X POST "http://127.0.0.1:$port2b/__sessions/$third_id/release")
+[ "$got" = "403" ] && pass "a session action needs authorisation" || bad "a session action needs authorisation" "got $got"
+one_tok=$(printf '%s' "$one_url" | sed 's/.*token=//')
+release_out=$(req -X POST "http://127.0.0.1:$port2b/__sessions/$two_id/release?token=$one_tok")
+printf '%s' "$release_out" | grep -q '"ok":true' && pass "the release action drops an active session" || bad "the release action drops an active session" "$release_out"
+got=$(code "$two_url")
+[ "$got" = "410" ] && pass "a released session stops serving raw bytes" || bad "a released session stops serving raw bytes" "got $got"
+close_out=$(req -X POST "http://127.0.0.1:$port2b/__sessions/close-released?token=$one_tok")
+printf '%s' "$close_out" | grep -q "\"id\":\"$one_id\"" && printf '%s' "$close_out" | grep -q "\"id\":\"$two_id\"" \
+  && pass "close-released closes every released session" \
+  || bad "close-released closes every released session" "$close_out"
+got=$(code "$third_url")
+[ "$got" = "200" ] && pass "close-released leaves active sessions alone" || bad "close-released leaves active sessions alone" "got $got"
+got=$(code "$one_url")
+[ "$got" = "404" ] && pass "close-released revokes the released link" || bad "close-released revokes the released link" "got $got"
+OPENX_RUNTIME_DIR="$tmp/rt-idle2" "$cli_bin" stop >/dev/null 2>&1
+OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" stop >/dev/null 2>&1
+
+# an explicit stop revokes the saved links, so a fresh start's token rejects the old URL
+OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" notes.txt >/dev/null 2>&1
 got=$(req -o /dev/null -w '%{http_code}' "$old_url")
 [ "$got" = "403" ] && pass "an old URL is 403 after a restart" || bad "an old URL is 403 after a restart" "got $got"
+OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" stop >/dev/null 2>&1
 
-# --- idle 0 never exits ---------------------------------------------------
+# --- idle 0 never releases ------------------------------------------------
 mkdir -p "$tmp/rt-keep"
 chmod 700 "$tmp/rt-keep"
 port3=$(free_port)
-OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" --no-open --port "$port3" --idle 0 notes.txt >/dev/null 2>&1
+keep_url=$(OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" --no-open --port "$port3" --idle 0 notes.txt 2>/dev/null | head -n 1)
 pid3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-keep/server.json")
+keep_id=$(id_of "$keep_url")
 sleep 2
-if kill -0 "$pid3" 2>/dev/null; then pass "--idle 0 keeps the daemon alive"; else bad "--idle 0 keeps the daemon alive"; fi
+kill -0 "$pid3" 2>/dev/null && pass "--idle 0 keeps the daemon alive" || bad "--idle 0 keeps the daemon alive"
+keep_line=$(OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$keep_id" '$1 == want')
+[ "$(printf '%s' "$keep_line" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "--idle 0 never releases a session" \
+  || bad "--idle 0 never releases a session" "$keep_line"
 OPENX_RUNTIME_DIR="$tmp/rt-keep" "$cli_bin" stop >/dev/null 2>&1
 
 fi
@@ -2093,23 +2241,27 @@ printf '# live\n' >"$tmp/live/doc.md"
 chmod 700 "$tmp/rt-live-idle"
 portI=$(free_port)
 idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" --no-open --port "$portI" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+idle_id=$(id_of "$idle_url")
 idle_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-idle/server.json")
+idle_released=0
 i=0
-while [ "$i" -lt 80 ] && kill -0 "$idle_pid" 2>/dev/null; do
+while [ "$i" -lt 80 ]; do
   curl -sS --noproxy '*' --max-time 1 "http://127.0.0.1:$portI/00000000/x?token=wrong" >/dev/null 2>&1
+  line=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$idle_id" '$1 == want')
+  if [ -n "$line" ] && [ "$(printf '%s' "$line" | awk -F '\t' '{print $4}')" = "released" ]; then
+    idle_released=1
+    break
+  fi
   sleep 0.3
   i=$((i + 1))
 done
-if kill -0 "$idle_pid" 2>/dev/null; then
-  bad "an unauthorised request does not reset the idle budget"
-else
-  pass "an unauthorised request does not reset the idle budget"
-fi
+[ "$idle_released" = "1" ] && pass "an unauthorised request does not reset the idle budget" || bad "an unauthorised request does not reset the idle budget"
+kill -0 "$idle_pid" 2>/dev/null && pass "an unauthorised request does not stop the daemon" || bad "an unauthorised request does not stop the daemon"
 
 mkdir -p "$tmp/rt-live-hold"
 chmod 700 "$tmp/rt-live-hold"
 portH=$(free_port)
-hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" --no-open --port "$portH" --idle 2 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" --no-open --port "$portH" --idle 3 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
 hold_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-hold/server.json")
 hold_id=$(id_of "$hold_url")
 hold_tok=$(printf '%s' "$hold_url" | sed 's/.*token=//')
@@ -2118,8 +2270,11 @@ curl -sS --noproxy '*' -N --max-time 30 -H 'Accept: text/event-stream' \
   "http://127.0.0.1:$portH/__events/$hold_id?token=$hold_tok" >"$hold_sse" &
 hold_curl=$!
 extra_pids="$extra_pids $hold_curl"
-sleep 3.5
-kill -0 "$hold_pid" 2>/dev/null && pass "a held stream keeps the daemon past the idle window" || bad "a held stream keeps the daemon past the idle window"
+sleep 4.2
+hold_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$hold_id" '$1 == want')
+[ "$(printf '%s' "$hold_entry" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "a held stream keeps its session past the idle window" \
+  || bad "a held stream keeps its session past the idle window" "$hold_entry"
 # No window is running under a stream, so the budget is not elapsing: status
 # must not count it down.
 hold_line=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" status 2>/dev/null | grep -E '^origin ')
@@ -2128,11 +2283,22 @@ case $hold_line in
   *) bad "a held stream reports no remaining budget" "$hold_line" ;;
 esac
 kill "$hold_curl" 2>/dev/null
-sleep 1.2
-kill -0 "$hold_pid" 2>/dev/null && pass "closing the last stream leaves a full idle window" || bad "closing the last stream leaves a full idle window"
+sleep 0.8
+hold_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$hold_id" '$1 == want')
+[ "$(printf '%s' "$hold_entry" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "closing the last stream leaves a full idle window" \
+  || bad "closing the last stream leaves a full idle window" "$hold_entry"
+hold_released=0
 i=0
-while [ "$i" -lt 80 ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
-kill -0 "$hold_pid" 2>/dev/null && bad "the daemon exits one window after the stream closes" || pass "the daemon exits one window after the stream closes"
+while [ "$i" -lt 80 ]; do
+  hold_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$hold_id" '$1 == want')
+  if [ "$(printf '%s' "$hold_entry" | awk -F '\t' '{print $4}')" = "released" ]; then hold_released=1; break; fi
+  sleep 0.25
+  i=$((i + 1))
+done
+[ "$hold_released" = "1" ] && pass "the session releases one window after the stream closes" || bad "the session releases one window after the stream closes" "$hold_entry"
+kill -0 "$hold_pid" 2>/dev/null && pass "the daemon stays up after a stream-held release" || bad "the daemon stays up after a stream-held release"
+OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" stop >/dev/null 2>&1
 fi
 if want serving; then
 # close --all revokes every entry the daemon still holds, and only those
@@ -2578,13 +2744,29 @@ p_cli close "$p_id" >/dev/null 2>&1
 [ "$(code "$p_url")" = "404" ] && pass "close revokes the old URL" || bad "close revokes the old URL" "got $(code "$p_url")"
 grep -Fq "$p_id" "$tmp/state/state.json" && bad "close drops the entry from the state" || pass "close drops the entry from the state"
 
-# an idle exit keeps the state; the next start resumes it
+# an idle release keeps the state and stays released across restart
 p_url2=$(p_reg state/one.txt 2>/dev/null)
+p_id2=$(id_of "$p_url2")
+p_tok2=$(printf '%s' "$p_url2" | sed 's/.*token=//')
 p_cli --idle 1 >/dev/null 2>&1
-sleep 2.5
-p_cli status >/dev/null 2>&1
-[ $? -eq 1 ] && pass "an idle daemon exits" || bad "an idle daemon exits"
-[ -f "$tmp/state/state.json" ] && pass "an idle exit keeps the state" || bad "an idle exit keeps the state"
+p_released=0
+i=0
+while [ "$i" -lt 40 ]; do
+  p_line=$(p_cli ls 2>/dev/null | awk -F '\t' -v want="$p_id2" '$1 == want')
+  if [ "$(printf '%s' "$p_line" | awk -F '\t' '{print $4}')" = "released" ]; then p_released=1; break; fi
+  sleep 0.25
+  i=$((i + 1))
+done
+[ "$p_released" = "1" ] && pass "an idle window releases the session" || bad "an idle window releases the session" "$p_line"
+[ -f "$tmp/state/state.json" ] && pass "an idle release keeps the state" || bad "an idle release keeps the state"
+p_cli restart >/dev/null 2>&1
+p_line=$(p_cli ls 2>/dev/null | awk -F '\t' -v want="$p_id2" '$1 == want')
+[ "$(printf '%s' "$p_line" | awk -F '\t' '{print $4}')" = "released" ] \
+  && pass "restart keeps the session released" \
+  || bad "restart keeps the session released" "$p_line"
+req -X POST "$state_origin/__sessions/$p_id2/restore?token=$p_tok2" | grep -q '"ok":true' \
+  && pass "a released session restores after a restart" \
+  || bad "a released session restores after a restart"
 p_url3=$(p_reg state/two.txt 2>/dev/null)
 p_id3=$(id_of "$p_url3")
 p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')

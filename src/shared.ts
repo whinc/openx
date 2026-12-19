@@ -486,6 +486,8 @@ export interface StatusEntry {
   reused: string[];
   /** True for file entries and entries registered with --disable-write. */
   readOnly: boolean;
+  /** True after the idle window released the session; the URL stays restorable. */
+  released?: boolean;
 }
 
 /** Percent-encodes every segment but keeps the separators a path needs. */
@@ -499,7 +501,7 @@ export function formatEntryLine(entry: StatusEntry): string {
     entry.id,
     encodePath(entry.path),
     encodePath(entry.root),
-    entry.watcher,
+    entry.released === true ? "released" : entry.watcher,
     entry.missing ? "1" : "0",
     entry.registeredAt,
     entry.readOnly ? "1" : "0",
@@ -525,6 +527,7 @@ const ANSI = {
   watching: "38;5;40",
   polling: "38;5;214",
   off: MUTED,
+  released: "38;5;39",
   missing: "38;5;203",
   muted: MUTED,
 } as const;
@@ -632,11 +635,11 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
   const now = Date.now();
   const rows = entries.map((entry) => ({
     id: entry.id,
-    marker: entry.missing ? "!" : "●",
-    markerCode: entry.missing ? ANSI.missing : ANSI.healthy,
+    marker: entry.released === true ? "○" : entry.missing ? "!" : "●",
+    markerCode: entry.released === true ? ANSI.released : entry.missing ? ANSI.missing : ANSI.healthy,
     mode: entry.readOnly ? "ro" : "rw",
     path: displayPath(entry.path),
-    watcher: entry.watcher,
+    watcher: (entry.released === true ? "released" : entry.watcher) as keyof typeof ANSI,
     age: formatAge(entry.registeredAt, now),
     reused: entry.reused.map(displayPath),
   }));

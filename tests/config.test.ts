@@ -107,7 +107,7 @@ describe("config", () => {
     expect(warnings[0]).toContain("config.toml");
   });
 
-  test("idle 0 disables idle exit and is accepted", () => {
+  test("idle 0 disables session release and is accepted", () => {
     writeConfig("idle = 0\n");
     expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.idle).toBe(0);
   });

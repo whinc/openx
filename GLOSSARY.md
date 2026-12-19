@@ -11,9 +11,9 @@ once at start-up. It is a field of `server.json`, distinct from the bind address
 goes stale when the machine changes networks (a restart refreshes it).
 
 **Attach** — The `-f`/`--attach` mode. It holds an `attach` connection on the IPC socket
-while it follows the daemon log on stderr. A held attach connection counts as activity,
-so the daemon cannot idle out under a follower; Ctrl-C ends the follower and leaves the
-daemon running. "Attach" never means attaching to a page or a browser.
+while it follows the daemon log on stderr. A held attach connection keeps every session
+from releasing; Ctrl-C ends the follower and leaves the daemon and its links running.
+"Attach" never means attaching to a page or a browser.
 
 **Banner** — The fixed bar a generated page shows when its file changes, with a Reload and
 a Dismiss button. It is deliberately not an automatic reload: the page stays where it is,
@@ -30,8 +30,9 @@ a path into a directory entry is a registration-time artefact, not that entry's 
 URL.
 
 **Daemon** — The single background process that owns the listener, the token, the entry
-registry, the watchers and the idle clock. One runtime directory has at most one daemon.
-It is started detached by the first invocation and never blocks a terminal.
+registry, the watchers and each entry's release clock. It stays up across idle windows;
+only `stop`, a restart/upgrade or SIGTERM ends it. One runtime directory has at most one
+daemon. It is started detached by the first invocation and never blocks a terminal.
 
 **Drift** — Committed vendored asset bytes that no longer match the build record in
 `src/assets.generated.ts` (or the pinned upstream versions). `bun scripts/vendor-assets.ts
@@ -41,7 +42,9 @@ not about a running daemon.
 **Entry** — One registered absolute path plus the served root requests for it resolve
 against, an id, a watcher and a canonical URL. An entry is the unit that `status` lists,
 `url` addresses and `close` revokes. It is not a file: a directory entry covers a tree,
-and a file entry covers one file inside a root it does not own.
+and a file entry covers one file inside a root it does not own. An idle entry becomes
+**released**: its watcher and streams are gone, and its URL answers a release page
+instead of content until it is restored.
 
 **Edit baseline** — The `{mtimeMs,size}` pair `edit-load` returns for an editable file and `edit-save` requires. A save compares the baseline with the file on disk and refuses with a `save-conflict` (409) when it changed; the overwrite action reloads the latest baseline and retries, so the comparison is never bypassed. It is a per-file snapshot, not a document version.
 
@@ -61,8 +64,8 @@ page, a code/text viewer page, a csv or tsv table page, an svg wrapper page or a
 notebook page. Generated pages carry the event stream, the change
 banner and the keepalive, which
 is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
-is not a generated page — it is bytes passed through unchanged, so it is a snapshot whose
-URL lives only as long as the idle window.
+is not a generated page — it is bytes passed through unchanged, so a visible one cannot keep
+its session from releasing.
 
 **Directory page** — The generated page a directory entry serves: a tree of the directory
 in `<aside>`, the file named by `?file=` rendered in the pane beside it; with no `?file=`
@@ -72,10 +75,14 @@ leading to that file; any other folder is fetched from `/__tree/<id>/<dir>` when
 opened. Clicking a folder's name follows its link to that folder's own directory page
 (which opens on its README); its icon or the rest of the row expands it in place. It replaced the `ls -al` index (ADR 0004).
 
-**Idle window** — The period with no activity after which the daemon exits, 600 s by
-default. Activity is an open event stream, a held attach connection, or an authorised
-response still being written; read-only subcommands do not reset it. `--idle 0` disables
-the exit, and `status` shows the remaining budget (`-` while no window is running).
+**Idle window** — The period with no activity after which an entry is released, 600 s by
+default, tracked per entry. Activity is an open event stream on that entry, a held attach
+connection, or an authorised response still being written; read-only subcommands do not
+reset it. A released entry keeps its id, path, root and URL: navigating to the URL shows
+the release page, where `restore` rebuilds its watcher and streams. Closing a link is the
+separate permanent action (`openx close`, or releasing it and using the sessions list's
+close-all-released button). `--idle 0` disables release, and `status` shows the shortest
+remaining budget (`-` when every active entry is held or there are none).
 
 **Opening listing** — The table the directory page shows in its pane when no file is chosen and the directory has no README: the folder's own entries with name, type, size and modification time, folders first. It is not the retired `ls -al` index ADR 0004 removed; that was the whole page for every directory URL and carried permissions and ownership.
 
@@ -126,9 +133,10 @@ not.
 
 **Watcher state** — The `status` column saying how change detection is running for an
 entry: `watching` (`fs.watch`), `polling` (a 2 s pass over the subtree where recursive
-watching is unavailable) or `off` (no change events; the page relies on manual refresh).
-It is separate from the `missing` flag, which says the path has disappeared while the
-watcher stays armed.
+watching is unavailable), `off` (no change events; the page relies on manual refresh) or
+`released` (the idle window dropped the watcher; the link shows a release page with a
+restore button). It is separate from the `missing` flag, which says the path has
+disappeared while the entry stays active.
 
 **Write mode** — The daemon-wide mode enabled by `write = true` in `~/.openx/config.toml`,
 off by default. Only when it is on may directory entries without a read-only marker use

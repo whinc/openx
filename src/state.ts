@@ -20,6 +20,8 @@ export interface PersistedEntry {
   counter: number;
   /** A per-entry read-only marker set at registration; survives restart. */
   readOnly: boolean;
+  /** True after the idle window released the session; the entry stays restorable. */
+  released: boolean;
 }
 
 /** The entry fields a state file keeps, from a live entry or a status line. */
@@ -32,6 +34,7 @@ export function toPersistedEntry(entry: {
   registeredAt?: string;
   counter?: number;
   readOnly?: boolean;
+  released?: boolean;
 }): PersistedEntry {
   return {
     id: entry.id,
@@ -42,6 +45,7 @@ export function toPersistedEntry(entry: {
     registeredAt: entry.registeredAt ?? new Date().toISOString(),
     counter: typeof entry.counter === "number" ? entry.counter : 0,
     readOnly: entry.readOnly === true,
+    released: entry.released === true,
   };
 }
 
@@ -119,6 +123,7 @@ export function readPersistedState(file: string): PersistedState | null {
         typeof entry.registeredAt === "string" ? entry.registeredAt : new Date(0).toISOString(),
       counter: typeof entry.counter === "number" ? entry.counter : 0,
       readOnly: entry.readOnly === true,
+      released: entry.released === true,
     });
   }
   return { ...(state as PersistedState), entries };

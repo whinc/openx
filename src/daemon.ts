@@ -30,6 +30,7 @@ import {
   markdownChunks,
   markdownTitle,
   pageCsp,
+  releasedPage,
   streamScript,
   type LandingKind,
 } from "./page.ts";
@@ -137,7 +138,11 @@ interface RegistryEntry extends Entry {
   counter: number;
   /** Per-entry read-only marker; file entries are read-only regardless. */
   readOnly: boolean;
-  /** Absent only while a registration is being assembled. */
+  /** True after the idle window released the session; restorable until closed. */
+  released: boolean;
+  /** Last authorised request or stream end for this entry's idle window. */
+  lastActive: number;
+  /** Absent only while a registration is being assembled or the entry is released. */
   watcher?: EntryWatcher;
 }
 
@@ -169,7 +174,6 @@ interface State {
   idleSeconds: number;
   theme: Theme;
   write: boolean;
-  lastActivity: number;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
   log: RotatingLog;
@@ -219,7 +223,6 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     idleSeconds: options.idle,
     theme: options.theme,
     write: options.write,
-    lastActivity: Date.now(),
     server: null,
     listener: null,
     log: logFile,
@@ -285,7 +288,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
   if (restorePath && restorePath !== stateFile) removePersistedState(restorePath);
   saveState(state);
 
-  const timer = setInterval(() => tickIdle(state, options), 500);
+  const timer = setInterval(() => tickIdle(state), 500);
   timer.unref?.();
 
   const shutdown = () => stop(state, options);
@@ -344,10 +347,11 @@ function unlinkStaleSocket(socketPath: string): void {
 async function handleRequest(req: Request, state: State): Promise<Response> {
   try {
     const url = new URL(req.url);
-    // The write route is the one POST surface; every other route stays
-    // GET/HEAD, and a wrong method is refused before authorisation.
+    // The write and session-action routes are the POST surfaces; every other
+    // route stays GET/HEAD, refused before authorisation.
     const isWrite = url.pathname.startsWith("/__write/");
-    if (req.method !== "GET" && req.method !== "HEAD" && !(isWrite && req.method === "POST")) {
+    const isSessions = url.pathname.startsWith("/__sessions/");
+    if (req.method !== "GET" && req.method !== "HEAD" && !((isWrite || isSessions) && req.method === "POST")) {
       return plain("Method Not Allowed", 405);
     }
     if (url.pathname === "/__openx") {
@@ -359,9 +363,9 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
     if (url.pathname === "/") return landing(req, "home", 200, undefined, state.theme);
     const byToken = url.searchParams.get("token") === state.token;
     if (!byToken && !hasCookie(req, state)) return miss(req, "bad-token", 403, undefined, state.theme);
-    state.lastActivity = Date.now();
     log(state, requestLine(req.method, url.pathname));
 
+    if (isSessions) return serveSessions(req, state, url.pathname);
     if (url.pathname.startsWith("/__assets/")) return serveAsset(req, byToken, state, url.pathname);
     if (url.pathname.startsWith("/__tree/")) return serveTree(req, state, url.pathname);
     if (url.pathname.startsWith("/__dirs/")) return serveDirs(req, state, url.pathname, url);
@@ -382,6 +386,7 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
     const [, entryId, rest] = match;
     const entry = state.entries.get(entryId!);
     if (!entry) return miss(req, "revoked", 404, undefined, state.theme);
+    if (!entry.released) touchEntry(entry);
 
     const headers = baseHeaders();
     const navigation = isNavigation(req);
@@ -407,6 +412,10 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
       next.pathname = `/${entry.id}/${encodeSegment(basename(entry.path))}`;
       return redirect(next, headers);
     }
+    if (entry.released) {
+      if (!navigation) return plain("Released", 410);
+      return releasedResponse(req, headers, state, entry);
+    }
     const writable = state.write && entry.kind === "dir" && !entry.readOnly;
     return serveResource(req, headers, state, entry, rest, navigation, writable);
   } catch (error) {
@@ -417,6 +426,123 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
 
 function isHead(req: Request): boolean {
   return req.method === "HEAD";
+}
+
+/** Marks authorised activity on an active entry's own idle clock. */
+function touchEntry(entry: RegistryEntry): void {
+  if (!entry.released) entry.lastActive = Date.now();
+}
+
+function hasStream(state: State, entryId: string): boolean {
+  for (const slot of state.streams) if (slot.entryId === entryId) return true;
+  return false;
+}
+
+function anchorActiveEntries(state: State): void {
+  const now = Date.now();
+  for (const entry of state.entries.values()) if (!entry.released) entry.lastActive = now;
+}
+
+/** Drops an entry's live resources while keeping its link restorable. */
+function releaseEntry(state: State, entry: RegistryEntry): boolean {
+  if (entry.released) return false;
+  entry.released = true;
+  entry.lastActive = 0;
+  try {
+    entry.watcher?.close();
+  } catch {}
+  delete entry.watcher;
+  closeStreamsSilently(state, entry);
+  return true;
+}
+
+/** A released page keeps its old content, so its streams stop without a frame. */
+function closeStreamsSilently(state: State, entry: RegistryEntry): void {
+  for (const slot of [...state.streams]) {
+    if (slot.entryId !== entry.id) continue;
+    state.streams.delete(slot);
+    slot.close();
+  }
+}
+
+/** Re-arms a released entry after checking its path still names the same kind of node. */
+function activateEntry(state: State, entry: RegistryEntry): boolean {
+  let real: string;
+  let stat: Stats;
+  try {
+    real = realpathSync(entry.path);
+    stat = statSync(real);
+  } catch {
+    return false;
+  }
+  if (real !== entry.path) return false;
+  if (entry.kind === "dir" ? !stat.isDirectory() : !stat.isFile()) return false;
+  entry.released = false;
+  entry.lastActive = Date.now();
+  if (entry.watcher === undefined && !pathMissing(entry.path)) {
+    try {
+      watchEntry(state, entry);
+    } catch (error) {
+      log(state, `could not watch ${entry.path}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return true;
+}
+
+const SESSION_PATH = /^\/__sessions\/([0-9a-z]{8})\/(release|restore)$/;
+const SESSION_CLOSE_RELEASED = "/__sessions/close-released";
+
+/**
+ * Session actions from the switcher: release (restorable), restore, and the
+ * one-step permanent close of every released entry. A close is the same
+ * deletion as the CLI close op; an active entry has to be released first.
+ */
+async function serveSessions(req: Request, state: State, pathname: string): Promise<Response> {
+  if (req.method !== "POST") return json({ ok: false, error: t("daemon.usePost") }, 405);
+  if (pathname === SESSION_CLOSE_RELEASED) {
+    const closed: { id: string; path: string }[] = [];
+    for (const entry of [...state.entries.values()]) {
+      if (!entry.released) continue;
+      try {
+        entry.watcher?.close();
+      } catch {}
+      state.entries.delete(entry.id);
+      closed.push({ id: entry.id, path: entry.path });
+    }
+    if (closed.length > 0) saveState(state);
+    return json({ ok: true, closed });
+  }
+  const match = SESSION_PATH.exec(pathname);
+  if (!match) return json({ ok: false, error: t("daemon.noEntry") }, 404);
+  const entry = state.entries.get(match[1]!);
+  if (!entry) return json({ ok: false, error: t("daemon.noEntry") }, 404);
+  if (match[2] === "release") {
+    if (releaseEntry(state, entry)) saveState(state);
+    return json({ ok: true, released: true });
+  }
+  if (!entry.released) return json({ ok: true, released: false });
+  if (!activateEntry(state, entry)) {
+    return json({ ok: false, error: t("released.missing"), message: t("released.missing") }, 409);
+  }
+  saveState(state);
+  return json({ ok: true, released: false });
+}
+
+/** A navigation to a released entry still answers with a page and a way back. */
+function releasedResponse(req: Request, headers: Headers, state: State, entry: RegistryEntry): Response {
+  const nonce = crypto.randomUUID();
+  const html = releasedPage({
+    id: entry.id,
+    name: basename(entry.path) || entry.path,
+    path: shortenHome(entry.path),
+    nonce,
+    theme: state.theme,
+    sessions: sessionsFor(state, entry.id),
+  });
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Content-Security-Policy", pageCsp({ nonce }));
+  headers.set("Content-Length", String(Buffer.byteLength(html)));
+  return new Response(isHead(req) ? null : html, { status: 200, headers });
 }
 
 const ASSET_PATH = /^\/__assets\/([^/]+)\/([^/]+)$/;
@@ -490,6 +616,7 @@ function sessionsFor(state: State, currentId: string): string {
       href: entry.kind === "dir" ? "/" + entry.id + "/" : "/" + entry.id + "/" + encodeSegment(name),
       current: entry.id === currentId,
       missing: pathMissing(entry.path),
+      released: entry.released,
     });
   }
   return sessionMenuHtml(items);
@@ -869,6 +996,8 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   if (match === null) return plain("Not Found", 404);
   const entry = state.entries.get(match[1]!);
   if (entry === undefined) return plain("Not Found", 404);
+  if (entry.released) return plain("Released", 410);
+  touchEntry(entry);
   const dir = resolvePath(entry.root, match[2] ?? "");
   if (dir === null) return plain("Not Found", 404);
   try {
@@ -914,6 +1043,8 @@ function writeError(
 function writableEntry(state: State, id: string): RegistryEntry | Response {
   const entry = state.entries.get(id);
   if (entry === undefined) return writeError(404, "not-found", t("daemon.noEntry"));
+  if (entry.released) return writeError(410, "released", t("released.title"));
+  touchEntry(entry);
   if (!state.write) return writeError(403, "forbidden", t("daemon.writeOff"));
   if (entry.kind !== "dir") return writeError(403, "forbidden", t("daemon.fileEntryReadOnly"));
   if (entry.readOnly) return writeError(403, "forbidden", t("daemon.entryReadOnly"));
@@ -1209,6 +1340,8 @@ function requestedCounter(req: Request, url: URL, current: number): number | nul
 function serveEvents(req: Request, state: State, entryId: string, url: URL): Response {
   const entry = state.entries.get(entryId);
   if (!entry) return plain("Not Found", 404);
+  if (entry.released) return plain("Released", 410);
+  touchEntry(entry);
   const last = requestedCounter(req, url, entry.counter);
   // EventSource always asks for text/event-stream; a fetch poll does not, which
   // is how a short request is told apart from a held one.
@@ -1282,8 +1415,9 @@ function dropStream(state: State, slot: StreamSlot): void {
   if (!state.streams.has(slot)) return;
   state.streams.delete(slot);
   slot.close();
-  // The idle window starts when the last activity stops, whatever stopped it.
-  if (state.streams.size === 0 && state.held === 0) state.lastActivity = Date.now();
+  // The entry's window starts when its last stream stops, whatever stopped it.
+  const entry = state.entries.get(slot.entryId);
+  if (entry && !entry.released && !hasStream(state, entry.id)) entry.lastActive = Date.now();
 }
 
 /** One change frame per changed path; a path the client cannot open is skipped. */
@@ -1465,7 +1599,7 @@ function listenIpc(state: State, options: DaemonOptions) {
         if (socket.data.attached !== true) return;
         socket.data.attached = false;
         state.held -= 1;
-        state.lastActivity = Date.now();
+        if (state.held === 0) anchorActiveEntries(state);
       },
     },
   });
@@ -1506,13 +1640,19 @@ async function handleOp(
     }
     case "status": {
       const now = Date.now();
-      // The window only runs while nothing holds the daemon: a stream or an
-      // attached follower stops the clock, so there is no budget to report.
-      const running = state.streams.size === 0 && state.held === 0;
-      const remaining =
-        state.idleSeconds > 0 && running
-          ? Math.max(0, Math.ceil((state.lastActivity + state.idleSeconds * 1000 - now) / 1000))
-          : null;
+      // Each active entry runs its own release window. An attached follower
+      // holds every release; a stream only holds its own entry, so the header
+      // reports the shortest window still counting down, or nothing when every
+      // active entry is held.
+      let remaining: number | null = null;
+      if (state.idleSeconds > 0 && state.held === 0) {
+        const windows = [...state.entries.values()]
+          .filter((entry) => !entry.released && !hasStream(state, entry.id))
+          .map((entry) =>
+            Math.max(0, Math.ceil((entry.lastActive + state.idleSeconds * 1000 - now) / 1000)),
+          );
+        if (windows.length > 0) remaining = Math.min(...windows);
+      }
       const entries = [...state.entries.values()].map((entry) => ({
         id: entry.id,
         path: entry.path,
@@ -1523,6 +1663,7 @@ async function handleOp(
         registeredAt: entry.registeredAt,
         reused: [...entry.reused],
         readOnly: entry.kind === "file" || entry.readOnly,
+        released: entry.released,
       }));
       return reply(true, {
         data: {
@@ -1577,7 +1718,7 @@ async function handleOp(
         return reply(false, { error: "set-idle needs a non-negative integer" });
       }
       state.idleSeconds = seconds;
-      state.lastActivity = Date.now();
+      anchorActiveEntries(state);
       saveState(state);
       return reply(true);
     }
@@ -1589,7 +1730,6 @@ async function handleOp(
         socket.data.attached = true;
         state.held += 1;
       }
-      state.lastActivity = Date.now();
       return reply(true, { data: { app: APP, pid: process.pid } });
     case "stop":
       // An explicit stop revokes the saved links; a SIGTERM (shutdown) keeps
@@ -1624,10 +1764,12 @@ function resumeEntries(state: State, saved: PersistedState): void {
       reused: [...persisted.reused],
       counter: persisted.counter,
       readOnly: persisted.readOnly === true,
+      released: persisted.released === true,
+      lastActive: Date.now(),
     };
     // A path that vanished while the daemon was down keeps its entry (status
     // says missing); there is simply nothing to watch.
-    if (!pathMissing(entry.path)) {
+    if (!entry.released && !pathMissing(entry.path)) {
       try {
         watchEntry(state, entry);
       } catch (error) {
@@ -1707,12 +1849,14 @@ function register(
       // A plain re-registration never lifts an existing marker; the flag can
       // only tighten an entry, and restoring writes means closing it first.
       if (disableWrite) existing.readOnly = true;
+      if (existing.released) activateEntry(state, existing);
       return describe(state, existing, path, false, dir);
     }
 
     const container = directoryEntryContaining(state, path);
     if (container) {
       if (disableWrite) container.readOnly = true;
+      if (container.released) activateEntry(state, container);
       if (!container.reused.includes(path)) container.reused.push(path);
       return describe(state, container, path, true, dir);
     }
@@ -1726,13 +1870,14 @@ function register(
       reused: [],
       counter: 0,
       readOnly: disableWrite && dir,
+      released: false,
+      lastActive: Date.now(),
     };
     watchEntry(state, entry);
     state.entries.set(entry.id, entry);
     return describe(state, entry, path, false, dir);
   });
 
-  state.lastActivity = Date.now();
   saveState(state);
   return reply(true, { data: { entries: replied } });
 }
@@ -2071,21 +2216,24 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
 
 // --- lifetime -------------------------------------------------------------
 
-function tickIdle(state: State, options: DaemonOptions): void {
+function tickIdle(state: State): void {
   if (state.idleSeconds <= 0) return;
-  // A held stream or attach connection is activity; while one is open the
-  // window does not run at all, and dropStream anchors it when they end.
-  if (state.streams.size > 0 || state.held > 0) return;
-  // An authorised response still being written counts too, which is what keeps
-  // a long download from being cut off. Bun reports it as a pending request, so
-  // it is rolled forward here and the window starts when it finishes.
-  if (state.server !== null && state.server.pendingRequests > 0) {
-    state.lastActivity = Date.now();
-    return;
+  // An attached follower or an in-flight response holds every window, which is
+  // what keeps a long download from being cut off mid-transfer.
+  if (state.held > 0) return;
+  if (state.server !== null && state.server.pendingRequests > 0) return;
+  const now = Date.now();
+  let changed = false;
+  for (const entry of state.entries.values()) {
+    if (entry.released) continue;
+    // An open page stream holds its own entry's window.
+    if (hasStream(state, entry.id)) continue;
+    if (now - entry.lastActive < state.idleSeconds * 1000) continue;
+    releaseEntry(state, entry);
+    log(state, `released ${entry.id} after idle`);
+    changed = true;
   }
-  if (Date.now() - state.lastActivity < state.idleSeconds * 1000) return;
-  log(state, "idle window elapsed; exiting");
-  stop(state, options);
+  if (changed) saveState(state);
 }
 
 function stop(state: State, options: DaemonOptions): void {

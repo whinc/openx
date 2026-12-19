@@ -24,7 +24,8 @@ openx --no-open --idle 600 --port 8087 ~/notes
    the next change, which brings it back.
 3. **Hiding the tab closes the stream.** With DevTools → Network open, switch to
    another tab: the `__events` request disappears. The daemon log shows no new
-   request. With `--idle 10` the daemon exits about ten seconds later.
+   request. With `--idle 10` the session is released about ten seconds later; the daemon
+   stays up and the link opens the release page with a restore button.
 4. **Showing the tab reconnects with the counter.** Switch back: a new
    `__events/<id>?last=<n>` request appears with `n` equal to the last id the
    page saw. Change a file before switching back and the banner is waiting.
