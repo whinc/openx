@@ -68,9 +68,10 @@ export interface Entry {
   root: string;
   /**
    * What was registered, decided once when the entry is built. A directory
-   * entry answers under /d/ and is listable; a file entry answers under /f/ and
-   * only exposes names below its parent. Nothing derives this from path and
-   * root: their equality is an accident of construction, not the definition.
+   * entry defaults to its own root and may be writable; a file entry defaults
+   * to the file itself and is always read-only. Both answer under /<id>/ and
+   * may browse everything below their served root. Nothing derives this from
+   * path and root: their equality is an accident of construction.
    */
   kind: EntryKind;
 }
@@ -439,7 +440,7 @@ export function canonicalPath(prefix: string, root: string, target: string): str
 }
 
 export function entryPrefix(entry: Entry): string {
-  return (entry.kind === "dir" ? "/d/" : "/f/") + entry.id;
+  return "/" + entry.id;
 }
 
 /** Composes the URL of any path served by an entry, reused paths included. */

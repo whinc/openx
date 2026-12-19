@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
-import { directoryPage } from "../src/ui/directory.tsx";
+import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, generatedPage, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { browserTree, directoryView } from "../src/ui/browser.tsx";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
 describe("contentDisposition", () => {
@@ -421,7 +421,14 @@ describe("a directory index", () => {
     const dir = mkdtempSync(join(tmpdir(), "openx-index-"));
     try {
       writeFileSync(join(dir, "a.txt"), "a\n");
-      const html = directoryPage({ id: "abcd1234", dir, rel: "", nonce: "n1" })!;
+      const tree = browserTree({ entryId: "abcd1234", root: dir, selected: null, query: null });
+      const html = generatedPage({
+        title: "index",
+        body: directoryView({ id: "abcd1234", dir, dirRel: "", folder: "index", query: null }),
+        nonce: "n1",
+        assets: ["directory.js"],
+        tree,
+      });
       const sources = [...html.matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
       expect(sources).toEqual([`/__assets/${ASSET_BUILD}/directory.js`]);
       expect(html).not.toContain("language-mermaid");

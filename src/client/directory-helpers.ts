@@ -11,15 +11,15 @@ export function joinRel(...parts: string[]): string {
     .join("/");
 }
 
-/** The page URL of a tree folder: its own directory page, filter kept and `?file=` dropped. */
-export function directoryUrlFor(current: string, entry: string, pageDir: string, folder: string): string {
+/** The directory URL of a tree folder under the entry root, filter kept. */
+export function directoryUrlFor(current: string, entry: string, folder: string): string {
   const url = new URL(current);
-  const base = pageDir === "" ? "" : pageDir + "/";
   const trail = folder
     .split("/")
+    .filter((part) => part !== "")
     .map((part) => encodeURIComponent(part))
     .join("/");
-  url.pathname = `/d/${entry}/${base}${trail}`;
+  url.pathname = `/${entry}/${trail}/`;
   const query = url.searchParams.get("q");
   url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
   return url.toString();

@@ -20,12 +20,12 @@ describe("directory client helpers", () => {
     expect(stripTrailingSlash("dir/")).toBe("dir");
   });
 
-  test("a folder's name links to its own directory page, keeping the filter", () => {
-    expect(directoryUrlFor("http://127.0.0.1:1/d/abcd1234/?file=a.md&q=foo", "abcd1234", "", "sub/")).toBe(
-      "http://127.0.0.1:1/d/abcd1234/sub/?q=foo",
+  test("a folder's name links to its own directory URL under the entry root, keeping the filter", () => {
+    expect(directoryUrlFor("http://127.0.0.1:1/abcd1234/a.md?q=foo", "abcd1234", "sub/")).toBe(
+      "http://127.0.0.1:1/abcd1234/sub/?q=foo",
     );
-    expect(directoryUrlFor("http://127.0.0.1:1/d/abcd1234/a%20b/", "abcd1234", "a%20b", "c d/deep/")).toBe(
-      "http://127.0.0.1:1/d/abcd1234/a%20b/c%20d/deep/",
+    expect(directoryUrlFor("http://127.0.0.1:1/abcd1234/a%20b/", "abcd1234", "a b/c d/deep/")).toBe(
+      "http://127.0.0.1:1/abcd1234/a%20b/c%20d/deep/",
     );
   });
 

@@ -54,7 +54,7 @@ it.
 | `directory arg starts` | `a directory prints a slashed index URL` |  |
 | `listing has no pele` | `the directory index ships no diagram renderer` | no `pele.js` on the index; the tree's own bundle is there |
 | `listing has $needle` | `listing has $p_name` | the loop prints one `data-item-path` per filename: notes.md, sub/, index.html, doc.pdf; the sub/ name keeps its trailing slash |
-| `dir redirects to slash` | `an un-slashed directory redirects to the slashed form` | GET only; HEAD answers 200 |
+| `dir redirects to slash` | `an un-slashed directory is served directly` | both GET and HEAD answer 200; no redirect |
 | `subdir listing` | `the subdirectory lists its own children` |  |
 | `empty dir notice` | `empty dir notice` | `class="empty"` |
 | `pdf content-type` | `pdf content-type` |  |

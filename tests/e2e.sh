@@ -46,7 +46,7 @@ free_port() {
 req() { curl -sS --noproxy '*' --max-time 5 "$@"; }
 code() { req -o /dev/null -w '%{http_code}' "$@"; }
 id_of() {
-  printf '%s' "$1" | sed -n 's#^.*/[fd]/\([0-9a-z]*\)/.*#\1#p'
+  printf '%s' "$1" | sed -n 's#^[A-Za-z]*://[^/]*/\([0-9a-z][0-9a-z]*\)/.*#\1#p'
 }
 url_path() {
   printf '%s' "$1" | sed 's/?.*//'
@@ -153,7 +153,7 @@ lines=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
 [ "$lines" -eq 1 ] && pass "prints exactly one line" || bad "prints exactly one line" "got $lines"
 url=$(printf '%s' "$out" | head -n 1)
 case $url in
-  "$origin"/f/*/notes.txt\?token=*) pass "prints the canonical file URL with a token" ;;
+  "$origin"/*/notes.txt\?token=*) pass "prints the canonical file URL with a token" ;;
   *) bad "prints the canonical file URL with a token" "$url" ;;
 esac
 path=${url%%\?*}
@@ -202,12 +202,12 @@ miss_code=$(req -o "$tmp/miss.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: docume
 grep -q 'not registered on this daemon' "$tmp/miss.html" && pass "a missed path renders the landing page" \
   || bad "a missed path renders the landing page"
 
-badtok_code=$(req -o "$tmp/badtok.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/f/00000000/x.txt?token=wrong")
+badtok_code=$(req -o "$tmp/badtok.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/00000000/x.txt?token=wrong")
 [ "$badtok_code" = "403" ] && pass "a wrong token is still 403" || bad "a wrong token is still 403" "got $badtok_code"
 grep -q 'token is no longer valid' "$tmp/badtok.html" && pass "a wrong token renders the landing page" \
   || bad "a wrong token renders the landing page"
 
-gone_code=$(req -o "$tmp/gone.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/f/00000000/x.txt?token=$token")
+gone_code=$(req -o "$tmp/gone.html" -w '%{http_code}' -H 'Sec-Fetch-Dest: document' "$origin/00000000/x.txt?token=$token")
 [ "$gone_code" = "404" ] && pass "an unregistered id is 404" || bad "an unregistered id is 404" "got $gone_code"
 grep -q 'no longer registered' "$tmp/gone.html" && pass "an unregistered id renders the landing page" \
   || bad "an unregistered id renders the landing page"
@@ -231,15 +231,12 @@ notes_id=$(id_of "$url")
 grep -q 'aside class="tree" aria-label="[^"]*" data-drawer="" data-collapsed=""' "$tmp/page.out" \
   && pass "the single-file page carries a collapsed tree drawer" \
   || bad "the single-file page carries a collapsed tree drawer" "$(grep -o '<aside[^>]*>' "$tmp/page.out" | head -n 1)"
-grep -q '<script src="/__assets/' "$tmp/page.out" \
-  && bad "the single-file page loads no client bundle up front" \
-  || pass "the single-file page loads no client bundle up front"
-grep -q '/__assets/[0-9a-f]*/directory.js' "$tmp/page.out" \
-  && pass "the single-file page arms the lazy tree loader" \
-  || bad "the single-file page arms the lazy tree loader"
-grep -q '"mode":"file"' "$tmp/page.out" && grep -q '"entryKind":"file"' "$tmp/page.out" \
-  && pass "the single-file tree boots in file mode" \
-  || bad "the single-file tree boots in file mode"
+grep -q '<script src="/__assets/[0-9a-f]*/directory.js" defer></script>' "$tmp/page.out" \
+  && pass "the browser page ships its tree bundle" \
+  || bad "the browser page ships its tree bundle"
+grep -q 'window.__openxTree=' "$tmp/page.out" && ! grep -q '"mode":' "$tmp/page.out" \
+  && pass "the unified tree boots without a mode switch" \
+  || bad "the unified tree boots without a mode switch"
 grep -q '"selected":"notes.txt"' "$tmp/page.out" \
   && pass "the single-file tree marks the open file" \
   || bad "the single-file tree marks the open file"
@@ -363,12 +360,13 @@ grep -q 'aria-hidden="true">1|2</pre>' "$tmp/ts.flat" \
   && pass "every line of the file carries its number" || bad "every line of the file carries its number"
 grep -q 'class="language-typescript"' "$tmp/ts.html" \
   && pass "the extension names the grammar" || bad "the extension names the grammar"
-grep -q '<script src="/__assets/' "$tmp/ts.html" && bad "the code page ships no client bundle" \
-  || pass "the code page ships no client bundle"
+grep -q '<script src="/__assets/[0-9a-f]*/directory.js" defer></script>' "$tmp/ts.html" \
+  && pass "the code page ships the tree bundle" \
+  || bad "the code page ships the tree bundle"
 grep -q 'aside.tree\[data-drawer\] .tree-handle' "$tmp/ts.html" && pass "the single-file page carries the tree drawer" \
   || bad "the single-file page carries the tree drawer"
-grep -q '/__assets/[0-9a-f]*/directory.js' "$tmp/ts.html" && pass "the single-file page loads the tree bundle on demand" \
-  || bad "the single-file page loads the tree bundle on demand"
+grep -q '/__assets/[0-9a-f]*/directory.js' "$tmp/ts.html" && pass "the single-file page loads the tree bundle" \
+  || bad "the single-file page loads the tree bundle"
 grep -q 'class="sessions-drawer"' "$tmp/ts.html" && pass "the single-file page carries the sessions entry" \
   || bad "the single-file page carries the sessions entry"
 grep -q '__events' "$tmp/ts.html" && pass "the code page carries the change stream" \
@@ -557,8 +555,9 @@ grep -q 'raw text &lt;b&gt;here&lt;/b&gt;' "$tmp/nb.html" && pass "a raw cell is
 grep -q 'Notebook heading.*Markdown .*<pre class="source">' "$tmp/nb.flat" \
   && pass "the cells keep the order they were written in" \
   || bad "the cells keep the order they were written in"
-grep -q '<script src="/__assets/' "$tmp/nb.html" && bad "the notebook page ships no client bundle" \
-  || pass "the notebook page ships no client bundle"
+grep -q '<script src="/__assets/[0-9a-f]*/directory.js" defer></script>' "$tmp/nb.html" \
+  && pass "the notebook page ships the tree bundle" \
+  || bad "the notebook page ships the tree bundle"
 grep -q '__events' "$tmp/nb.html" && pass "the notebook page carries the change stream" \
   || bad "the notebook page carries the change stream"
 raw_nb_type=$(req -o "$tmp/nb.raw" -w '%{content_type}' -b "$jar" "$nb_path")
@@ -755,10 +754,9 @@ real_tree=$(cd "$tmp/work/tree" && pwd -P)
 
 dir_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" tree 2>/dev/null | head -n 1)
 dir_path=${dir_url%%\?*}
-rest=${dir_path##*/d/}
-dir_id=${rest%/}
+dir_id=$(id_of "$dir_url")
 case $dir_path in
-  "$origin"/d/*/) pass "a directory prints a slashed index URL" ;;
+  "$origin"/*/) pass "a directory prints a slashed index URL" ;;
   *) bad "a directory prints a slashed index URL" "$dir_path" ;;
 esac
 
@@ -768,20 +766,19 @@ case $got in
   *) bad "the root index is html" "$got" ;;
 esac
 grep -q "<title>$(basename "$real_tree")</title>" "$tmp/index.out" && pass "the index title names the folder, not the path" || bad "the index title names the folder, not the path" "$(head -c 300 "$tmp/index.out")"
-grep -q 'data-item-path="a.txt"' "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
-grep -q 'data-item-path="sub/"' "$tmp/index.out" && pass "directory children link with a trailing slash" || bad "directory children link with a trailing slash"
-grep -q 'data-item-type="folder"' "$tmp/index.out" && pass "a directory row says it is one" || bad "a directory row says it is one"
-grep -q 'data-item-path=".hidden"' "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
+grep -q "<a href=\"/$dir_id/a.txt\">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
+grep -q '<span class="folder">sub/</span>' "$tmp/index.out" && pass "a directory row renders as a folder" || bad "a directory row renders as a folder"
+grep -q "<a href=\"/$dir_id/.hidden\">.hidden</a>" "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
 grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
 grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
-if grep -oE '<nav class="crumbs".{0,500}' "$tmp/index.out" | grep -q 'href='; then bad "the root index has no parent link"; else pass "the root index has no parent link"; fi
+grep -q 'class="pane-empty"' "$tmp/index.out" && pass "the root index is the directory view" || bad "the root index is the directory view"
 grep -q 'class="sessions-drawer"' "$tmp/index.out" && pass "the directory index carries the sessions entry" || bad "the directory index carries the sessions entry"
 grep -q 'class="session-link"[^>]*aria-current="page"' "$tmp/index.out" && pass "the sessions list marks the current entry" || bad "the sessions list marks the current entry"
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
 [ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
-grep -q "href=\"/d/$dir_id/\"" "$tmp/sub.out" && pass "a subdirectory links back to its parent" || bad "a subdirectory links back to its parent"
-grep -q 'data-item-path="inner.txt"' "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+grep -q '<h1>sub</h1>' "$tmp/sub.out" && pass "a subdirectory names itself" || bad "a subdirectory names itself"
+grep -q "<a href=\"/$dir_id/sub/inner.txt\">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
 
 for target in "sub/" "sub/inner.txt" "a.txt"; do
   got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}$target")
@@ -790,18 +787,17 @@ done
 
 got=$(req -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub")
 case $got in
-  "302 "*"/sub/") pass "an un-slashed directory redirects to the slashed form" ;;
-  *) bad "an un-slashed directory redirects to the slashed form" "$got" ;;
+  "200 "*) pass "an un-slashed directory is served directly" ;;
+  *) bad "an un-slashed directory is served directly" "$got" ;;
 esac
 got=$(req -o /dev/null -w '%{http_code}' -I -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub")
 [ "$got" = "200" ] && pass "HEAD on an un-slashed directory answers 200" || bad "HEAD on an un-slashed directory answers 200" "got $got"
 
-file_id=${path#*/f/}
-file_id=${file_id%%/*}
-got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree/")
-[ "$got" = "404" ] && pass "a directory under a file entry is 404" || bad "a directory under a file entry is 404" "got $got"
-got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$file_id/tree")
-[ "$got" = "404" ] && pass "a directory under a file entry does not index" || bad "a directory under a file entry does not index" "got $got"
+file_id=$(id_of "$url")
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$file_id/tree/")
+[ "$got" = "200" ] && pass "a file entry browses a subdirectory read-only" || bad "a file entry browses a subdirectory read-only" "got $got"
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$file_id/tree")
+[ "$got" = "200" ] && pass "a file entry browses an un-slashed subdirectory" || bad "a file entry browses an un-slashed subdirectory" "got $got"
 
 # --- entry registry -------------------------------------------------------
 # A tree outside every earlier entry, so these registrations start cold.
@@ -839,9 +835,9 @@ deep_url=$(printf '%s\n' "$out" | sed -n 2p)
 other_url=$(printf '%s\n' "$out" | sed -n 3p)
 reg_id=$(id_of "$reg_url")
 printf '%s' "$reg_id" | grep -Eq '^[0-9a-z]{8}$' && pass "an entry id is eight base-36 characters" || bad "an entry id is eight base-36 characters" "$reg_id"
-printf '%s' "$reg_url" | grep -Eq "^.*/d/[0-9a-z]{8}/\?token=[0-9a-f]{32}$" && pass "a directory prints its slashed URL" || bad "a directory prints its slashed URL" "$reg_url"
-printf '%s' "$deep_url" | grep -Fq "$origin/d/$reg_id/deep.md?token=" && pass "a path inside a directory entry reuses its id" || bad "a path inside a directory entry reuses its id" "$deep_url"
-printf '%s' "$other_url" | grep -Fq "$origin/d/$reg_id/nested/other.txt?token=" && pass "a deeper path keeps every segment" || bad "a deeper path keeps every segment" "$other_url"
+printf '%s' "$reg_url" | grep -Eq "^.*/[0-9a-z]{8}/\?token=[0-9a-f]{32}$" && pass "a directory prints its slashed URL" || bad "a directory prints its slashed URL" "$reg_url"
+printf '%s' "$deep_url" | grep -Fq "$origin/$reg_id/deep.md?token=" && pass "a path inside a directory entry reuses its id" || bad "a path inside a directory entry reuses its id" "$deep_url"
+printf '%s' "$other_url" | grep -Fq "$origin/$reg_id/nested/other.txt?token=" && pass "a deeper path keeps every segment" || bad "a deeper path keeps every segment" "$other_url"
 reused_count=$(grep -c '^reused: ' "$tmp/reg.err")
 [ "$reused_count" = "2" ] && pass "each reused path is noted on stderr" || bad "each reused path is noted on stderr" "got $reused_count: $(cat "$tmp/reg.err")"
 [ "$(grep -c "^reused: $reg_real/" "$tmp/reg.err")" = "2" ] && pass "the reused note names the absolute path" || bad "the reused note names the absolute path" "$(cat "$tmp/reg.err")"
@@ -919,7 +915,7 @@ deep_file_id=$(id_of "$deep_file_url")
 solo_sub_url=$(cli_reg solo/sub)
 solo_sub_id=$(id_of "$solo_sub_url")
 case $solo_sub_url in
-  "$origin"/d/*) pass "a directory inside a file entry's tree gets its own entry" ;;
+  "$origin"/*) pass "a directory inside a file entry's tree gets its own entry" ;;
   *) bad "a directory inside a file entry's tree gets its own entry" "$solo_sub_url" ;;
 esac
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$solo_sub_url")")
@@ -927,7 +923,7 @@ got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$solo_sub_url")"
 solo_root_url=$(cli_reg solo)
 solo_root_id=$(id_of "$solo_root_url")
 [ "$solo_root_id" != "$solo_sub_id" ] && [ "$solo_root_id" != "$solo_file_id" ] && pass "registering a parent directory creates its own entry" || bad "registering a parent directory creates its own entry" "$solo_root_url"
-got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$solo_root_id/sub/deep.txt")
+got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$solo_root_id/sub/deep.txt")
 [ "$got" = "200" ] && pass "the parent directory serves the file as well" || bad "the parent directory serves the file as well" "got $got"
 got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$deep_file_url")")
 [ "$got" = "200" ] && pass "registering the parent absorbs nothing" || bad "registering the parent absorbs nothing" "got $got"
@@ -938,15 +934,15 @@ cov_file_id=$(id_of "$cov_file_url")
 cov_dir_url=$(cli_reg cov)
 cov_dir_id=$(id_of "$cov_dir_url")
 [ "$cov_file_id" != "$cov_dir_id" ] && pass "a directory over an existing file entry is its own entry" || bad "a directory over an existing file entry is its own entry"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$cov_file_id/c.txt")" = "200" ] && pass "the file entry serves the file" || bad "the file entry serves the file"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "200" ] && pass "the directory entry serves the same file" || bad "the directory entry serves the same file"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$cov_file_id/c.txt")" = "200" ] && pass "the file entry serves the file" || bad "the file entry serves the file"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$cov_dir_id/c.txt")" = "200" ] && pass "the directory entry serves the same file" || bad "the directory entry serves the same file"
 close_out=$(cli_cmd close "$cov_file_id" 2>"$tmp/close.err")
 rc=$?
 [ "$rc" -eq 0 ] && pass "close exits 0" || bad "close exits 0" "rc=$rc $(cat "$tmp/close.err")"
 printf '%s' "$close_out" | grep -Fq "closed $cov_file_id" && pass "close names the closed entry" || bad "close names the closed entry" "$close_out"
 grep -q 'still served by' "$tmp/close.err" && pass "close says a covered path is still served" || bad "close says a covered path is still served" "$(cat "$tmp/close.err")"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/f/$cov_file_id/c.txt")" = "404" ] && pass "the closed id is 404" || bad "the closed id is 404"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "200" ] && pass "the other entry still serves the file" || bad "the other entry still serves the file"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$cov_file_id/c.txt")" = "404" ] && pass "the closed id is 404" || bad "the closed id is 404"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$cov_dir_id/c.txt")" = "200" ] && pass "the other entry still serves the file" || bad "the other entry still serves the file"
 
 # close: an unknown id is an error, a mixed batch closes the known ones
 cli_cmd close 00000000 >/dev/null 2>"$tmp/close2.err"
@@ -958,7 +954,7 @@ rc=$?
 cli_cmd close "$cov_dir_id" 00000000 >/dev/null 2>"$tmp/close3.err"
 rc=$?
 [ "$rc" -eq 1 ] && pass "a mixed close exits 1" || bad "a mixed close exits 1" "rc=$rc"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/d/$cov_dir_id/c.txt")" = "404" ] && pass "a mixed close still closes the known id" || bad "a mixed close still closes the known id"
+[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$cov_dir_id/c.txt")" = "404" ] && pass "a mixed close still closes the known id" || bad "a mixed close still closes the known id"
 
 # closing a directory revokes the reused paths registered under it
 [ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "$(url_path "$other_url")")" = "200" ] && pass "a reused path is served before close" || bad "a reused path is served before close"
@@ -986,20 +982,27 @@ ln -s "$tmp/work/secret.txt" "$tmp/work/tree/escape.txt"
 ln -s "$tmp/work/tree/a.txt" "$tmp/work/tree/alias.txt"
 
 for raw in \
-  "/f/$file_id/../notes.txt" \
-  "/f/$file_id/%2e%2e%2fnotes.txt" \
-  "/f/$file_id/%2E%2E%2Fnotes.txt" \
-  "/f/$file_id/..%2f..%2fetc%2fpasswd" \
-  "/d/$dir_id/%2e%2e%2f%2e%2e%2fsecret.txt" \
-  "/d/$dir_id/%00x" \
-  "/f/$file_id/%c0%ae%c0%ae/notes.txt" \
-  "/f/$file_id/a.txt%2f" \
-  "/d/$file_id/" \
-  "/f/00000000/notes.txt" \
-  "/d/00000000/"; do
+  "/$file_id/../notes.txt" \
+  "/$file_id/%2e%2e%2fnotes.txt" \
+  "/$file_id/%2E%2E%2Fnotes.txt" \
+  "/$file_id/..%2f..%2fetc%2fpasswd" \
+  "/$dir_id/%2e%2e%2f%2e%2e%2fsecret.txt" \
+  "/$dir_id/%00x" \
+  "/$file_id/%c0%ae%c0%ae/notes.txt" \
+  "/$file_id/a.txt%2f" \
+  "/f/$file_id/notes.txt" \
+  "/d/$dir_id/" \
+  "/00000000/notes.txt" \
+  "/00000000/"; do
   got=$(req --path-as-is -b "$jar" -o /dev/null -w '%{http_code}' "$origin$raw")
   [ "$got" = "404" ] && pass "404 for $raw" || bad "404 for $raw" "got $got"
 done
+
+got=$(req -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$origin/$file_id/")
+case $got in
+  "302 "*"/notes.txt") pass "a file entry's slashed root redirects to the file" ;;
+  *) bad "a file entry's slashed root redirects to the file" "$got" ;;
+esac
 
 got=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -w '%{http_code}' "$dir_path"escape.txt)
 [ "$got" = "404" ] && pass 'a symlink that leaves the tree is 404' || bad 'a symlink that leaves the tree is 404' "got $got"
@@ -1061,33 +1064,47 @@ head_len=$(hget content-length <"$head_file")
 grep -qi '^location:' "$head_file" && bad 'HEAD does not redirect' "$(cat "$head_file")" || pass 'HEAD does not redirect'
 grep -qi '^set-cookie:' "$head_file" && bad 'HEAD sets no cookie' "$(cat "$head_file")" || pass 'HEAD sets no cookie'
 
-req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/f/$file_id"
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/$file_id"
 head_code=$(head -n 1 "$head_file" | tr -d '\r')
 case $head_code in
-  "HTTP/1.1 200"*) pass 'HEAD /f/<id> answers the file' ;;
-  *) bad 'HEAD /f/<id> answers the file' "$head_code" ;;
+  "HTTP/1.1 302"*) pass 'HEAD /<id> redirects to the slashed entry' ;;
+  *) bad 'HEAD /<id> redirects to the slashed entry' "$head_code" ;;
 esac
-hget content-type <"$head_file" | grep -q '^text/plain' && pass 'HEAD /f/<id> carries the file type' || bad 'HEAD /f/<id> carries the file type' "$(hget content-type <"$head_file")"
-head_len=$(hget content-length <"$head_file")
-[ "$head_len" = "$get_len" ] && pass 'HEAD /f/<id> carries the file length' || bad 'HEAD /f/<id> carries the file length' "got $head_len"
+hget location <"$head_file" | grep -Fq "$origin/$file_id/" && pass 'HEAD /<id> keeps the entry id' || bad 'HEAD /<id> keeps the entry id' "$(hget location <"$head_file")"
 
-req -I -o /dev/null -D "$head_file" "$origin/f/$file_id?token=$token"
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/$file_id/"
+head_code=$(head -n 1 "$head_file" | tr -d '\r')
+case $head_code in
+  "HTTP/1.1 302"*) pass 'HEAD /<id>/ on a file entry redirects to the file' ;;
+  *) bad 'HEAD /<id>/ on a file entry redirects to the file' "$head_code" ;;
+esac
+hget location <"$head_file" | grep -Fq "$origin/$file_id/notes.txt" && pass 'HEAD /<id>/ names the file' || bad 'HEAD /<id>/ names the file' "$(hget location <"$head_file")"
+
+req -I -o /dev/null -D "$head_file" "$origin/$file_id/notes.txt?token=$token"
 grep -qi '^location:' "$head_file" && bad 'HEAD with a token does not redirect' "$(cat "$head_file")" || pass 'HEAD with a token does not redirect'
 grep -qi '^set-cookie:' "$head_file" && bad 'HEAD with a token sets no cookie' "$(cat "$head_file")" || pass 'HEAD with a token sets no cookie'
 hget content-type <"$head_file" | grep -q '^text/plain' && pass 'HEAD with a token still answers the file' || bad 'HEAD with a token still answers the file' "$(hget content-type <"$head_file")"
 
-req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/d/$dir_id"
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/$dir_id"
 head_code=$(head -n 1 "$head_file" | tr -d '\r')
 case $head_code in
-  "HTTP/1.1 200"*) pass 'HEAD /d/<id> answers the index' ;;
-  *) bad 'HEAD /d/<id> answers the index' "$head_code" ;;
+  "HTTP/1.1 302"*) pass 'HEAD /<id> redirects the directory to its slashed entry' ;;
+  *) bad 'HEAD /<id> redirects the directory to its slashed entry' "$head_code" ;;
 esac
-grep -qi '^location:' "$head_file" && bad 'HEAD /d/<id> does not redirect' "$(cat "$head_file")" || pass 'HEAD /d/<id> does not redirect'
-hget content-type <"$head_file" | grep -q '^text/html' && pass 'HEAD /d/<id> carries the index type' || bad 'HEAD /d/<id> carries the index type' "$(hget content-type <"$head_file")"
+hget location <"$head_file" | grep -Fq "$origin/$dir_id/" && pass 'HEAD /<id> redirect ends at the directory root' || bad 'HEAD /<id> redirect ends at the directory root' "$(hget location <"$head_file")"
+
+req -I -b "$jar" -o /dev/null -D "$head_file" "$origin/$dir_id/"
+head_code=$(head -n 1 "$head_file" | tr -d '\r')
+case $head_code in
+  "HTTP/1.1 200"*) pass 'HEAD /<id>/ answers the directory index' ;;
+  *) bad 'HEAD /<id>/ answers the directory index' "$head_code" ;;
+esac
+grep -qi '^location:' "$head_file" && bad 'HEAD /<id>/ does not redirect' "$(cat "$head_file")" || pass 'HEAD /<id>/ does not redirect'
+hget content-type <"$head_file" | grep -q '^text/html' && pass 'HEAD /<id>/ carries the index type' || bad 'HEAD /<id>/ carries the index type' "$(hget content-type <"$head_file")"
 if [ -n "$(hget content-length <"$head_file")" ]; then
-  bad 'HEAD /d/<id> omits the streamed length' "$(cat "$head_file")"
+  bad 'HEAD /<id>/ omits the streamed length' "$(cat "$head_file")"
 else
-  pass 'HEAD /d/<id> omits the streamed length'
+  pass 'HEAD /<id>/ omits the streamed length'
 fi
 
 # --- ranges ---------------------------------------------------------------
@@ -1137,7 +1154,7 @@ plain_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: video' -D - -o /dev/null "$mp4
 printf '%s' "$plain_headers" | grep -qi '^accept-ranges: bytes' && pass 'a plain video GET advertises byte ranges' || bad 'a plain video GET advertises byte ranges' "$plain_headers"
 head_headers=$(req -I -b "$jar" "$mp4_path" | tr -d '\r')
 printf '%s' "$head_headers" | grep -qi '^accept-ranges: bytes' && pass 'a video HEAD advertises byte ranges too' || bad 'a video HEAD advertises byte ranges too' "$head_headers"
-page_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$origin/d/$dir_id/" | tr -d '\r')
+page_headers=$(req -b "$jar" -H 'Sec-Fetch-Dest: document' -D - -o /dev/null "$origin/$dir_id/" | tr -d '\r')
 printf '%s' "$page_headers" | grep -qi '^accept-ranges' && bad 'a generated page advertises no byte ranges' "$page_headers" || pass 'a generated page advertises no byte ranges'
 
 # --- attachment and the filename* ----------------------------------------
@@ -1201,7 +1218,7 @@ grep -q 'loopback' "$tmp/url.err" && pass "url notes a loopback daemon on stderr
 [ "$(cli_cmd url "$odd_id" 2>/dev/null)" = "$odd_url" ] && pass "url round-trips a percent-encoded name" || bad "url round-trips a percent-encoded name" "$(cli_cmd url "$odd_id" 2>/dev/null)"
 [ "$(cli_cmd url "$vanish_id" 2>/dev/null)" = "$vanish_url" ] && pass "url answers for a missing path too" || bad "url answers for a missing path too"
 case $(cli_cmd url "$cmd_dir_id" 2>/dev/null) in
-  "$origin/d/$cmd_dir_id/?token="*) pass "url carries the query token" ;;
+  "$origin/$cmd_dir_id/?token="*) pass "url carries the query token" ;;
   *) bad "url carries the query token" "$(cli_cmd url "$cmd_dir_id" 2>/dev/null)" ;;
 esac
 
@@ -1324,7 +1341,7 @@ kill -0 "$pid_at" 2>/dev/null && pass "an attached follower holds the daemon pas
 [ -s "$tmp/attach.out" ] && bad "attach writes nothing to stdout" "$(cat "$tmp/attach.out")" || pass "attach writes nothing to stdout"
 req -o /dev/null "$at_url"
 sleep 0.6
-grep -q "GET /f/" "$tmp/attach.err" && pass "the follower streams the request line to stderr" || bad "the follower streams the request line to stderr" "$(tail -3 "$tmp/attach.err")"
+grep -Eq "GET /[0-9a-z]+/" "$tmp/attach.err" && pass "the follower streams the request line to stderr" || bad "the follower streams the request line to stderr" "$(tail -3 "$tmp/attach.err")"
 at_token=$(sed -n 's/.*"token": *"\([0-9a-f]*\)".*/\1/p' "$tmp/rt-attach/server.json")
 grep -q "$at_token" "$tmp/attach.err" && bad "the follower never sees a token" || pass "the follower never sees a token"
 kill -INT "$attach_pid"
@@ -1359,14 +1376,14 @@ OPENX_ATTACH_OPENED="$tmp/attach-opened" PATH="$tmp/bin2:$PATH" OPENX_RUNTIME_DI
 attach3_pid=$!
 sleep 2
 case $(head -n 1 "$tmp/attach3.out") in
-  "$origin_at"/f/*) pass "attach with a path prints its URL" ;;
+  "$origin_at"/*) pass "attach with a path prints its URL" ;;
   *) bad "attach with a path prints its URL" "$(cat "$tmp/attach3.out") $(cat "$tmp/attach3.err")" ;;
 esac
 sleep 0.5
 [ -f "$tmp/attach-opened" ] && bad "attach does not open a browser" "$(cat "$tmp/attach-opened")" || pass "attach does not open a browser"
 [ -f "$tmp/rt-attach/openx.log.1" ] && pass "a restart keeps the previous log as .1" || bad "a restart keeps the previous log as .1" "$(ls "$tmp/rt-attach")"
-grep -q "GET /f/" "$tmp/rt-attach/openx.log.1" && pass "the rotated log holds the previous session" || bad "the rotated log holds the previous session"
-grep -q "GET /f/" "$tmp/rt-attach/openx.log" && bad "a restart starts a fresh log" || pass "a restart starts a fresh log"
+grep -Eq "GET /[0-9a-z]+/" "$tmp/rt-attach/openx.log.1" && pass "the rotated log holds the previous session" || bad "the rotated log holds the previous session"
+grep -Eq "GET /[0-9a-z]+/" "$tmp/rt-attach/openx.log" && bad "a restart starts a fresh log" || pass "a restart starts a fresh log"
 pid_at3=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-attach/server.json")
 kill -INT "$attach3_pid"
 wait "$attach3_pid"
@@ -1445,7 +1462,7 @@ vanish_elapsed=$(( $(date +%s) - vanish_started ))
 [ "$vanish_rc" -eq 0 ] && pass "a register that lost its daemon is retried instead of failing" \
   || bad "a register that lost its daemon is retried instead of failing" "rc=$vanish_rc $(cat "$tmp/vanish.err")"
 case $vanish_url in
-  "http://127.0.0.1:$vanish_port"/f/*/notes.txt\?token=*) pass "the retry prints the new daemon's URL" ;;
+  "http://127.0.0.1:$vanish_port"/*/notes.txt\?token=*) pass "the retry prints the new daemon's URL" ;;
   *) bad "the retry prints the new daemon's URL" "$vanish_url" ;;
 esac
 [ "$vanish_elapsed" -le 15 ] && pass "the retry stays inside the start budget" || bad "the retry stays inside the start budget" "elapsed=$vanish_elapsed"
@@ -1910,16 +1927,16 @@ printf 'standalone\n' >"$tmp/live-solo.txt"
 solo_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" --no-open --port "$portL" "$tmp/live-solo.txt" 2>/dev/null | head -n 1)
 solo_id=$(id_of "$solo_url")
 case $solo_url in
-  "$live_origin"/f/"$solo_id"/*) pass "a file outside the directory entry gets its own file entry" ;;
+  "$live_origin"/"$solo_id"/*) pass "a file outside the directory entry gets its own file entry" ;;
   *) bad "a file outside the directory entry gets its own file entry" "$solo_url" ;;
 esac
-got=$(code "$live_origin/d/$solo_id/?token=$live_tok")
-[ "$got" = "404" ] && pass "a file entry is not served under the directory prefix" || bad "a file entry is not served under the directory prefix" "got $got"
-got=$(code "$live_origin/d/$solo_id/live-solo.txt?token=$live_tok")
-[ "$got" = "404" ] && pass "a file entry's path is not served under the directory prefix" \
-  || bad "a file entry's path is not served under the directory prefix" "got $got"
-got=$(code "$live_origin/f/$live_id/?token=$live_tok")
-[ "$got" = "404" ] && pass "a directory entry is not served under the file prefix" || bad "a directory entry is not served under the file prefix" "got $got"
+got=$(code "$live_origin/$solo_id/?token=$live_tok")
+[ "$got" = "302" ] && pass "a file entry's root redirects to the file" || bad "a file entry's root redirects to the file" "got $got"
+got=$(code "$live_origin/$solo_id/live-solo.txt?token=$live_tok")
+[ "$got" = "200" ] && pass "a file entry serves its file under the shared prefix" \
+  || bad "a file entry serves its file under the shared prefix" "got $got"
+got=$(code "$live_origin/$live_id/?token=$live_tok")
+[ "$got" = "200" ] && pass "a directory entry serves its root under the shared prefix" || bad "a directory entry serves its root under the shared prefix" "got $got"
 
 live_status=$(OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" status 2>/dev/null)
 printf '%s' "$live_status" | grep -q "	watching	0	" \
@@ -1930,7 +1947,7 @@ OPENX_RUNTIME_DIR="$tmp/rt-live" "$cli_bin" close "$live_id" >/dev/null 2>&1
 i=0
 while [ "$i" -lt 30 ] && ! grep -q '^event: closed' "$sse" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 grep -q '^event: closed' "$sse" && pass "closing an entry ends its stream with closed" || bad "closing an entry ends its stream with closed" "$(cat "$sse")"
-got=$(code "$live_origin/d/$live_id/?token=$live_tok")
+got=$(code "$live_origin/$live_id/?token=$live_tok")
 [ "$got" = "404" ] && pass "a closed entry is 404" || bad "a closed entry is 404" "got $got"
 
 fi
@@ -2029,10 +2046,10 @@ printf '%s' "$gi_page" | grep -q '"dist/"' && printf '%s' "$gi_page" | grep -q '
   && pass "gitignore: the tree still lists ignored entries" \
   || bad "gitignore: the tree still lists ignored entries"
 printf '%s' "$gi_page" | grep -q '<span class="folder">dist/</span>' \
-  && printf '%s' "$gi_page" | grep -q '<a href="?file=app.log">app.log</a>' \
+  && printf '%s' "$gi_page" | grep -q "<a href=\"/$gi_id/app.log\">app.log</a>" \
   && pass "gitignore: the opening listing still lists ignored entries" \
   || bad "gitignore: the opening listing still lists ignored entries"
-gi_code=$(code -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' -H 'Accept: text/html' "$gi_origin/d/$gi_id/app.log")
+gi_code=$(code -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' -H 'Accept: text/html' "$gi_origin/$gi_id/app.log")
 [ "$gi_code" = "200" ] && pass "gitignore: an ignored file still opens directly" || bad "gitignore: an ignored file still opens directly" "got $gi_code"
 
 gi_secret_url=$(gi_cli --no-open --port "$portG" "$tmp/gi/other/secret.md" 2>/dev/null | head -n 1)
@@ -2079,7 +2096,7 @@ idle_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-idle" "$cli_bin" --no-open --port "$p
 idle_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-idle/server.json")
 i=0
 while [ "$i" -lt 80 ] && kill -0 "$idle_pid" 2>/dev/null; do
-  curl -sS --noproxy '*' --max-time 1 "http://127.0.0.1:$portI/f/00000000/x?token=wrong" >/dev/null 2>&1
+  curl -sS --noproxy '*' --max-time 1 "http://127.0.0.1:$portI/00000000/x?token=wrong" >/dev/null 2>&1
   sleep 0.3
   i=$((i + 1))
 done
@@ -2139,7 +2156,7 @@ chmod 700 "$tmp/rt-loop" "$tmp/rt-net" "$tmp/rt-net2"
 local_ips=$("$bun_bin" -e 'const os = require("node:os"); const out = []; for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) out.push(a.address); console.log(out.join(" "))')
 
 loop_port=$(free_port)
-loop_prefix="http://127.0.0.1:$loop_port/f/"
+loop_prefix="http://127.0.0.1:$loop_port/"
 host_url=$(OPENX_RUNTIME_DIR="$tmp/rt-loop" "$cli_bin" --no-open --host 127.0.0.1 --port "$loop_port" notes.txt 2>"$tmp/host.err")
 host_rc=$?
 [ "$host_rc" -eq 0 ] && pass "--host starts a daemon" || bad "--host starts a daemon" "rc=$host_rc $(cat "$tmp/host.err")"
@@ -2207,7 +2224,7 @@ else
   lan_url=$(printf '%s\n' "$lan_out" | head -n 1)
   lan_host=${lan_url#http://}
   lan_host=${lan_host%%:*}
-  lan_prefix="http://$lan_host:$lan_port/f/"
+  lan_prefix="http://$lan_host:$lan_port/"
   case $lan_url in
     "http://127.0.0.1:"*) bad "--lan does not advertise loopback" "$lan_url" ;;
     "$lan_prefix"*) pass "--lan prints one non-loopback URL on its port" ;;
@@ -2236,7 +2253,7 @@ world" ] && pass "the LAN URL serves the file bytes without a navigation" \
   # A later registration inherits the listener and is told so.
   lan2_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net" "$cli_bin" --no-open page.html 2>"$tmp/lan2.err")
   case $lan2_out in
-    "http://$lan_host:$lan_port/f/"*) pass "a later registration inherits the LAN origin" ;;
+    "http://$lan_host:$lan_port/"*) pass "a later registration inherits the LAN origin" ;;
     *) bad "a later registration inherits the LAN origin" "$lan2_out" ;;
   esac
   grep -q "serving over LAN at http://$lan_host:$lan_port" "$tmp/lan2.err" \
@@ -2256,7 +2273,7 @@ world" ] && pass "the LAN URL serves the file bytes without a navigation" \
 
   # An explicit non-wildcard LAN bind is advertised as written.
   spec_port=$(free_port)
-  spec_prefix="http://$lan_host:$spec_port/f/"
+  spec_prefix="http://$lan_host:$spec_port/"
   spec_out=$(OPENX_RUNTIME_DIR="$tmp/rt-net2" "$cli_bin" --no-open --host "$lan_host" --port "$spec_port" notes.txt 2>"$tmp/spec.err")
   spec_rc=$?
   [ "$spec_rc" -eq 0 ] && pass "--host binds a specific LAN address" || bad "--host binds a specific LAN address" "rc=$spec_rc $(cat "$tmp/spec.err")"
@@ -2388,11 +2405,12 @@ req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.
 # the wrapper's own banner is the page's only script; the file's is left in the file
 req -o "$tmp/p-svg-scripted.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}scripted.svg"
 p_svg_scripts=$(grep -o '<script' "$tmp/p-svg-scripted.html" | wc -l | tr -d ' ')
-if [ "$p_svg_scripts" = "1" ] && grep -q '<script nonce="' "$tmp/p-svg-scripted.html" \
+p_svg_owned=$(grep -o '<script[^>]*>' "$tmp/p-svg-scripted.html" | grep -vc 'nonce=\|src="/__assets/' || true)
+if [ "$p_svg_owned" = "0" ] && grep -q '<script nonce="' "$tmp/p-svg-scripted.html" \
   && ! grep -q 'svg-run' "$tmp/p-svg-scripted.html"; then
   pass "a scripted svg runs nothing"
 else
-  bad "a scripted svg runs nothing" "scripts=$p_svg_scripts"
+  bad "a scripted svg runs nothing" "scripts=$p_svg_scripts owned=$p_svg_owned"
 fi
 p_svg_head=$(req -I -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg" | tr -d '\r')
 if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && ! printf '%s' "$p_svg_head" | grep -qi '^content-length: '; then
@@ -2418,7 +2436,7 @@ req -D - -o "$tmp/p-zip.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir
   && pass "zip shows the download page" || bad "zip shows the download page"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip?download=1" | grep -qi '^content-disposition: attachment' \
   && pass "zip downloads" || bad "zip downloads"
-req -o "$tmp/p-zip-pane.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=pack.zip"
+req -o "$tmp/p-zip-pane.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip"
 grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip-pane.html" \
   && pass "zip pane shows the download page" || bad "zip pane shows the download page"
 # text sniffing: a navigation lands on the text viewer, and the same URL
@@ -2439,28 +2457,28 @@ printf '%s' "$p_list" | grep -qF 'data-item-path="sub/"' && pass "listing has su
 printf '%s' "$p_list" | grep -q '<table class="listing">' && pass "the opening listing is an ls-style table" || bad "the opening listing is an ls-style table"
 printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing has name, type, size and modified columns" || bad "the opening listing has name, type, size and modified columns"
 printf '%s' "$p_list" | grep -q '<span class="folder">sub/</span>' && pass "folders in the opening listing are unlinked" || bad "folders in the opening listing are unlinked"
-p_id=$(printf '%s' "$p_dir_path" | sed -n 's|.*/d/\([0-9a-z]*\)/|\1|p')
-p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
-printf '%s' "$p_pane" | grep -q 'href="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
+p_id=$(id_of "$p_dir_path")
+p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
+printf '%s' "$p_pane" | grep -q "/$p_id/%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf" && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
 printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice" || bad "empty dir notice"
 
 # the chosen file: rendered beside the tree, its ancestors opened, its type
 # deciding the element; and the lazy listing the tree expands with
-p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=notes.md")
+p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md")
 printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
-printf '%s' "$p_chosen" | grep -q '<h2>Parity</h2>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
+printf '%s' "$p_chosen" | grep -q '<h1>Parity</h1>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
 if printf '%s' "$p_chosen" | grep -q 'theme-switch'; then
   bad "no in-page theme switch remains" "theme-switch still present"
 else
   pass "no in-page theme switch remains"
 fi
 printf '%s' "$p_chosen" | grep -q 'class="tree-note"' && pass "the tree footer keeps the shortcut note" || bad "the tree footer keeps the shortcut note"
-p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=sub%2Finner.txt")
+p_nested=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sub/inner.txt")
 printf '%s' "$p_nested" | grep -qF 'data-item-path="sub/inner.txt"' && pass "a chosen file inside a directory is in the tree" || bad "a chosen file inside a directory is in the tree"
 printf '%s' "$p_nested" | grep -q 'aria-expanded="true"' && pass "the chosen file directory is open" || bad "the chosen file directory is open"
-p_frame=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=doc.pdf" | tr -d '\r')
-printf '%s' "$p_frame" | grep -q '<iframe class="pane-frame" src="doc.pdf"' && pass "a pdf is framed" || bad "a pdf is framed"
+p_frame=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
+printf '%s' "$p_frame" | grep -q '<iframe class="native-frame" src="doc.pdf"' && pass "a pdf is framed" || bad "a pdf is framed"
 p_tree_json=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id/")
 printf '%s' "$p_tree_json" | grep -q '"sub/"' && pass "the tree expansion lists a directory" || bad "the tree expansion lists a directory" "$(printf '%s' "$p_tree_json" | head -c 200)"
 [ "$(code -b "$p_jar" -H 'Sec-Fetch-Dest: document' "${p_origin}/__tree/$p_id/notes.md")" = "404" ] && pass "the tree expansion refuses a file" || bad "the tree expansion refuses a file"
@@ -2468,10 +2486,8 @@ p_sub_tree=$(req -H 'Sec-Fetch-Dest: json' -b "$p_jar" "${p_origin}/__tree/$p_id
 printf '%s' "$p_sub_tree" | grep -q '"inner.txt"' && pass "a directory's subtree expands through the tree API" || bad "a directory's subtree expands through the tree API" "$(printf '%s' "$p_sub_tree" | head -c 200)"
 # A direct file URL under a directory entry keeps the directory entry's tree as
 # its root: the selected file is nested, not a bare basename.
-p_direct=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_origin}/d/$p_id/sub/inner.txt")
-printf '%s' "$p_direct" | grep -q '"mode":"file"' \
-  && printf '%s' "$p_direct" | grep -q '"entryKind":"dir"' \
-  && printf '%s' "$p_direct" | grep -q '"selected":"sub/inner.txt"' \
+p_direct=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_origin}/$p_id/sub/inner.txt")
+printf '%s' "$p_direct" | grep -q '"selected":"sub/inner.txt"' \
   && pass "a direct file URL under a directory entry selects the nested path" \
   || bad "a direct file URL under a directory entry selects the nested path"
 printf '%s' "$p_direct" | grep -q 'data-item-path="sub/inner.txt"' \
@@ -2497,15 +2513,17 @@ r_path=${r_url%%\?*}
 r_jar=$tmp/readme.jar
 r_page=$(req -L -c "$r_jar" -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_url")
 printf '%s' "$r_page" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "the directory page opens README by default" || bad "the directory page opens README by default" "$(printf '%s' "$r_page" | grep -o 'class="pane-[^"]*"' | head -1)"
-printf '%s' "$r_page" | grep -q '<h2>Read me first</h2>' && pass "the default README is rendered" || bad "the default README is rendered"
+printf '%s' "$r_page" | grep -q '<h1>Read me first</h1>' && pass "the default README is rendered" || bad "the default README is rendered"
 r_filtered=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?q=notes")
 printf '%s' "$r_filtered" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "a filter does not suppress the default README" || bad "a filter does not suppress the default README"
 r_headers=$(req -D - -o /dev/null -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_path" | tr -d '\r')
 printf '%s' "$r_headers" | grep -qi '^location:' && bad "the default README keeps the directory URL" "$(printf '%s' "$r_headers" | grep -i '^location:')" || pass "the default README keeps the directory URL"
-r_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=notes.md")
-printf '%s' "$r_chosen" | grep -q '<h2>Other notes</h2>' && ! printf '%s' "$r_chosen" | grep -q 'Read me first' && pass "an explicit ?file= still wins over README" || bad "an explicit ?file= still wins over README"
-r_stale=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=missing.md")
-printf '%s' "$r_stale" | grep -q 'class="pane-notice"' && ! printf '%s' "$r_stale" | grep -q 'Read me first' && pass "a stale ?file= does not fall back to README" || bad "a stale ?file= does not fall back to README"
+r_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}notes.md")
+printf '%s' "$r_chosen" | grep -q '<h1>Other notes</h1>' && ! printf '%s' "$r_chosen" | grep -q 'Read me first' && pass "a direct file URL under a directory entry wins over README" || bad "a direct file URL under a directory entry wins over README"
+got=$(code -b "$r_jar" -H 'Sec-Fetch-Dest: document' "${r_path}missing.md")
+[ "$got" = "404" ] && pass "a missing file path under a directory entry is 404" || bad "a missing file path under a directory entry is 404" "got $got"
+r_ignored=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?file=notes.md")
+printf '%s' "$r_ignored" | grep -q '<h1>Read me first</h1>' && ! printf '%s' "$r_ignored" | grep -q 'Other notes' && pass "a stale ?file= query is ignored" || bad "a stale ?file= query is ignored"
 OPENX_RUNTIME_DIR="$tmp/rt-readme" "$cli_bin" stop >/dev/null 2>&1
 
 OPENX_RUNTIME_DIR="$tmp/rt-parity" "$cli_bin" stop >/dev/null 2>&1
@@ -3004,8 +3022,8 @@ w_code=$(req -o "$tmp/w-dirs-link.out" -w '%{http_code}' -b "$w_jar" "$w_dirs?q=
 [ "$w_code" = "200" ] && grep -q '"directories":\[\]' "$tmp/w-dirs-link.out" && grep -q '"valid":false' "$tmp/w-dirs-link.out" && pass "write api: directory completion never offers symlinks" || bad "write api: directory completion never offers symlinks" "$w_code $(cat "$tmp/w-dirs-link.out")"
 w_code=$(code -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"move","path":"move-dest/deep/move-src.txt","to":"move-dest"}' "$w_api")
 [ "$w_code" = "200" ] && pass "write api: move before the SSE check succeeds" || bad "write api: move before the SSE check succeeds" "got $w_code"
-req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=move-dest/move-src.txt" >"$tmp/w-moved-url.html"
-grep -q '"selected":"move-dest/move-src.txt"' "$tmp/w-moved-url.html" && grep -q 'id="pane-title" title="move-dest/move-src.txt"' "$tmp/w-moved-url.html" && pass "write api: the moved path opens through ?file= on the page" || bad "write api: the moved path opens through ?file= on the page" "$(grep -o '"selected":"[^"]*"' "$tmp/w-moved-url.html" | head -1)"
+req -L -c "$w_jar" -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/move-dest/move-src.txt" >"$tmp/w-moved-url.html"
+grep -q '"selected":"move-dest/move-src.txt"' "$tmp/w-moved-url.html" && grep -q 'id="pane-title" title="move-dest/move-src.txt"' "$tmp/w-moved-url.html" && pass "write api: the moved path opens directly on the page" || bad "write api: the moved path opens directly on the page" "$(grep -o '"selected":"[^"]*"' "$tmp/w-moved-url.html" | head -1)"
 
 # A rename raises one change frame for the new path, for other tabs to notice.
 printf 'sse\n' >"$tmp/work/wdir/sse-old.txt"
@@ -3089,11 +3107,11 @@ w_file_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_file_id"
 printf 'line one\nline two\n' >"$tmp/work/wdir/edit-target.txt"
 chmod 640 "$tmp/work/wdir/edit-target.txt"
 printf '\000\001\002BINARY' >"$tmp/work/wdir/edit-binary.bin"
-w_edit_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-target.txt")
+w_edit_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/edit-target.txt")
 printf '%s' "$w_edit_page" | grep -q 'class="edit"' && pass "edit: an editable file's pane shows Edit" || bad "edit: an editable file's pane shows Edit"
 printf '%s' "$w_edit_page" | grep -q '"editable":.*"edit-target.txt"' && pass "edit: the tree payload marks editable files" || bad "edit: the tree payload marks editable files"
 printf '%s' "$w_edit_page" | grep -q '__openxEditor' && pass "edit: a writable page carries the editor SSE hook" || bad "edit: a writable page carries the editor SSE hook"
-w_bin_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/d/$w_dir_id/?file=edit-binary.bin")
+w_bin_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/edit-binary.bin")
 printf '%s' "$w_bin_page" | grep -q 'class="edit"' && bad "edit: a binary file shows no Edit" || pass "edit: a binary file shows no Edit"
 printf '%s' "$w_bin_page" | grep -q 'Binary files cannot be edited.' && pass "edit: an ineligible file explains why" || bad "edit: an ineligible file explains why"
 

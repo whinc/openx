@@ -24,7 +24,7 @@ import {
   stripTrailingSlash,
 } from "./directory-helpers.ts";
 import { askMove } from "./move.tsx";
-import { openTreeMenu, type OpenTreeMenuHandle, type TreeMenuAction, type TreeMenuSection } from "./tree-menu.tsx";
+import { openTreeMenu, type OpenTreeMenuHandle, type TreeMenuSection } from "./tree-menu.tsx";
 
 interface TreeData {
   id: string;
@@ -50,10 +50,6 @@ interface TreeData {
   writable?: boolean;
   /** Tree-relative file paths the server found editable; absent on read-only pages. */
   editable?: string[];
-  /** "file" on a standalone file page, whose tree drawer is closed by default. */
-  mode?: "file";
-  /** Whether the entry is a file or a directory, for building file URLs. */
-  entryKind?: "file" | "dir";
 }
 
 interface ChildPage {
@@ -112,19 +108,23 @@ function decodePath(path: string): string {
     .join("/");
 }
 
-/** The page's own URL for a file, with the slashes left readable. */
+/** The page's own URL for a file or folder, with the slashes left readable. */
 function urlFor(file: string): string {
   const url = new URL(window.location.href);
   // The filter travels with the reader: opening a file from a narrowed list
   // must not reopen the whole folder.
   const query = url.searchParams.get("q");
-  if (data?.mode === "file") {
-    const base = (data.entryKind === "dir" ? "/d/" : "/f/") + data.entry;
-    url.pathname = base + "/" + segment(file);
-    url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
-    return url.toString();
-  }
-  url.search = "?file=" + segment(file) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
+  url.pathname = "/" + data!.entry + "/" + segment(file);
+  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
+  return url.toString();
+}
+
+/** The directory URL of a folder relative to the entry root. */
+function dirUrl(dir: string): string {
+  const url = new URL(window.location.href);
+  const query = url.searchParams.get("q");
+  url.pathname = "/" + data!.entry + "/" + (dir === "" ? "" : segment(dir) + "/");
+  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
   return url.toString();
 }
 
@@ -632,13 +632,16 @@ function boot(data: TreeData): void {
       const display = pathRow.querySelector<HTMLElement>(".pane-dir");
       if (display !== null) {
         display.textContent = pathRow.dataset.mode === "absolute" ? absolute : relative;
+        const cut = relative.lastIndexOf("/");
+        const parent = cut === -1 ? "" : relative.slice(0, cut);
+        display.setAttribute("href", dirUrl(parent));
       }
     }
     const encoded = encodeRelPath(newSelected);
     const external = document.querySelector<HTMLAnchorElement>(".pane-tools a[target=_blank]");
-    if (external !== null) external.setAttribute("href", encoded);
+    if (external !== null) external.setAttribute("href", "/" + data.entry + "/" + encoded);
     for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
-      ".pane-image img, figure.pane-media video, figure.pane-media audio, iframe.pane-frame",
+      "figure.svg img, .native-image img, .native-media video, .native-media audio, iframe.native-frame",
     )) {
       media.setAttribute("src", encoded);
       if (media instanceof HTMLImageElement) media.alt = base;
@@ -952,12 +955,12 @@ function boot(data: TreeData): void {
     };
   }
 
-  /** Replace the open file's pane with a quiet "deleted" state and drop ?file=. */
+  /** Replace the open file's pane with a quiet "deleted" state and go to its folder. */
   const showDeletedPane = (deletedPublic: string): void => {
     data.selected = null;
-    const address = new URL(window.location.href);
-    address.searchParams.delete("file");
-    history.replaceState(null, "", address.toString());
+    const cut = deletedPublic.lastIndexOf("/");
+    const parent = cut === -1 ? "" : deletedPublic.slice(0, cut);
+    history.replaceState(null, "", dirUrl(parent));
     document.title = data.name;
     const pane = document.querySelector<HTMLElement>("section.pane");
     if (pane === null) return;
@@ -1097,9 +1100,9 @@ function boot(data: TreeData): void {
     });
   };
   const navigateToEntryInPlace = (entryPath: string): void => {
-    const url = new URL("/d/" + data.entry + "/", window.location.origin);
+    const url = new URL("/" + data.entry + "/" + segment(entryPath), window.location.origin);
     const query = new URL(window.location.href).searchParams.get("q");
-    url.search = "?file=" + segment(entryPath) + (query === null || query === "" ? "" : "&q=" + encodeURIComponent(query));
+    url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
     history.replaceState(null, "", url.toString());
     void refreshPaneFromUrl(url.toString());
   };
@@ -1662,7 +1665,7 @@ function boot(data: TreeData): void {
     void openTreeFileForEdit(target ?? pending);
   }
 
-  const surface = treeSurface(data.mode !== "file" || data.entryKind === "dir");
+  const surface = treeSurface();
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -1907,7 +1910,7 @@ function boot(data: TreeData): void {
   // answers them with the browser's own scrolling. The chosen row (or the
   // first one) takes focus without dragging the page anywhere.
   const drawerCollapsedAtBoot =
-    data.mode === "file" && document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
+    document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
   if (document.activeElement === document.body && drawerCollapsedAtBoot !== true) {
     requestAnimationFrame(() => {
       const row =
@@ -1932,7 +1935,7 @@ function boot(data: TreeData): void {
       applySearch("");
     }
     const drawerCollapsed =
-      data.mode === "file" && document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
+      document.querySelector("aside.tree[data-drawer]")?.hasAttribute("data-collapsed");
     if (drawerCollapsed !== true) {
       requestAnimationFrame(() => {
         const row =
@@ -1974,36 +1977,33 @@ function boot(data: TreeData): void {
   // A folder's name is a link to its own directory page, which opens on its
   // README by default; the chevron and the rest of the row still expand it in
   // place. Capture on the shadow root keeps the library's row click out of it.
-  // A file entry has no directory page, so its folders only expand in place.
-  if (!(data.mode === "file" && data.entryKind === "file")) {
-    host.shadowRoot?.addEventListener(
-      "click",
-      (event: Event) => {
-        const click = event as MouseEvent;
-        const source = event.composedPath()[0] as Element | undefined;
-        const folder = rowPath(event);
-        if (folder === null || !folder.endsWith("/")) return;
-        if (source?.closest?.("[data-truncate-container]") == null) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const target = directoryUrlFor(window.location.href, data.entry, data.dir, folder);
-        if (click.metaKey || click.ctrlKey || click.shiftKey) {
-          window.open(target, "_blank", "noopener");
-          return;
-        }
-        if (isEditorDirty()) {
-          void confirmDiscard().then((ok) => {
-            if (!ok) return;
-            allowUnload = true;
-            window.location.assign(target);
-          });
-          return;
-        }
-        window.location.assign(target);
-      },
-      true,
-    );
-  }
+  host.shadowRoot?.addEventListener(
+    "click",
+    (event: Event) => {
+      const click = event as MouseEvent;
+      const source = event.composedPath()[0] as Element | undefined;
+      const folder = rowPath(event);
+      if (folder === null || !folder.endsWith("/")) return;
+      if (source?.closest?.("[data-truncate-container]") == null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const target = directoryUrlFor(window.location.href, data.entry, folder);
+      if (click.metaKey || click.ctrlKey || click.shiftKey) {
+        window.open(target, "_blank", "noopener");
+        return;
+      }
+      if (isEditorDirty()) {
+        void confirmDiscard().then((ok) => {
+          if (!ok) return;
+          allowUnload = true;
+          window.location.assign(target);
+        });
+        return;
+      }
+      window.location.assign(target);
+    },
+    true,
+  );
 
   // Writable pages: the header buttons create in the page's own directory and
   // a right click on blank tree space does the same where the reader clicked.
@@ -2150,7 +2150,12 @@ function boot(data: TreeData): void {
     });
 
     // The pane header's Edit button opens the in-place editor for the open file.
-    document.querySelector<HTMLButtonElement>("section.pane header.pane-head button.edit")?.addEventListener("click", () => {
+    // Delegated so a pane refreshed in place keeps its Edit action alive.
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest("section.pane header.pane-head button.edit") === null) return;
+      event.preventDefault();
       void startEdit();
     });
 
@@ -2268,7 +2273,7 @@ const data = (window as unknown as { __openxTree?: TreeData }).__openxTree;
 if (data !== undefined) {
   setLanguage(data.language);
   (window as unknown as { __openxTreeLoaded?: boolean }).__openxTreeLoaded = true;
-  mountAside(data.aside, data.paths, data.query);
+  mountAside(data.aside, data.paths);
   // Boot after the shelf has hydrated, so the tree starts from the committed
   // DOM and the status lines it adds are ours alone.
   let booted = false;

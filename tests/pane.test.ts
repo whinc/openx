@@ -1,25 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { paneFor, paneStreamChunks, type PaneView } from "../src/pane.ts";
-import { collect } from "../src/stream.ts";
+import { describe as describeFile, prefixRelativeUrls } from "../src/describe.ts";
 import { treePath } from "../src/tree.ts";
 
 let root = "";
 let out = "";
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "openx-pane-"));
+  root = mkdtempSync(join(tmpdir(), "openx-file-meta-"));
   out = mkdtempSync(join(tmpdir(), "openx-outside-"));
   writeFileSync(join(root, "note.md"), "# Title\n");
   writeFileSync(join(root, "app.ts"), "const x = 1;\n");
-  writeFileSync(join(root, "data.tsv"), "a\tb\n1\t2\n");
-  writeFileSync(join(root, "icon.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
-  writeFileSync(join(root, "blob"), "binary\n");
   writeFileSync(join(out, "secret.txt"), "secret\n");
   symlinkSync(join(out, "secret.txt"), join(root, "link.txt"));
-  mkdirSync(join(root, "dir"));
 });
 
 afterAll(() => {
@@ -27,35 +22,30 @@ afterAll(() => {
   rmSync(out, { recursive: true, force: true });
 });
 
-function pane(file: string, type: string, size?: number, url = file): PaneView {
-  return paneFor({
-    file: join(root, file),
-    path: file,
-    url,
-    type,
-    size: size ?? Bun.file(join(root, file)).size,
-  });
-}
-
-async function content(view: PaneView): Promise<string> {
-  return view.stream === undefined ? view.content : collect(paneStreamChunks(view.stream));
-}
-
-describe("paneFor", () => {
-  test("markdown is the document's own markup, with its diagram boot", async () => {
-    const view = pane("note.md", "text/plain");
-    expect(view.kind).toBe("html");
-    expect(await content(view)).toContain("<h2>Title</h2>");
-    expect(view.script).toContain("pele");
-    expect(view.assets).toEqual(["pele.js"]);
+describe("describe", () => {
+  test("names a markdown document, a code language and a pdf in the reader's words", () => {
+    expect(describeFile("note.md", "text/plain", 5)).toContain("Markdown · ");
+    expect(describeFile("app.ts", "application/x-typescript", 10)).toContain("TypeScript · ");
+    expect(describeFile("doc.pdf", "application/pdf", 2048)).toBe("PDF · 2.0 KB");
   });
 
-  test("a nested document's relative links are resolved against its own directory", async () => {
-    writeFileSync(
-      join(root, "links.md"),
-      "# Links\n\n[other](other.md) ![pic](pic.png) [top](#top) [abs](/root) [web](https://x.test/)\n",
+  test("names media by what it is rather than its container", () => {
+    expect(describeFile("clip.mp4", "video/mp4", 10)).toContain("Video · ");
+    expect(describeFile("tone.wav", "audio/wav", 10)).toContain("Audio · ");
+    expect(describeFile("pic.png", "image/png", 10)).toContain("PNG · ");
+  });
+
+  test("an unknown binary is a generic file", () => {
+    expect(describeFile("blob", "application/octet-stream", 10)).toContain("File · ");
+  });
+});
+
+describe("prefixRelativeUrls", () => {
+  test("a README found in docs/ resolves its relative links under docs/", () => {
+    const html = prefixRelativeUrls(
+      '<a href="other.md">x</a> <img src="pic.png"> <a href="#top">t</a> <a href="/root">r</a> <a href="https://x.test/">w</a>',
+      "docs/",
     );
-    const html = await content(pane("links.md", "text/plain", undefined, "docs/links.md"));
     expect(html).toContain('href="docs/other.md"');
     expect(html).toContain('src="docs/pic.png"');
     expect(html).toContain('href="#top"');
@@ -63,64 +53,15 @@ describe("paneFor", () => {
     expect(html).toContain('href="https://x.test/"');
   });
 
-  test("a source file is the text viewer's markup", async () => {
-    const view = pane("app.ts", "application/x-typescript");
-    expect(view.kind).toBe("html");
-    const html = await content(view);
-    expect(html).toContain('class="code"');
-    expect(html).toContain("language-typescript");
-  });
-
-  test("a tsv is a table with tabs as separators", async () => {
-    const view = pane("data.tsv", "text/tab-separated-values");
-    const html = await content(view);
-    expect(html).toContain("<th>a</th>");
-    expect(html).toContain("<td>2</td>");
-  });
-
-  test("an svg is referenced as an image, never inlined", () => {
-    const view = pane("icon.svg", "image/svg+xml");
-    expect(view.kind).toBe("html");
-    expect(view.content).toContain('<img src="icon.svg"');
-    expect(view.content).not.toContain("<rect/>");
-  });
-
-  test("an image, a video and an audio file are the browser's own viewer", () => {
-    expect(pane("blob", "image/png").kind).toBe("image");
-    expect(pane("blob", "video/mp4").kind).toBe("video");
-    expect(pane("blob", "audio/mpeg").kind).toBe("audio");
-  });
-
-  test("a pdf and a served html get a frame of their own", () => {
-    expect(pane("blob", "application/pdf").kind).toBe("frame");
-    expect(pane("blob", "text/html").kind).toBe("frame");
-  });
-
-  test("a type nothing can show gets the download pane", () => {
-    const view = pane("blob", "application/zip", undefined, "docs/blob.zip");
-    expect(view.kind).toBe("html");
-    expect(view.content).toContain(`href="docs/blob.zip?download=1"`);
-    expect(view.content).toContain("Download");
-    expect(view.content).toContain("FILE");
-  });
-
-  test("size never turns a previewable type away", async () => {
-    const huge = 10 * 1024 * 1024 * 1024;
-    const video = pane("blob", "video/mp4", huge);
-    expect(video.kind).toBe("video");
-    expect(video.content).toBe("blob");
-
-    const markdown = pane("note.md", "text/markdown", huge);
-    expect(markdown.kind).toBe("html");
-    expect(markdown.stream?.kind).toBe("markdown");
-    expect(await content(markdown)).toContain("<h2>Title</h2>");
+  test("a README beside the directory keeps its links unchanged", () => {
+    const html = '<a href="other.md">x</a>';
+    expect(prefixRelativeUrls(html, "")).toBe(html);
   });
 });
 
 describe("treePath", () => {
   test("resolves a decoded path inside the directory", () => {
     const base = realpathSync(root);
-    expect(treePath(base, "dir")).toBe(join(base, "dir"));
     expect(treePath(base, "note.md")).toBe(join(base, "note.md"));
   });
 
@@ -128,7 +69,6 @@ describe("treePath", () => {
     const base = realpathSync(root);
     expect(treePath(base, "../outside.txt")).toBeNull();
     expect(treePath(base, "dir/../../x")).toBeNull();
-    // The link exists and is readable, but it points outside the page's root.
     expect(treePath(base, "link.txt")).toBeNull();
   });
 });

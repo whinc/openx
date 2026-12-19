@@ -84,19 +84,19 @@ describe("entryUrlFor", () => {
   test("an entry's own path composes origin, canonical path and token", () => {
     expect(
       entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a/b.md", root: "/a", kind: "file" }, "/a/b.md", "deadbeef"),
-    ).toBe("http://127.0.0.1:8087/f/3x7kq9ab/b.md?token=deadbeef");
+    ).toBe("http://127.0.0.1:8087/3x7kq9ab/b.md?token=deadbeef");
   });
 
   test("a reused path inside a directory entry keeps the entry's id and prefix", () => {
     expect(
       entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a", kind: "dir" }, "/a/sub/x y.md", "deadbeef"),
-    ).toBe("http://127.0.0.1:8087/d/3x7kq9ab/sub/x%20y.md?token=deadbeef");
+    ).toBe("http://127.0.0.1:8087/3x7kq9ab/sub/x%20y.md?token=deadbeef");
   });
 
-  test("the kind decides the prefix, not the path equalling the root", () => {
+  test("both kinds share the same entry prefix", () => {
     expect(
       entryUrlFor("http://127.0.0.1:8087", { id: "3x7kq9ab", path: "/a", root: "/a", kind: "file" }, "/a", "deadbeef"),
-    ).toBe("http://127.0.0.1:8087/f/3x7kq9ab/?token=deadbeef");
+    ).toBe("http://127.0.0.1:8087/3x7kq9ab/?token=deadbeef");
   });
 });
 

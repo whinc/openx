@@ -9,7 +9,7 @@ import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { getLanguage, t } from "./i18n.ts";
 import { textChunks, textLines } from "./stream.ts";
-import type { FileTreeShell } from "./ui/file-tree.tsx";
+import type { BrowserTreeShell as FileTreeShell } from "./ui/browser.tsx";
 import { SESSION_MENU_SCRIPT } from "./ui/sessions.tsx";
 
 export { escapeHtml } from "./html.ts";
@@ -334,43 +334,12 @@ p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MON
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: var(--notice-code); word-break: break-all; }
-/* directory page: the tree on the left, the selected file on the right */
-/* The document scrolls, not the pane: PageDown, Home and End work wherever the
-   reader's focus is, and the scrollbar is the one the browser draws. The tree
-   is pinned beside it. */
-body.split { min-height: 100dvh; display: flex; flex-direction: column; }
-body.split main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; }
-div.split { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
-aside.tree { display: flex; flex-direction: column; min-height: 0; background: var(--surface);
-  border-right: 1px solid var(--line); position: sticky; top: 0; height: 100dvh; }
-/* The panel is everything but the handle; on a phone the handle folds it away
-   so the file can have the screen, and the bar still says whose tree it is. */
-/* the shelf is a React island inside a grid slot: the wrapper and ui-sdk's
-   collapsible are layout-transparent, so the handle and panel stay the two
-   flex children the rules below were written for */
+/* unified browser page: one tree drawer, one content column */
+body.browser { min-height: 100dvh; }
+body.tree-pinned main { margin-left: max(280px, calc((100vw + 280px - 860px) / 2)); margin-right: auto; }
 #tree-aside-root, aside.tree [data-slot="collapsible"] { display: contents; }
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 aside.tree .tree-panel[hidden] { display: none; }
-aside.tree .tree-handle { display: none; align-items: baseline; gap: 8px; width: 100%;
-  padding: 10px 12px; border: 0; background: none; color: var(--text); cursor: pointer;
-  text-align: left; font: 12px/1.6 ${PAGE_MONO}; }
-aside.tree .tree-handle:hover { background: var(--hover); }
-aside.tree .tree-handle .handle-icon { color: var(--text); font-weight: 600; }
-aside.tree .tree-handle .handle-label { font-weight: 600; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-aside.tree .tree-handle .handle-hint { margin-left: auto; padding-left: 8px;
-  color: var(--muted); font-weight: 400; white-space: nowrap; }
-nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline;
-  padding: 10px 12px;
-  font: 12px/1.6 ${PAGE_MONO}; word-break: break-all; }
-/* the fold control rides at the end of the trail, and only a folded-capable
-   (narrow) header ever shows it */
-nav.crumbs .fold { display: none; margin-left: 10px; padding: 0 0 0 10px;
-  border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
-nav.crumbs .fold:hover, nav.crumbs .help:hover { color: var(--text); }
-/* the help sheet: every shortcut in one place, at any width */
-nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: none;
-  color: var(--muted); cursor: pointer; font: inherit; }
 /* ui-sdk's Dialog ships no styles: the backdrop and the sheet are placed here */
 [data-slot="dialog-backdrop"], [data-slot="alert-dialog-backdrop"] {
   position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
@@ -443,14 +412,6 @@ nav.crumbs .help { margin-left: auto; padding: 4px 10px; border: 0; background: 
 .help-sheet button { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border); border-radius: 6px;
   background: var(--btn-bg); color: var(--text); cursor: pointer; }
 .help-sheet button:hover { background: var(--btn-hover); }
-nav.crumbs a { color: var(--text); }
-/* the prompt's trailing space is trimmed inside a flex item */
-nav.crumbs .prompt { margin-right: 5px; }
-/* crumbs are 14px of text in a flex row: padding is the only thing that gives
-   a mouse a box worth clicking */
-nav.crumbs a, nav.crumbs .here { padding-block: 5px; }
-nav.crumbs .here { color: var(--muted); }
-nav.crumbs .prompt { color: var(--text); font-weight: 600; }
 /* writable pages: creation buttons above the tree and a status line for errors */
 aside.tree .tree-actions { display: flex; gap: 8px; padding: 8px 12px; flex: none; }
 aside.tree .tree-actions button { font: 500 12px/1.4 ${PAGE_FONT}; padding: 4px 12px;
@@ -552,7 +513,7 @@ aside.tree .tree-fallback a { color: var(--text); }
 /* No top padding: it would become the sticky header's ceiling (a scrollport's
    sticky offset starts inside its padding), leaving a band of scrolling text
    above the header. The header carries the top space itself. */
-section.pane { min-width: 0; padding: 0 clamp(16px, 3vw, 28px) 64px; }
+section.pane { min-width: 0; padding: 0; }
 /* One hard left margin: every block in the pane starts at the same x, so the
    document has a single edge to read down. Blocks that hold layout - code, a
    table, a picture - run wider than prose, which stops at 38rem (about 78
@@ -601,41 +562,6 @@ section.pane .touch { display: none; }
   section.pane .keys { display: none; }
   section.pane .touch { display: inline; }
 }
-/* a ?file= value this directory cannot show: say so instead of an empty pane */
-section.pane div.pane-notice { max-width: 560px; margin: 24px 0 0; padding: 14px 18px;
-  border: 1px solid var(--notice-line); border-radius: 6px; background: var(--notice-bg); }
-section.pane div.pane-notice p { margin: 0; font-size: 15px; }
-section.pane div.pane-notice p.hint { margin-top: 8px; font-size: 13px; color: var(--notice-text); }
-section.pane.frame { display: flex; flex-direction: column; padding: 0; height: 100dvh; }
-section.pane.frame > * { max-width: none; }
-section.pane.frame iframe.pane-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
-/* A frame keeps the full width for the document itself, but its header stays on
-   the same column as every other page: switching to a pdf must not shift the
-   file name 120px to the left. */
-/* the document inside keeps the whole width, the rule under the header spans it
-   too, and only the heading text sits on the column */
-section.pane.frame { border-bottom: 1px solid var(--line); }
-section.pane.frame header.pane-head { margin: 0; max-width: none;
-  padding: 20px clamp(16px, 3vw, 28px) 12px; }
-/* margin auto, not 0: the block's centring must apply here too, or pictures and
-   players sit 100px left of every heading on a wide screen */
-section.pane figure.pane-image { display: flex; align-items: center; justify-content: center;
-  margin-inline: 0 auto; padding: 16px; min-height: 60vh; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 6px; }
-section.pane figure.pane-image img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-/* A player is an artifact like a picture, so it gets the same stage: a bordered
-   card on the column's left edge, sized to what it holds. Media is inline by
-   default, which is why it used to sit 100px off the page's axis. */
-section.pane figure.pane-media { margin-inline: 0 auto; padding: 16px; border: 1px solid var(--line);
-  border-radius: 6px; background: var(--surface); }
-/* a sound is a player, not a stage: the card stops at the player's width
-   instead of stretching across the column (fit-content collapses, because the
-   player inside asks for 100% of it) */
-section.pane figure.pane-audio { width: min(30rem, 100%); }
-section.pane figure.pane-media video { display: block; width: 100%; }
-/* a tone is five seconds long; stretching its player across the column says
-   "something is missing" */
-section.pane figure.pane-media audio { display: block; width: 100%; max-width: 30rem; }
 section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
   justify-content: space-between; flex-wrap: wrap;
   max-width: none; margin: 0 0 18px;
@@ -663,7 +589,6 @@ section.pane .pane-title { margin: 0; padding: 0; border: 0;
 /* openx demotes a document's first h1 to h2 for its single h1; keep GitHub's
    32px README title look on that top-level heading */
 section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
-section.pane .pane-notice-title { margin: 0 0 6px; font-size: 15px; border: 0; padding: 0; }
 section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
   flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
 /* the tools are text, but a mouse still needs a box it can hit: a link's
@@ -672,58 +597,13 @@ section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
   border: 0; background: none; color: var(--text); cursor: pointer; }
 section.pane header.pane-head .pane-tools a { padding-block: 4px; }
 /* the shelf's own help button folds with the shelf; this one is for a phone */
-section.pane header.pane-head .help-inline { display: none; border: 0; background: none;
+section.pane header.pane-head .help-inline { display: inline; border: 0; background: none;
   color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
-@media (max-width: 900px) { section.pane header.pane-head .help-inline { display: inline; } }
 section.pane header.pane-head button.copy:hover { text-decoration: underline; }
-/* 900, not 720: below that a fixed 280px column leaves the document under 400px
-   and the file header wraps into two rows, so the shelf is the better layout
-   earlier than the phone breakpoint. */
 @media (max-width: 900px) {
-  /* The tree becomes a shelf above the file. The shelf folds to its bar while a
-     file is open (the script does it before the first paint), so the file gets
-     the screen and one tap brings the tree back. */
-  div.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  aside.tree { border-right: 0; border-bottom: 1px solid var(--line); position: static; }
-  section.pane.frame { height: auto; }
-  section.pane.frame iframe.pane-frame { min-height: 70vh; }
-  /* the pane keeps its own horizontal padding at 0 for the frame, so the header
-     takes the inset instead of sitting flush with the screen edge */
-  section.pane.frame header.pane-head { padding-inline: 16px; }
-  aside.tree p.tree-note { display: none; }
-  /* the folded bar above names the file; repeating it as an h1 44px lower costs
-     a row of screen for nothing. It stays in the document, so the pane keeps
-     its accessible name. */
-  /* the bar already says which folder this is; the headline repeated it 28px
-     lower and pushed the first sentence down */
-  body.split section.pane div.pane-empty h1 {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap; }
-  body.split:has(aside.tree[data-collapsed]) section.pane header.pane-head .pane-title {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap; }
-  /* the shelf scrolls inside a 44vh box, and a Mac's scrollbar is invisible:
-     the fade at the cut edge is what says the list goes on */
-  aside.tree:not([data-collapsed]) .tree-host { mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
-  aside.tree .tree-handle { display: flex; }
-  /* While the shelf is open the crumbs row is the bar, so the handle steps
-     aside rather than repeating the folder's name above it. */
-  aside.tree:not([data-collapsed]) .tree-handle { display: none; }
-  aside.tree:not([data-collapsed]) nav.crumbs .fold { display: inline; }
-  /* Open, the shelf is still only a screenful and scrolls inside; folded, it is
-     the one bar. */
-  aside.tree { height: 44vh; }
-  /* folded, the bar stays: it is the only way back to the tree while reading,
-     and it names the file the reader is in. */
-  aside.tree[data-collapsed] { height: auto; position: sticky; top: 0; z-index: 3; }
-  aside.tree[data-collapsed] .tree-panel { display: none; }
-  /* a 60vh stage on a phone is mostly empty box; the picture sets its own size */
-  section.pane figure.pane-image { min-height: 0; }
-  section.pane { padding: 0 16px 48px; }
-  section.pane header.pane-head { margin-bottom: 14px; padding-top: 18px; }
-  /* the shelf already took half the screen: the opening block starts right under
-     it instead of centring itself out of sight */
-  section.pane div.pane-empty { min-height: 0; padding-block: 28px 0; justify-content: flex-start; }
+  body.browser main { padding: 72px 16px 48px; }
+  section.pane header.pane-head { margin-bottom: 14px; padding: 0; }
+  section.pane div.pane-empty { min-height: 0; padding-block: 0; justify-content: flex-start; }
 }
 /* A thumb is not a mouse: the controls a phone shows get targets a thumb can
    hit without changing what they look like. Every control is at least 44px in
@@ -733,14 +613,12 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane header.pane-head button.edit,
   section.pane header.pane-head .pane-tools a,
   section.pane header.pane-head .help-inline,
-  nav.crumbs a, nav.crumbs .fold, nav.crumbs .help,
   aside.tree .tree-handle,
   section.pane .pane-dir,
   section.pane .pane-path button,
   section.pane table.listing td.name a,
   section.pane table.listing td.name .folder,
   section.pane div.pane-empty p.hint a,
-  section.pane div.pane-notice p.hint a,
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
   .help-sheet button,
   .info-dialog button {
@@ -753,7 +631,6 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
   a.download-button { min-height: 44px; }
   section.pane header.pane-head .help-inline { padding: 0 12px; }
-  nav.crumbs .fold, nav.crumbs .help { padding: 0 12px; }
   aside.tree .tree-handle { padding: 0 12px; }
   section.pane table.listing td { padding-block: 0; }
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button { padding: 0 12px; }
@@ -789,24 +666,6 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
   padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
   color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
-/* On the split page the banner is a row of the layout, above the tree and the
-   pane, so it can never cover the sticky file header and it shows for a pdf
-   like it does for anything else. */
-body.split #openx-banner { position: static; z-index: auto; flex: none;
-  border: 0; border-bottom: 1px solid var(--notice-line); border-radius: 0; box-shadow: none; }
-/* The file's name travels with the reader: a long document scrolled halfway
-   still says which file it is. The hairline is what the content sliding under
-   it needs; a shadow there reads as a smudge across the page. */
-/* The file name sits on the column's left margin, over the paragraph it names. */
-body.split section.pane:not(.frame) > header.pane-head { position: sticky; top: 0; z-index: 2;
-  padding: 22px 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
-@media (max-width: 900px) {
-  /* With the shelf above it, a sticky header either collides with the folded
-     bar or eats a tenth of a phone screen for one line: the bar carries the
-     file's name, and the header scrolls away with the document. */
-  body.split section.pane:not(.frame) > header.pane-head { position: static; }
-  section.pane header.pane-head { padding-top: 14px; padding-bottom: 8px; }
-}
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
   border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
 #openx-banner button:hover { background: var(--notice-hover); }
@@ -855,14 +714,14 @@ div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid var(--l
 div.cell details.fold { margin: 8px 0 0; }
 div.cell details.fold > summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 div.cell details.fold > summary:hover { color: var(--text); }
-/* single-file native media pages wrapped by openx */
-body.native main { max-width: none; margin: 0; padding: 0; }
-figure.native-image { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
-figure.native-image img { display: block; max-width: 100%; max-height: calc(100dvh - 48px); width: auto; height: auto; }
-figure.native-media { margin: 0 auto; min-height: 100dvh; padding: 24px; display: flex; align-items: center; justify-content: center; }
-figure.native-media video { display: block; max-width: 100%; max-height: calc(100dvh - 48px); }
-figure.native-media.native-audio audio { width: min(34rem, 100%); }
-iframe.native-frame { display: block; width: 100%; height: 100dvh; border: 0; background: var(--bg); }
+/* browser-native file content inside the unified shell */
+figure.native-image { margin: 0; min-height: max(320px, calc(100dvh - 180px)); display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+figure.native-image img { display: block; max-width: 100%; max-height: calc(100dvh - 220px); width: auto; height: auto; }
+figure.native-media { margin: 0; min-height: max(320px, calc(100dvh - 180px)); padding: 16px; display: flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+figure.native-media video { display: block; max-width: 100%; max-height: calc(100dvh - 220px); }
+figure.native-media.native-audio { min-height: 0; justify-content: flex-start; width: min(30rem, 100%); }
+figure.native-media.native-audio audio { display: block; width: 100%; max-width: 30rem; }
+iframe.native-frame { display: block; width: 100%; height: calc(100dvh - 190px); min-height: 60vh; border: 0; background: var(--bg); }
 /* single-file tree drawer: a quiet corner button and a left sheet */
 aside.tree[data-drawer] { position: fixed; inset: 0; z-index: 45; height: auto; min-height: 0; display: block;
   background: none; border: 0; pointer-events: none; }
@@ -885,27 +744,29 @@ aside.tree[data-drawer] .file-tree-head { display: flex; align-items: flex-start
 .file-tree-titles { flex: 1; min-width: 0; }
 .file-tree-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
 .file-tree-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.35 ${PAGE_FONT}; }
-aside.tree[data-drawer] .file-tree-close { flex: none; display: inline-flex; align-items: center; justify-content: center;
+aside.tree[data-drawer] .file-tree-close,
+aside.tree[data-drawer] .file-tree-pin { flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
-aside.tree[data-drawer] .file-tree-close:hover { background: var(--hover); color: var(--text); }
-aside.tree[data-drawer] .file-tree-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-aside.tree[data-drawer] .file-tree-close svg { width: 14px; height: 14px; }
+aside.tree[data-drawer] .file-tree-close:hover,
+aside.tree[data-drawer] .file-tree-pin:hover { background: var(--hover); color: var(--text); }
+aside.tree[data-drawer] .file-tree-close:focus-visible,
+aside.tree[data-drawer] .file-tree-pin:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+aside.tree[data-drawer] .file-tree-pin[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
+aside.tree[data-drawer] .file-tree-close svg,
+aside.tree[data-drawer] .file-tree-pin svg { width: 14px; height: 14px; }
+aside.tree[data-drawer]:not([data-collapsed])[data-pinned] .tree-panel { width: 280px; max-width: 280px; box-shadow: none; }
 aside.tree[data-drawer] p.tree-note { display: block; }
+aside.tree[data-drawer] p.tree-empty { margin: 12px 16px; color: var(--muted); font: 13px/1.5 ${PAGE_FONT}; }
 @media (pointer: coarse), (max-width: 900px) {
   aside.tree[data-drawer] .tree-handle { width: 44px; height: 44px; }
   aside.tree[data-drawer] .file-tree-close { width: 44px; height: 44px; }
+  aside.tree[data-drawer] .file-tree-pin { display: none; }
 }
 /* open-sessions corner entry: one quiet button opening a right-hand sheet */
 details.sessions-drawer { position: fixed; top: 12px; right: 12px; z-index: 46; }
-/* Keep the directory page's sticky header actions clear of the corner button. */
-body.split section.pane:not(.frame) > header.pane-head { padding-right: 36px; }
-body.split section.pane.frame > header.pane-head { padding-right: calc(clamp(16px, 3vw, 28px) + 36px); }
+body.browser section.pane > header.pane-head { padding-right: 36px; }
 @media (max-width: 900px) {
-  body.split section.pane:not(.frame) > header.pane-head { padding-right: 52px; }
-  body.split section.pane.frame > header.pane-head { padding-right: calc(clamp(16px, 3vw, 28px) + 44px); }
-  /* The directory shelf's own bars end before the fixed sessions button. */
-  body.split aside.tree[data-collapsed] .tree-handle { padding-right: 64px; }
-  body.split nav.crumbs { padding-right: 64px; }
+  body.browser section.pane > header.pane-head { padding-right: 52px; }
 }
 details.sessions-drawer > summary { list-style: none; }
 details.sessions-drawer > summary::-webkit-details-marker { display: none; }
@@ -1102,14 +963,7 @@ const CLIENT_CODE = String.raw`(function () {
     bar.appendChild(message);
     bar.appendChild(reload);
     bar.appendChild(dismiss);
-    // The directory page puts the banner above the split, as a row of its own:
-    // there it cannot cover the sticky file header and it pushes nothing.
-    var landing = document.querySelector("section.pane") || document.body;
-    if (document.body.classList.contains("split")) {
-      document.body.insertBefore(bar, document.body.firstChild);
-    } else {
-      landing.insertBefore(bar, landing.firstChild);
-    }
+    document.body.insertBefore(bar, document.body.firstChild);
     // A reload keeps the reader where they were: the position was saved on the
     // way into the reload, and is restored here on the way out.
     try {

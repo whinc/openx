@@ -11,7 +11,7 @@ import { formatBytes, generatedPage, generatedPageParts, renderMarkdown, sanitiz
 import { codeLanguage, extensionOf } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
-import type { FileTreeShell } from "./ui/file-tree.tsx";
+import type { BrowserTreeShell as FileTreeShell } from "./ui/browser.tsx";
 
 /**
  * Bytes of source one Prism call sees. Prism's TypeScript grammar goes
@@ -609,6 +609,17 @@ export function downloadPage({ name, size, nonce, id, path, theme, tree, session
 
 export type NativeKind = "image" | "video" | "audio" | "frame";
 
+/** The browser-native file's own markup, shared by the unified page. */
+export function nativeView(kind: NativeKind, src: string, name: string): string {
+  return kind === "image"
+    ? `<figure class="native-image"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}"></figure>`
+    : kind === "video"
+      ? `<figure class="native-media"><video controls src="${escapeHtml(src)}"></video></figure>`
+      : kind === "audio"
+        ? `<figure class="native-media native-audio"><audio controls src="${escapeHtml(src)}"></audio></figure>`
+        : `<iframe class="native-frame" src="${escapeHtml(src)}" title="${escapeHtml(name)}"></iframe>`;
+}
+
 /** A browser-native file wrapped in the same shell as the generated viewers. */
 export function nativePage({
   name,
@@ -631,14 +642,7 @@ export function nativePage({
   tree?: FileTreeShell;
   sessions?: string;
 }): string {
-  const body =
-    kind === "image"
-      ? `<figure class="native-image"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}"></figure>`
-      : kind === "video"
-        ? `<figure class="native-media"><video controls src="${escapeHtml(src)}"></video></figure>`
-        : kind === "audio"
-          ? `<figure class="native-media native-audio"><audio controls src="${escapeHtml(src)}"></audio></figure>`
-          : `<iframe class="native-frame" src="${escapeHtml(src)}" title="${escapeHtml(name)}"></iframe>`;
+  const body = nativeView(kind, src, name);
   return entryPage({ name, body, nonce, id, path, theme, tree, sessions, bodyClass: "native" });
 }
 

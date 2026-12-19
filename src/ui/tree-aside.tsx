@@ -1,6 +1,6 @@
-// The left shelf: crumbs, the tree, and the help sheet's mount point. It is a
-// React island because folding it on a phone is ui-sdk's Collapsible to own.
-// In drawer mode it is the single-file page's hidden-by-default explorer.
+// The unified browser page's tree drawer: hidden by default, opened from the
+// corner button or "/", and either an overlay sheet or a pinned side column.
+// The open/pinned state is remembered for the tab in sessionStorage.
 
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -11,30 +11,45 @@ import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
 
-export interface Crumb {
-  name: string;
-  href: string;
-}
-
 export interface TreeAsideProps {
   treeHtml: string;
   empty: boolean;
-  crumbs: Crumb[];
-  /** The folder whose tree this is, for the folded bar. */
+  /** The entry root's folder name, for the drawer header. */
   label: string;
-  /** The open file, shown on the folded bar after the folder. */
+  /** The open file, for the folded handle's accessible context. */
   paneName: string | null;
   paths: string[];
-  query: string | null;
   /** True only for a writable directory entry; controls render only then. */
   writable?: boolean;
-  /** Single-file page drawer: starts collapsed and overlays the page. */
-  drawer?: boolean;
 }
 
-/** A tree path as a URL: segments encoded, slashes kept. */
-function linkPath(path: string): string {
-  return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
+const TREE_VIEW_KEY = "openx-tree-view";
+const NARROW_QUERY = "(max-width: 900px)";
+
+interface TreeViewState {
+  open: boolean;
+  pinned: boolean;
+}
+
+function readTreeView(): TreeViewState | null {
+  try {
+    const raw = sessionStorage.getItem(TREE_VIEW_KEY);
+    if (raw === null) return null;
+    const value: unknown = JSON.parse(raw);
+    if (value === null || typeof value !== "object") return null;
+    const record = value as Record<string, unknown>;
+    return { open: record.open === true, pinned: record.pinned === true };
+  } catch {
+    return null;
+  }
+}
+
+function rememberTreeView(state: TreeViewState): void {
+  try {
+    sessionStorage.setItem(TREE_VIEW_KEY, JSON.stringify(state));
+  } catch {
+    // storage may be full or disabled; the state simply lives for this page
+  }
 }
 
 function CloseIcon() {
@@ -45,76 +60,69 @@ function CloseIcon() {
   );
 }
 
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 2.2 13.8 6.5l-2.1.7-2.6 2.6.2 2.7-2-2-3.7 3.7" />
+      <path d="M9.5 2.2 6.7 5l4.3 4.3 2.8-2.8" />
+    </svg>
+  );
+}
+
+/** A tree path as a URL: segments encoded, slashes kept. */
+function linkPath(path: string): string {
+  return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
+}
+
 export function TreeAside({
   treeHtml,
   empty,
-  crumbs,
   label,
   paneName,
   paths,
-  query,
   writable = false,
-  drawer = false,
 }: TreeAsideProps) {
-  const hasFile = paneName !== null;
-  const back = query === null ? "?" : `?q=${encodeURIComponent(query)}`;
-  // A phone folds the directory page's shelf when a file is open; the drawer
-  // on a single-file page starts closed everywhere and opens on demand.
-  const [open, setOpen] = useState(!drawer);
-  const [mounted, setMounted] = useState(false);
-  // The client boots the tree after this commit, so it never touches nodes
-  // React is still hydrating.
+  const [view, setView] = useState<TreeViewState>({ open: false, pinned: false });
+  const [narrow, setNarrow] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const open = view.open;
+  const pinned = view.pinned && !narrow;
+
+  // Restore this tab's drawer state before the tree boots, and follow the one
+  // breakpoint that turns a pinned column back into an overlay.
   useEffect(() => {
+    const stored = readTreeView();
+    if (stored !== null) setView(stored);
+    const media = window.matchMedia(NARROW_QUERY);
+    const sync = () => setNarrow(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    setRestored(true);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    if (!restored) return;
+    rememberTreeView(view);
+  }, [view, restored]);
+  useEffect(() => {
+    document.body.classList.toggle("tree-pinned", pinned && open);
+  }, [pinned, open]);
+  useEffect(() => {
+    if (!restored) return;
     const bridge = window as unknown as { __openxAsideReady?: boolean };
     bridge.__openxAsideReady = true;
     window.dispatchEvent(new Event("openx-aside-ready"));
-  }, []);
+  }, [restored]);
   useEffect(() => {
-    setMounted(true);
-    const bridge = window as unknown as {
-      __openxOpenTree?: boolean;
-      __openxFocusFilter?: boolean;
+    const onSession = () => {
+      if (!pinned) setView((current) => (current.open ? { ...current, open: false } : current));
     };
-    if (drawer) {
-      if (bridge.__openxOpenTree) {
-        bridge.__openxOpenTree = false;
-        setOpen(true);
-      }
-      if (bridge.__openxFocusFilter) {
-        bridge.__openxFocusFilter = false;
-        let tries = 0;
-        const focusFilter = () => {
-          // Wait until the drawer is actually open: a field inside the folded
-          // panel cannot take focus, and the browser would drop it silently.
-          const aside = document.querySelector("aside.tree[data-drawer]");
-          const visible = aside !== null && !aside.hasAttribute("data-collapsed");
-          const host = document.querySelector("file-tree-container");
-          const field = host?.shadowRoot?.querySelector<HTMLInputElement>("input");
-          if (visible && field !== null && field !== undefined) {
-            field.focus();
-            if (host?.shadowRoot?.activeElement === field) return;
-          }
-          if (tries++ < 40) setTimeout(focusFilter, 50);
-        };
-        setTimeout(focusFilter, 0);
-      }
-      const onSession = () => setOpen(false);
-      window.addEventListener("openx-session-open", onSession);
-      return () => window.removeEventListener("openx-session-open", onSession);
-    }
-    const narrow = window.matchMedia("(max-width: 900px)");
-    const sync = (event: MediaQueryListEvent) => {
-      if (!event.matches) setOpen(true);
-      else if (hasFile) setOpen(false);
-    };
-    if (narrow.matches && hasFile) setOpen(false);
-    narrow.addEventListener("change", sync);
-    return () => narrow.removeEventListener("change", sync);
-  }, [drawer, hasFile]);
+    window.addEventListener("openx-session-open", onSession);
+    return () => window.removeEventListener("openx-session-open", onSession);
+  }, [pinned]);
   useEffect(() => {
-    if (!drawer || !open) return;
-    // Opening the tree folds the sessions sheet, even when the tree was opened
-    // by the "/" shortcut before this island mounted.
+    if (!open) return;
+    // Opening the tree folds the sessions sheet.
     const sessions = document.querySelector<HTMLDetailsElement>("details.sessions-drawer");
     if (sessions !== null) sessions.open = false;
     const onKey = (event: KeyboardEvent) => {
@@ -137,103 +145,76 @@ export function TreeAside({
       if (inField && field !== null && field !== undefined && field.value !== "") return;
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
+      setView((current) => ({ ...current, open: false }));
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [drawer, open]);
-  const collapsed = drawer ? !open : !open || (hasFile && !mounted);
+  }, [open]);
+
   const changeOpen = (next: boolean) => {
-    setOpen(next);
-    if (next && drawer) {
+    setView((current) => ({ ...current, open: next }));
+    if (next) {
       const sessions = document.querySelector<HTMLDetailsElement>("details.sessions-drawer");
       if (sessions !== null) sessions.open = false;
     }
   };
+  const togglePin = () => {
+    setView((current) => ({ open: true, pinned: !current.pinned }));
+  };
+  const close = () => setView((current) => ({ ...current, open: false }));
+  const collapsed = !open;
 
   return (
     <>
-      {drawer && open ? <div className="file-tree-backdrop" onClick={() => setOpen(false)} /> : null}
+      {open && !pinned ? <div className="file-tree-backdrop" onClick={close} /> : null}
       <aside
         className="tree"
         aria-label={t("shelf.directoryTree")}
-        data-drawer={drawer ? "" : undefined}
+        data-drawer=""
         data-collapsed={collapsed ? "" : undefined}
+        data-pinned={pinned ? "" : undefined}
       >
         <Collapsible open={open} onOpenChange={changeOpen}>
-          {empty ? null : (
-            <CollapsibleTrigger
-              className="tree-handle"
-              aria-label={drawer ? t("tree.browseFiles") : undefined}
-              title={drawer ? t("tree.browseFiles") : undefined}
-            >
-              <span className="handle-icon" aria-hidden="true">
-                ☰
-              </span>
-              <span className="handle-label">
-                {label}
-                {hasFile ? ` / ${paneName}` : ""}
-              </span>
-              <span className="handle-hint">{collapsed ? t("shelf.browse") : t("shelf.hide")}</span>
-            </CollapsibleTrigger>
-          )}
+          <CollapsibleTrigger
+            className="tree-handle"
+            aria-label={t("tree.browseFiles")}
+            title={t("tree.browseFiles")}
+          >
+            <span className="handle-icon" aria-hidden="true">
+              ☰
+            </span>
+            <span className="handle-label">
+              {label}
+              {paneName !== null ? ` / ${paneName}` : ""}
+            </span>
+            <span className="handle-hint">{collapsed ? t("shelf.browse") : t("shelf.hide")}</span>
+          </CollapsibleTrigger>
           <CollapsiblePanel className="tree-panel" id="tree-panel" keepMounted>
-            {drawer ? (
-              <div className="file-tree-head">
-                <div className="file-tree-titles">
-                  <span className="file-tree-kicker">{t("tree.currentFolder")}</span>
-                  <strong className="file-tree-title">{label}</strong>
-                </div>
-                <button
-                  type="button"
-                  className="file-tree-close"
-                  aria-label={t("shelf.hideTree")}
-                  onClick={() => setOpen(false)}
-                >
-                  <CloseIcon />
-                </button>
+            <div className="file-tree-head">
+              <div className="file-tree-titles">
+                <span className="file-tree-kicker">{t("tree.currentFolder")}</span>
+                <strong className="file-tree-title">{label}</strong>
               </div>
-            ) : (
-              <nav className="crumbs" aria-label={t("shelf.breadcrumb")}>
-                <span className="prompt" aria-hidden="true">
-                  ❯{" "}
-                </span>
-                {crumbs.map((crumb, index) => (
-                  <span key={crumb.href}>
-                    {index === crumbs.length - 1 ? (
-                      hasFile ? (
-                        <a className="here" href={back} title={t("shelf.backToFolder")}>
-                          {crumb.name}
-                        </a>
-                      ) : (
-                        <span className="here">{crumb.name}</span>
-                      )
-                    ) : (
-                      <a href={crumb.href}>{crumb.name}</a>
-                    )}
-                    {index === crumbs.length - 1 ? "" : " / "}
-                  </span>
-                ))}
-                {/* The shelf's other half: on a phone the crumbs row is the header
-                    while the tree is open, and this is how it folds again. */}
-                <button type="button" className="help" aria-haspopup="dialog" aria-label={t("shelf.keysAndLinks")}>
-                  ?
-                </button>
-                {empty ? null : (
-                  <button
-                    type="button"
-                    className="fold"
-                    aria-controls="tree-panel"
-                    aria-expanded={open}
-                    aria-label={t("shelf.hideTree")}
-                    onClick={() => setOpen(false)}
-                  >
-                    {t("shelf.hide")}
-                  </button>
-                )}
-              </nav>
-            )}
-            {!drawer && writable ? (
+              <button
+                type="button"
+                className="file-tree-pin"
+                aria-label={t(pinned ? "tree.unpin" : "tree.pin")}
+                aria-pressed={pinned}
+                title={t(pinned ? "tree.unpin" : "tree.pin")}
+                onClick={togglePin}
+              >
+                <PinIcon />
+              </button>
+              <button
+                type="button"
+                className="file-tree-close"
+                aria-label={t("shelf.hideTree")}
+                onClick={close}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            {writable ? (
               <>
                 <Toolbar className="tree-actions" aria-label={t("shelf.create")}>
                   <ToolbarButton type="button" data-action="new-file">
@@ -246,41 +227,35 @@ export function TreeAside({
                 <p className="tree-write-status" role="status" aria-live="polite" hidden />
               </>
             ) : null}
-            {/* the client reads this markup back from the DOM, whose serializer
-                normalizes attributes the server wrote as-is */}
-            {empty ? null : <div className="tree-host" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: treeHtml }} />}
-            {/* Without a script the tree cannot expand, so the same level is a list
-                of plain links: a folder becomes its own page, a file its own pane. */}
+            {empty ? (
+              <p className="tree-empty">{t("pane.emptyFolder")}</p>
+            ) : (
+              <div className="tree-host" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: treeHtml }} />
+            )}
             <noscript>
               <div className="tree-fallback">
                 <p>{t("shelf.noscript")}</p>
                 <ul>
                   {paths.map((path) => (
                     <li key={path}>
-                      <a href={path.endsWith("/") ? `${linkPath(path)}/` : `?file=${linkPath(path)}`}>{path}</a>
+                      <a href={path.endsWith("/") ? `${linkPath(path)}/` : `${linkPath(path)}`}>{path}</a>
                     </li>
                   ))}
                 </ul>
               </div>
             </noscript>
-            <p className="tree-note">{drawer ? t("tree.drawerNote") : (
-              <>
-                {t("shelf.noteMove")}
-                <br />
-                {t("shelf.noteFilter")}
-              </>
-            )}</p>
+            <p className="tree-note">{t("tree.drawerNote")}</p>
           </CollapsiblePanel>
         </Collapsible>
-        {writable && !drawer ? (
-          <>
-            <ConfirmHost />
-            <MoveHost />
-          </>
-        ) : null}
-        {drawer ? null : <HelpSheet />}
-        {drawer ? null : <FileInfoDialog />}
       </aside>
+      {writable ? (
+        <>
+          <ConfirmHost />
+          <MoveHost />
+        </>
+      ) : null}
+      <HelpSheet />
+      <FileInfoDialog />
     </>
   );
 }
