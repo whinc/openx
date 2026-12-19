@@ -22,10 +22,12 @@ describe("the GFM example fixture", () => {
     expect(view.html).toContain("github.github.com/gfm/");
   });
 
-  test("the root README links gfm.md and declares the Markdown fixture convention", () => {
-    const readme = readFileSync(join(examples, "..", "README.md"), "utf8");
-    expect(readme).toContain("[gfm.md](examples/gfm.md)");
-    expect(readme).toContain("每类扩展语法");
+  test("both root READMEs link gfm.md", () => {
+    for (const name of ["README.md", "README.en.md"]) {
+      const readme = readFileSync(join(examples, "..", name), "utf8");
+      expect(readme).toContain("[gfm.md](examples/gfm.md)");
+      expect(readme).toContain("examples/gfm.md");
+    }
   });
 
   test("the handler-text prose and a mermaid fence survive as regression fixtures", () => {

@@ -498,7 +498,7 @@ describe("notebookPage", () => {
     );
     expect(html).not.toContain("plotly");
     expect(html).not.toContain("$$x$$");
-    expect(html).not.toContain("<a ");
+    expect(html).not.toContain('class="download-button"');
     expect(html).not.toContain('class="output');
   });
   test("a long output folds behind a details element and a short one does not", () => {

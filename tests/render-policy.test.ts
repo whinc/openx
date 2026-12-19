@@ -61,6 +61,13 @@ describe("decide", () => {
     }
   });
 
+  test("a quicktime movie is served as video/mp4 so Chromium plays it", () => {
+    expect(decide({ type: "video/quicktime", navigation: true, path: "sample.mov" })).toEqual({
+      inline: true,
+      type: "video/mp4",
+    });
+  });
+
   test("text and the application text types become plain text in the text viewer", () => {
     const cases: [string, string][] = [
       ["text/plain", "notes.txt"],

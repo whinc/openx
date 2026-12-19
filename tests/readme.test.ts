@@ -116,9 +116,29 @@ describe("README support tables", () => {
       rows.map((row) => row[1]!).filter((cell) => cell.startsWith("`"));
     expect(codeFormats(zh)).toHaveLength(28);
     expect(codeFormats(zh)).toEqual(codeFormats(en));
+    const links = (rows: string[][]): string[] =>
+      rows.map((row) => /\]\(([^)]+)\)/.exec(row[3]!)![1]!);
+    const shots = (rows: string[][]): string[] =>
+      rows.map((row) => /\]\(([^)]+)\)/.exec(row[4]!)![1]!);
+    expect(links(zh)).toEqual(links(en));
+    expect(shots(zh)).toEqual(shots(en));
+  });
+
+  test("the group column and description only appear on a group's first row", () => {
+    let group = "";
+    for (const cells of zh) {
+      if (cells[0] !== "") {
+        group = cells[0]!;
+        expect(cells[2]!.length).toBeGreaterThan(0);
+      } else {
+        expect(group).not.toBe("");
+        expect(cells[2]).toBe("");
+      }
+    }
   });
 
   test("every example link and screenshot exists, and screenshots are 1200x800", () => {
+    const shots = new Set<string>();
     for (const table of [zh, en]) {
       for (const cells of table) {
         expect(cells).toHaveLength(5);
@@ -128,10 +148,12 @@ describe("README support tables", () => {
         const image = /\]\(([^)]+)\)/.exec(cells[4]!);
         expect(image).not.toBeNull();
         const path = image![1]!;
+        shots.add(path);
         expect(cells[4]).toContain(`](${path})](${path})`);
         const png = readFileSync(join(repo, path));
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 800]);
       }
     }
+    expect(shots.size).toBe(31);
   });
 });

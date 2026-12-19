@@ -822,14 +822,14 @@ figure.download { display: flex; flex-direction: column; align-items: center; ga
 span.download-icon { position: relative; display: block; width: 72px; height: 90px; color: var(--line-strong); }
 span.download-icon svg { display: block; width: 100%; height: 100%; }
 span.download-ext { position: absolute; left: 6px; right: 6px; bottom: 14px; padding: 1px 0;
-  background: var(--accent); color: #fff; border-radius: 3px; text-align: center;
+  background: var(--accent); color: var(--btn-primary-text); border-radius: 3px; text-align: center;
   font: 600 10px/1.5 ${PAGE_MONO}; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 p.download-size { margin: 0; color: var(--muted); font: 13px/1.5 ${PAGE_MONO}; }
 a.download-button { display: inline-flex; align-items: center; justify-content: center;
-  min-height: 32px; padding: 4px 16px; border: 1px solid var(--btn-primary-bg); border-radius: 6px;
-  background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600;
-  text-decoration: none; }
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--btn-primary-bg); border-radius: 6px;
+  background: var(--btn-primary-bg); color: var(--btn-primary-text); font-size: 14px; line-height: 21px;
+  font-weight: 500; text-decoration: none; }
 a.download-button:hover { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover);
   text-decoration: none; }
 /* notebook: one block per cell, its outputs framed so a long one stays bounded.

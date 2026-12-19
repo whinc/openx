@@ -555,6 +555,9 @@ case $got in
 esac
 grep -q '<h1>Heading One</h1>' "$tmp/md.out" && pass "markdown heading is rendered" || bad "markdown heading is rendered"
 grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from the first heading" || bad "the title comes from the first heading"
+req -D "$tmp/md-dl.headers" -o "$tmp/md-dl.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path?download=1"
+grep -qi '^content-disposition: attachment' "$tmp/md-dl.headers" && cmp -s "$tmp/work/readme.md" "$tmp/md-dl.out" \
+  && pass "markdown downloads with the query" || bad "markdown downloads with the query"
 grep -q '<ul>' "$tmp/md.out" && grep -q '<li>alpha</li>' "$tmp/md.out" && pass "lists keep their structure" || bad "lists keep their structure"
 grep -q '<table>' "$tmp/md.out" && grep -q '<th>a</th>' "$tmp/md.out" && pass "tables keep their structure" || bad "tables keep their structure"
 grep -q 'class="language-js"' "$tmp/md.out" && pass "fenced code carries a language class" || bad "fenced code carries a language class"
@@ -2338,6 +2341,9 @@ req -D - -o "$tmp/p-zip.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir
   && pass "zip shows the download page" || bad "zip shows the download page"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip?download=1" | grep -qi '^content-disposition: attachment' \
   && pass "zip downloads" || bad "zip downloads"
+req -o "$tmp/p-zip-pane.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?file=pack.zip"
+grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip-pane.html" \
+  && pass "zip pane shows the download page" || bad "zip pane shows the download page"
 # text sniffing: a navigation lands on the text viewer, and the same URL
 # without one keeps the octet-stream the file reports
 p_sniff=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sample.zzz" | tr -d '\r')

@@ -9,7 +9,6 @@ import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from
 import { PANE_STREAM_MARKER } from "./stream.ts";
 import { codeViewStream, csvViewStream, downloadView, notebookViewStream, svgView } from "./viewers.ts";
 
-export { formatBytes };
 export { PANE_STREAM_MARKER } from "./stream.ts";
 
 /** A server-rendered pane whose body is streamed from the file at response time. */

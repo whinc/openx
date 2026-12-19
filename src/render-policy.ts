@@ -95,7 +95,7 @@ const CODE_LANGUAGES: Record<string, string> = {
 };
 
 /** The extension lowercased, or "" for a name with none (a dotfile has none). */
-function extensionOf(path: string): string {
+export function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -166,6 +166,11 @@ function textDecision(navigation: boolean, path: string): Decision {
   return { inline: true, type: PLAIN, renderer: rendererFor(path) ?? "code" };
 }
 
+/** Bytes for anything else: the download page on a navigation, raw bytes off it. */
+function byteDecision(navigation: boolean, type: string): Decision {
+  return navigation ? { inline: false, type, renderer: "download" } : { inline: false, type };
+}
+
 export function decide({ type, navigation, path, sample }: DecisionInput): Decision {
   // Bun appends ";charset=utf-8" to text types, so compare the bare type and
   // hand the original string back for the header.
@@ -179,6 +184,10 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
       ? { inline: true, type: bare, renderer: "svg" }
       : { inline: true, type };
   }
+  // Chromium refuses a top-level video/quicktime navigation; a QuickTime
+  // movie that H.264/AAC can carry is an MP4-compatible container, so name
+  // the type every browser plays.
+  if (bare === "video/quicktime") return { inline: true, type: "video/mp4" };
   if (bare.startsWith("image/") || bare.startsWith("video/") || bare.startsWith("audio/")) {
     return { inline: true, type };
   }
@@ -194,11 +203,7 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
   if (!bare || bare === OCTET) {
     return isTextSample(sample ?? new Uint8Array())
       ? textDecision(navigation, path)
-      : navigation
-        ? { inline: false, type: OCTET, renderer: "download" }
-        : { inline: false, type: OCTET };
+      : byteDecision(navigation, OCTET);
   }
-  return navigation
-    ? { inline: false, type, renderer: "download" }
-    : { inline: false, type };
+  return byteDecision(navigation, type);
 }

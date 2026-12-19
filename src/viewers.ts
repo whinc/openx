@@ -8,7 +8,7 @@ import { escapeHtml } from "./html.ts";
 import type { Theme } from "./config.ts";
 import { t } from "./i18n.ts";
 import { formatBytes, generatedPage, generatedPageParts, renderMarkdown, sanitizeHtml, streamScript } from "./page.ts";
-import { codeLanguage } from "./render-policy.ts";
+import { codeLanguage, extensionOf } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
 
@@ -510,11 +510,9 @@ export interface DownloadViewInput {
   href: string;
 }
 
-/** The upper-case extension shown on the icon; a name with none says FILE. */
+/** The upper-case extension shown on the icon; a name with none uses the file label. */
 function badgeFor(name: string): string {
-  const dot = name.lastIndexOf(".");
-  const extension = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : "";
-  return escapeHtml((extension || "FILE").toUpperCase());
+  return escapeHtml((extensionOf(name) || t("meta.file")).toUpperCase());
 }
 
 /**

@@ -482,15 +482,21 @@ function serveResource(
   if (!stat.isFile()) return miss(req, "not-found", 404, undefined, theme);
 
   const name = basename(file);
+  // `?download=1` is what the download page's button asks for: the file's own
+  // bytes as an attachment, even though the request is a navigation.
+  const wantsDownload = new URL(req.url).searchParams.get("download") === "1";
   // Markdown is chosen by extension before the type table and before the
   // navigation test: platforms disagree about its MIME type, and a HEAD on a
   // .md must answer the generated page's headers rather than a file's.
-  if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, theme);
+  if (isMarkdownPath(file) && !wantsDownload) {
+    return serveMarkdown(req, headers, entry, file, name, theme);
+  }
 
   const reported = Bun.file(file).type || "";
-  // `?download=1` is what the download page's button asks for: the file's own
-  // bytes as an attachment, even though the request is a navigation.
-  const wantsDownload = new URL(req.url).searchParams.has("download");
+  // A video/quicktime subresource is MP4-compatible in Chromium only when the
+  // type says so; keep the same mapping the navigation policy uses.
+  const servedType =
+    reported.split(";")[0]!.trim().toLowerCase() === "video/quicktime" ? "video/mp4" : reported;
   const decision: Decision =
     navigation && !wantsDownload
       ? decide({
@@ -499,7 +505,7 @@ function serveResource(
           path: file,
           sample: needsSample(reported) ? readSample(file) : undefined,
         })
-      : { inline: !wantsDownload, type: reported || "application/octet-stream" };
+      : { inline: !wantsDownload, type: servedType || "application/octet-stream" };
 
   // A navigation may be handed to a page renderer. Anything else keeps the
   // file's own bytes and type, which is what `curl` and every subresource
