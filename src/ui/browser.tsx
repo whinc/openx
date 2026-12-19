@@ -92,30 +92,15 @@ export function browserTree({
   };
 }
 
-/**
- * Page actions: copy the address the reader is on, copy the pane's path, and
- * toggle that path between relative and absolute.
- */
-export function copyScript(token?: string): string {
+/** Page actions: copy the pane's path. */
+export function copyScript(): string {
   const labels = {
     copied: t("copy.copied"),
-    failedUseAddress: t("copy.failedUseAddress"),
     failed: t("copy.failed"),
-    copyLink: t("pane.copyLink"),
     copyPath: t("pane.pathCopy"),
-    absolutePath: t("pane.pathToggleAbsolute"),
-    relativePath: t("pane.pathToggleRelative"),
   };
   return `addEventListener("DOMContentLoaded", function () {
-  // The page's own address has had its token turned into a cookie, so a link
-  // handed to another browser needs the token put back.
-  var token = ${JSON.stringify(token ?? "")};
   var labels = ${JSON.stringify(labels)};
-  var address = function () {
-    var link = new URL(location.href);
-    if (token) link.searchParams.set("token", token);
-    return link.toString();
-  };
   var flash = function (button, text, rest, ms) {
     button.textContent = text;
     setTimeout(function () { button.textContent = rest; }, ms);
@@ -162,40 +147,7 @@ export function copyScript(token?: string): string {
     }
     return copied;
   };
-  var setPathDisplay = function (display, value) {
-    var prefix = "";
-    var name = value;
-    if (value !== "/") {
-      var trailing = value.slice(-1) === "/";
-      var clean = trailing ? value.slice(0, -1) : value;
-      var cut = clean.lastIndexOf("/");
-      if (cut >= 0) {
-        prefix = clean.slice(0, cut + 1);
-        name = clean.slice(cut + 1) + (trailing ? "/" : "");
-      }
-    }
-    var before = display.querySelector(".pane-dir-prefix");
-    var after = display.querySelector(".pane-dir-name");
-    if (before && after) {
-      before.textContent = prefix;
-      after.textContent = name;
-    } else {
-      display.textContent = value;
-    }
-    display.setAttribute("title", value);
-  };
-  var showPath = function (row, absolute) {
-    var relativePath = row.getAttribute("data-relative") || "";
-    var absolutePath = row.getAttribute("data-absolute") || "";
-    var display = row.querySelector(".pane-dir");
-    if (display) setPathDisplay(display, absolute ? absolutePath : relativePath);
-    row.setAttribute("data-mode", absolute ? "absolute" : "relative");
-    var toggles = row.querySelectorAll(".pane-path-toggle");
-    for (var i = 0; i < toggles.length; i++) {
-      toggles[i].textContent = absolute ? labels.relativePath : labels.absolutePath;
-    }
-  };
-  // Delegated so a pane refreshed in place keeps both actions alive.
+  // Delegated so a pane refreshed in place keeps the path action alive.
   document.addEventListener("click", function (event) {
     var target = event.target;
     if (!(target instanceof Element)) return;
@@ -206,19 +158,10 @@ export function copyScript(token?: string): string {
     } else if (target.closest(".bar-more-panel") !== null) {
       setTimeout(function () { more.open = false; }, 0);
     }
-    var linkButton = target.closest(".browser-bar button.copy");
-    if (linkButton) {
-      copy(address(), linkButton, labels.copyLink, labels.failedUseAddress);
-      return;
-    }
-    var row = target.closest(".pane-path");
-    if (!row) return;
-    if (target.closest(".pane-path-toggle")) {
-      showPath(row, row.getAttribute("data-mode") !== "absolute");
-      return;
-    }
     var pathButton = target.closest(".pane-path-copy");
     if (!pathButton) return;
+    var row = target.closest(".pane-path");
+    if (!row) return;
     var display = row.querySelector(".pane-dir");
     if (!display) return;
     copy(display.textContent || "", pathButton, labels.copyPath, labels.failed);
@@ -254,9 +197,6 @@ function PathActions(): ReactElement {
       <button type="button" className="pane-path-copy" aria-live="polite">
         {t("pane.pathCopy")}
       </button>
-      <button type="button" className="pane-path-toggle">
-        {t("pane.pathToggleAbsolute")}
-      </button>
       <button type="button" className="pane-path-info">
         {t("pane.pathInfo")}
       </button>
@@ -273,8 +213,8 @@ export interface BrowserHeaderInput {
   meta: string;
   /** The folder this file lives in, as the page URL with a trailing slash. */
   back: string;
-  /** The file's own canonical URL for opening without the tree; null on a directory listing. */
-  openHref: string | null;
+  /** True for a file or README page; false for a directory listing with its own heading. */
+  file?: boolean;
   writable?: boolean;
   edit?: Editability | null;
 }
@@ -285,7 +225,7 @@ export function browserHeader({
   name,
   meta,
   back,
-  openHref,
+  file = true,
   writable = false,
   edit = null,
 }: BrowserHeaderInput): string {
@@ -296,11 +236,10 @@ export function browserHeader({
         className="browser-bar-inner pane-path"
         data-relative={relativePath}
         data-absolute={absolutePath}
-        data-mode="relative"
         data-info-name={name}
         data-info-meta={meta}
       >
-        {openHref !== null ? (
+        {file ? (
           <span className="pane-heading">
             <h1 className="pane-title" id="pane-title" title={relativePath}>
               {name}
@@ -326,22 +265,6 @@ export function browserHeader({
               {t("pane.edit")}
             </button>
           ) : null}
-          <button type="button" className="copy" aria-live="polite">
-            {t("pane.copyLink")}
-          </button>
-          {openHref !== null ? (
-            <a href={openHref} target="_blank" rel="noopener">
-              {t("pane.openWithoutTree")}
-            </a>
-          ) : null}
-          <button
-            type="button"
-            className="help help-inline"
-            aria-haspopup="dialog"
-            aria-label={t("shelf.keysAndLinks")}
-          >
-            ?
-          </button>
         </span>
         <details className="bar-more">
           <summary className="bar-more-trigger" aria-label={t("pane.more")} title={t("pane.more")}>
@@ -349,14 +272,6 @@ export function browserHeader({
           </summary>
           <div className="bar-more-panel">
             <PathActions />
-            {openHref !== null ? (
-              <a href={openHref} target="_blank" rel="noopener">
-                {t("pane.openWithoutTree")}
-              </a>
-            ) : null}
-            <button type="button" className="help" aria-haspopup="dialog">
-              {t("shelf.keysAndLinks")}
-            </button>
           </div>
         </details>
       </div>

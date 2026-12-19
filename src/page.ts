@@ -590,16 +590,8 @@ body.tree-pinned .browser-bar { left: 280px; }
 .browser-bar .pane-path-actions button { font: inherit; padding: 4px 0; border: 0; background: none;
   color: var(--muted); cursor: pointer; }
 .browser-bar .pane-path-actions button:hover { color: var(--text); text-decoration: underline; }
-/* the tools are text, but a mouse still needs a box it can hit: a link's
-   line box is 18px, so the padding carries it to 24 */
 .browser-bar .pane-tools { display: flex; gap: 12px; align-items: center; flex: none; margin-left: auto;
   font-size: 12px; font-weight: 400; white-space: nowrap; }
-.browser-bar button.copy { font: inherit; padding: 4px 0;
-  border: 0; background: none; color: var(--text); cursor: pointer; }
-.browser-bar .pane-tools a { padding-block: 4px; }
-.browser-bar .help-inline { display: inline-flex; align-items: center; justify-content: center;
-  border: 0; background: none; color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
-.browser-bar button.copy:hover, .browser-bar .help-inline:hover { text-decoration: underline; }
 .bar-more { display: none; position: relative; flex: none; }
 .bar-more > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer;
@@ -610,11 +602,11 @@ body.tree-pinned .browser-bar { left: 280px; }
 .bar-more-panel { position: absolute; top: calc(100% + 8px); right: 0; min-width: 180px; padding: 6px;
   display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 8px; box-shadow: var(--shadow-sheet); }
-.bar-more-panel button, .bar-more-panel a { display: flex; align-items: center; min-height: 36px; padding: 0 10px;
+.bar-more-panel button { display: flex; align-items: center; min-height: 36px; padding: 0 10px;
   border: 0; border-radius: 6px; background: none; color: var(--text); font: 400 13px/1.4 ${PAGE_FONT};
-  text-align: left; text-decoration: none; cursor: pointer; white-space: nowrap; }
-.bar-more-panel button:hover, .bar-more-panel a:hover { background: var(--hover); }
-.bar-more-panel button:focus-visible, .bar-more-panel a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  text-align: left; cursor: pointer; white-space: nowrap; }
+.bar-more-panel button:hover { background: var(--hover); }
+.bar-more-panel button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* openx demotes a document's first h1 to h2 for its single h1; keep GitHub's
    32px README title look on that top-level heading */
 section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
@@ -623,8 +615,6 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
   body.browser main { padding: calc(var(--bar-h) + 12px) 16px 48px; }
   .browser-bar-inner { padding: 0 60px; gap: 8px; }
   .browser-bar .pane-path-actions { display: none; }
-  .browser-bar .pane-tools { gap: 8px; }
-  .browser-bar .pane-tools a[target="_blank"], .browser-bar .pane-tools .help-inline { display: none; }
   .bar-more { display: block; }
   section.pane div.pane-empty { min-height: 0; padding-block: 0; justify-content: flex-start; }
 }
@@ -632,10 +622,7 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
    hit without changing what they look like. Every control is at least 44px in
    both directions; inline prose links keep their line box. */
 @media (pointer: coarse), (max-width: 900px) {
-  .browser-bar button.copy,
   .browser-bar button.edit,
-  .browser-bar .pane-tools a,
-  .browser-bar .help-inline,
   .browser-bar .pane-path-actions button,
   .bar-more > summary,
   aside.tree .tree-handle,
@@ -649,14 +636,11 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
     min-height: 44px; min-width: 44px;
   }
   .browser-bar .pane-dir { align-items: center; min-height: 44px; }
-  .browser-bar button.copy,
   .browser-bar button.edit { padding: 0 12px; }
-  .browser-bar .pane-tools a { padding: 0 6px; }
   section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
   a.download-button { min-height: 44px; }
-  .browser-bar .help-inline { padding: 0 12px; }
   .bar-more > summary { width: 44px; height: 44px; }
-  .bar-more-panel button, .bar-more-panel a { min-height: 44px; }
+  .bar-more-panel button { min-height: 44px; }
   aside.tree .tree-handle { padding: 0 12px; }
   section.pane table.listing td { padding-block: 0; }
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button { padding: 0 12px; }

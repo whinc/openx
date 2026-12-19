@@ -91,7 +91,6 @@ export function HelpSheet() {
         </dl>
         <p className="touch-only">{t("help.touchLead")}</p>
         <p id="tree-help-lead">{t("help.addressLead")}</p>
-        <p>{t("help.openWithoutTree")}</p>
         <div className="help-actions">
           <DialogClose>{t("common.close")}</DialogClose>
         </div>

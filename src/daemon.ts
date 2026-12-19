@@ -510,12 +510,6 @@ function servedRel(entry: Entry, file: string): string {
   return relative(entry.root, file).split(sep).join("/");
 }
 
-/** The canonical URL of a file under an entry. */
-function entryFileHref(entry: Entry, rel: string, filter: string | null): string {
-  const base = rel === "" ? "/" + entry.id + "/" : "/" + entry.id + "/" + encodePath(rel);
-  return filter ? base + "?q=" + encodeURIComponent(filter) : base;
-}
-
 /** The canonical URL of a directory under an entry, always with a trailing slash. */
 function entryDirHref(entry: Entry, rel: string, filter: string | null): string {
   const base = rel === "" ? "/" + entry.id + "/" : "/" + entry.id + "/" + encodePath(rel) + "/";
@@ -563,14 +557,12 @@ function fileChrome(
   const edit = writable ? editabilityOfServedPath(entry.root, entry.root, rel) : null;
   const backDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
   const back = options.backHref ?? entryDirHref(entry, backDir, filter);
-  const openHref = entryFileHref(entry, rel, null);
   const bar = browserHeader({
     relativePath: rel,
     absolutePath: file,
     name,
     meta,
     back,
-    openHref,
     writable,
     edit,
   });
@@ -681,7 +673,7 @@ function serveDirectoryListing(
     name: folder,
     meta: "",
     back: entryDirHref(entry, parent, filter),
-    openHref: null,
+    file: false,
   });
   const body = "<section class=\"pane\">" + directoryView({
     id: entry.id,
@@ -691,7 +683,7 @@ function serveDirectoryListing(
     query: filter,
   }) + "</section>";
   const script = [
-    copyScript(state.token),
+    copyScript(),
     streamScript({ id: entry.id, path: encodePath(dirRel), index: true, writable }),
   ].join("\n");
   const html = generatedPage({
@@ -738,7 +730,7 @@ function serveFileTarget(
       index: options.streamIndex === true,
       writable,
     });
-    const script = [copyScript(state.token), markdownBoot() + "\n" + stream].join("\n");
+    const script = [copyScript(), markdownBoot() + "\n" + stream].join("\n");
     const transform = options.linkBase
       ? (html: string) => prefixRelativeUrls(html, options.linkBase!)
       : undefined;
@@ -780,7 +772,7 @@ function serveFileTarget(
       index: options.streamIndex === true,
       writable,
     });
-    const pageScript = [copyScript(state.token), stream].join("\n");
+    const pageScript = [copyScript(), stream].join("\n");
     const renderStatic = (
       content: string,
       pageOptions: { bodyClass?: string; frame?: boolean } = {},

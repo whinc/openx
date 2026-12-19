@@ -153,14 +153,13 @@ describe("browserTree", () => {
 });
 
 describe("browserHeader", () => {
-  test("shows the complete path, its back folder, copy and open links", () => {
+  test("shows the complete path, copy path and view info, without removed actions", () => {
     const html = browserHeader({
       relativePath: "a/note.md",
       absolutePath: join(root, "a", "note.md"),
       name: "note.md",
       meta: "Markdown · 4 B",
       back: `/${ID}/a/`,
-      openHref: `/${ID}/a/note.md`,
       writable: false,
     });
     expect(html).toContain('<header class="browser-bar">');
@@ -170,15 +169,19 @@ describe("browserHeader", () => {
       `<a class="pane-dir" href="/${ID}/a/" title="a/note.md" aria-label="Back to the folder"><span class="pane-dir-prefix">a/</span><span class="pane-dir-name">note.md</span></a>`,
     );
     expect(html).toContain('class="pane-title" id="pane-title" title="a/note.md"');
-    expect(html).toContain(">Absolute path</button>");
     expect(html).toContain('class="pane-path-copy"');
     expect(html).toContain('class="pane-path-info"');
+    expect(html).toContain("Copy path");
     expect(html).toContain("View info");
-    expect(html).toContain(`href="/${ID}/a/note.md" target="_blank" rel="noopener">Open without the tree</a>`);
-    expect(html).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
-    expect(html).toContain('class="help help-inline"');
     expect(html).toContain('class="bar-more"');
     expect(html).not.toContain('class="edit"');
+    expect(html).not.toContain("Absolute path</button>");
+    expect(html).not.toContain("Relative path</button>");
+    expect(html).not.toContain("Copy link");
+    expect(html).not.toContain("Open without the tree");
+    expect(html).not.toContain('target="_blank"');
+    expect(html).not.toContain('class="help');
+    expect(html).not.toContain(">?</button>");
   });
 
   test("a writable page offers Edit only for editable files and explains ineligible ones", () => {
@@ -188,7 +191,6 @@ describe("browserHeader", () => {
       name: "note.txt",
       meta: "txt · 5 B",
       back: `/${ID}/`,
-      openHref: `/${ID}/note.txt`,
       writable: true,
     };
     const editable = browserHeader({ ...base, edit: { editable: true } });
@@ -208,32 +210,35 @@ describe("browserHeader", () => {
     );
   });
 
-  test("a directory listing's bar keeps path actions and link copying, without file-only controls", () => {
+  test("a directory listing's bar keeps only path actions and no file-only controls", () => {
     const html = browserHeader({
       relativePath: "docs/",
       absolutePath: join(root, "docs"),
       name: "docs",
       meta: "",
       back: `/${ID}/`,
-      openHref: null,
+      file: false,
     });
     expect(html).toContain('<header class="browser-bar">');
     expect(html).toContain('<span class="pane-dir-prefix"></span><span class="pane-dir-name">docs/</span>');
     expect(html).toContain('data-info-name="docs"');
-    expect(html).toContain(">Copy link</button>");
     expect(html).toContain('class="pane-path-copy"');
     expect(html).toContain('class="pane-path-info"');
     expect(html).not.toContain('id="pane-title"');
+    expect(html).not.toContain("Copy link");
     expect(html).not.toContain("Open without the tree");
     expect(html).not.toContain('class="edit"');
   });
 });
 
 describe("copyScript", () => {
-  test("a copied link puts the token back", () => {
-    const script = copyScript("tok-123");
-    expect(script).toContain('var token = "tok-123"');
-    expect(script).toContain('link.searchParams.set("token", token)');
+  test("copies the displayed path without any removed link/toggle actions", () => {
+    const script = copyScript();
+    expect(script).toContain('target.closest(".pane-path-copy")');
+    expect(script).toContain('row.querySelector(".pane-dir")');
+    expect(script).not.toContain("token");
+    expect(script).not.toContain("pane-path-toggle");
+    expect(script).not.toContain("browser-bar button.copy");
   });
 });
 

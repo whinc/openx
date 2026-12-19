@@ -2467,7 +2467,7 @@ printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing
 printf '%s' "$p_list" | grep -q '<span class="folder">sub/</span>' && pass "folders in the opening listing are unlinked" || bad "folders in the opening listing are unlinked"
 p_id=$(id_of "$p_dir_path")
 p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
-printf '%s' "$p_pane" | grep -q "/$p_id/%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf" && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<header[^>]*>.*</header>' | head -c 300)"
+printf '%s' "$p_pane" | grep -q 'class="native-frame" src="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<iframe[^>]*>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")
 printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice" || bad "empty dir notice"
 

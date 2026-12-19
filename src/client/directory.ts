@@ -657,16 +657,13 @@ function boot(data: TreeData): void {
       if (meta !== null) pathRow.dataset.infoMeta = meta.textContent ?? "";
       const display = pathRow.querySelector<HTMLElement>(".pane-dir");
       if (display !== null) {
-        setPathDisplay(display, pathRow.dataset.mode === "absolute" ? absolute : relative);
+        setPathDisplay(display, relative);
         const cut = relative.lastIndexOf("/");
         const parent = cut === -1 ? "" : relative.slice(0, cut);
         display.setAttribute("href", dirUrl(parent));
       }
     }
     const encoded = encodeRelPath(newSelected);
-    for (const external of document.querySelectorAll<HTMLAnchorElement>(".browser-bar a[target=_blank]")) {
-      external.setAttribute("href", "/" + data.entry + "/" + encoded);
-    }
     for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
       "figure.svg img, .native-image img, .native-media video, .native-media audio, iframe.native-frame",
     )) {

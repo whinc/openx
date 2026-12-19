@@ -60,12 +60,8 @@ export const en = {
   "pane.folderCount_other": "{{count}} folders",
   "pane.listing.showing": "Showing {{shown}} of {{total}} entries",
   "pane.edit": "Edit",
-  "pane.copyLink": "Copy link",
-  "pane.openWithoutTree": "Open without the tree",
   "pane.editNotEditable": "This file cannot be edited.",
   "pane.pathCopy": "Copy path",
-  "pane.pathToggleAbsolute": "Absolute path",
-  "pane.pathToggleRelative": "Relative path",
   "pane.pathInfo": "View info",
   "pane.more": "More actions",
   "pane.deletedTitle": "File deleted",
@@ -74,7 +70,6 @@ export const en = {
   "pane.deletedHintTail": " or choose another file in the tree.",
 
   "copy.copied": "Copied",
-  "copy.failedUseAddress": "Copy failed · use the address",
   "copy.failed": "Copy failed",
 
   "help.touchTitle": "Rows and links",
@@ -85,8 +80,7 @@ export const en = {
   "help.openSheet": "open this sheet",
   "help.newTab": "open a file or folder in a new tab",
   "help.touchLead": "Tap a row to open it; a folder name opens its directory page, the chevron expands it in the tree, and the filter above narrows the list.",
-  "help.addressLead": "The address is the content: the path names a file or folder and the filter rides in ?q=. Copy link hands that address to someone — the link carries this daemon's key, so whoever holds it can read what you have open until openx stops.",
-  "help.openWithoutTree": "Open without the tree reads the content in a tab of its own, with no shelf beside it.",
+  "help.addressLead": "The address is the content: the path names a file or folder and the filter rides in ?q=.",
 
   "info.title": "File info",
   "info.typeSize": "Type and size",

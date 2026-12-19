@@ -60,12 +60,8 @@ export const zhCN: Messages = {
   "pane.folderCount_other": "{{count}} 个文件夹",
   "pane.listing.showing": "显示 {{shown}} / {{total}} 项",
   "pane.edit": "编辑",
-  "pane.copyLink": "复制链接",
-  "pane.openWithoutTree": "不带文件树打开",
   "pane.editNotEditable": "无法编辑此文件。",
   "pane.pathCopy": "复制路径",
-  "pane.pathToggleAbsolute": "绝对路径",
-  "pane.pathToggleRelative": "相对路径",
   "pane.pathInfo": "查看信息",
   "pane.more": "更多操作",
   "pane.deletedTitle": "文件已删除",
@@ -74,7 +70,6 @@ export const zhCN: Messages = {
   "pane.deletedHintTail": "，或在文件树中选择其他文件。",
 
   "copy.copied": "已复制",
-  "copy.failedUseAddress": "复制失败 · 请复制地址栏",
   "copy.failed": "复制失败",
 
   "help.touchTitle": "行与链接",
@@ -85,8 +80,7 @@ export const zhCN: Messages = {
   "help.openSheet": "打开此帮助",
   "help.newTab": "在新标签页中打开文件或目录",
   "help.touchLead": "点按行即可打开；点文件夹名进入该目录页，点箭头在树内展开，筛选框可缩小列表范围。",
-  "help.addressLead": "地址就是内容：路径指向文件或目录，筛选条件带在 ?q= 里。复制链接会把该地址交给别人——链接携带此守护进程的密钥，持有者在 openx 停止前都能读取你打开的内容。",
-  "help.openWithoutTree": "不带文件树打开会在独立标签页中读取该内容，不显示侧栏。",
+  "help.addressLead": "地址就是内容：路径指向文件或目录，筛选条件带在 ?q= 里。",
 
   "info.title": "文件信息",
   "info.typeSize": "类型与大小",
