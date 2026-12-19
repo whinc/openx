@@ -106,8 +106,9 @@ serve_channel() {  # label runtime-dir binary
   else
     bad "$1: the page names a build hash" "$(head -c 200 "$tmp/$1-page.html")"
   fi
-  # the origin is everything before /f/
-  ch_origin=${ch_url%%/f/*}
+  # the origin is everything before /<id>/
+  ch_origin=${ch_url%/*}
+  ch_origin=${ch_origin%/*}
   req -o "$tmp/$1-prism.js" -b "$ch_jar" "$ch_origin/__assets/$ch_build/prism.js"
   req -o "$tmp/$1-pele.js" -b "$ch_jar" "$ch_origin/__assets/$ch_build/pele.js"
   printf '%s' "$ch_build" >"$tmp/$1-build"

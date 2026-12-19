@@ -23,8 +23,8 @@ scroll position included, until the reader acts.
 belongs to the daemon, not to an invocation: whoever starts the daemon decides it, and
 later invocations inherit it. See also advertised origin.
 
-**Canonical URL** — The one URL an entry is known by: `/d/<id>/` for a directory entry and
-`/f/<id>/<name>` for a file entry, on the advertised origin, with the token appended.
+**Canonical URL** — The one URL an entry is known by: `/<id>/` for a directory entry and
+`/<id>/<name>` for a file entry, on the advertised origin, with the token appended.
 Registration prints it and `openx url <id>` reprints it. A deeper URL produced by folding
 a path into a directory entry is a registration-time artefact, not that entry's canonical
 URL.

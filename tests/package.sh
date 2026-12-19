@@ -87,10 +87,10 @@ rc=$?
 [ "$rc" -eq 0 ] && pass "the installed shim registers a file" || bad "the installed shim registers a file" "rc=$rc $(cat "$tmp/npm.err")"
 npm_path=${npm_url%%\?*}
 case $npm_url in
-  "$origin"/f/*/notes.txt\?token=*) pass "the installed shim prints the canonical URL" ;;
+  "$origin"/*/notes.txt\?token=*) pass "the installed shim prints the canonical URL" ;;
   *) bad "the installed shim prints the canonical URL" "$npm_url" ;;
 esac
-npm_id=${npm_path#*/f/}
+npm_id=${npm_path#$origin/}
 npm_id=${npm_id%%/*}
 [ ${#npm_id} -eq 8 ] && pass "the entry id is eight characters" || bad "the entry id is eight characters" "$npm_id"
 
@@ -149,10 +149,10 @@ rc=$?
 [ "$rc" -eq 0 ] && pass "the binary registers a file" || bad "the binary registers a file" "rc=$rc $(cat "$tmp/bin.err")"
 bin_path=${bin_url%%\?*}
 case $bin_url in
-  "$origin2"/f/*/notes.txt\?token=*) pass "the binary prints the canonical URL" ;;
+  "$origin2"/*/notes.txt\?token=*) pass "the binary prints the canonical URL" ;;
   *) bad "the binary prints the canonical URL" "$bin_url" ;;
 esac
-bin_id=${bin_path#*/f/}
+bin_id=${bin_path#$origin2/}
 bin_id=${bin_id%%/*}
 [ ${#bin_id} -eq 8 ] && pass "the binary mints an id of the same shape" || bad "the binary mints an id of the same shape" "$bin_id"
 
