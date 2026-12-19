@@ -635,8 +635,8 @@ function prettyEntryLines(entries: StatusEntry[], style: EntryLinesStyle): strin
   const now = Date.now();
   const rows = entries.map((entry) => ({
     id: entry.id,
-    marker: entry.released === true ? "○" : entry.missing ? "!" : "●",
-    markerCode: entry.released === true ? ANSI.released : entry.missing ? ANSI.missing : ANSI.healthy,
+    marker: entry.missing ? "!" : entry.released === true ? "○" : "●",
+    markerCode: entry.missing ? ANSI.missing : entry.released === true ? ANSI.released : ANSI.healthy,
     mode: entry.readOnly ? "ro" : "rw",
     path: displayPath(entry.path),
     watcher: (entry.released === true ? "released" : entry.watcher) as keyof typeof ANSI,

@@ -466,7 +466,7 @@ function closeStreamsSilently(state: State, entry: RegistryEntry): void {
 }
 
 /** Re-arms a released entry after checking its path still names the same kind of node. */
-function activateEntry(state: State, entry: RegistryEntry): boolean {
+function restoreEntry(state: State, entry: RegistryEntry): boolean {
   let real: string;
   let stat: Stats;
   try {
@@ -503,9 +503,6 @@ async function serveSessions(req: Request, state: State, pathname: string): Prom
     const closed: { id: string; path: string }[] = [];
     for (const entry of [...state.entries.values()]) {
       if (!entry.released) continue;
-      try {
-        entry.watcher?.close();
-      } catch {}
       state.entries.delete(entry.id);
       closed.push({ id: entry.id, path: entry.path });
     }
@@ -521,8 +518,8 @@ async function serveSessions(req: Request, state: State, pathname: string): Prom
     return json({ ok: true, released: true });
   }
   if (!entry.released) return json({ ok: true, released: false });
-  if (!activateEntry(state, entry)) {
-    return json({ ok: false, error: t("released.missing"), message: t("released.missing") }, 409);
+  if (!restoreEntry(state, entry)) {
+    return json({ ok: false, error: "missing", message: t("released.missing") }, 409);
   }
   saveState(state);
   return json({ ok: true, released: false });
@@ -1723,9 +1720,9 @@ async function handleOp(
       return reply(true);
     }
     case "attach":
-      // The reply is the ordinary envelope and the connection is then simply
-      // held: `held` is what keeps the daemon alive for the follower, and the
-      // release anchors the idle window in `close` above.
+      // The reply is the ordinary envelope and the connection is then held
+      // open: `held` counts attached followers, which keep every session from
+      // releasing until the socket closes.
       if (socket !== undefined && socket.data.attached !== true) {
         socket.data.attached = true;
         state.held += 1;
@@ -1844,19 +1841,23 @@ function register(
   }
 
   const replied = resolved.map(({ path, dir }) => {
-    const existing = [...state.entries.values()].find((entry) => entry.path === path);
+    let existing = [...state.entries.values()].find((entry) => entry.path === path);
+    if (existing?.released && !restoreEntry(state, existing)) {
+      // The path changed kind while released, so the old entry can never serve
+      // it again; replace it with a fresh entry instead of returning a broken link.
+      state.entries.delete(existing.id);
+      existing = undefined;
+    }
     if (existing) {
       // A plain re-registration never lifts an existing marker; the flag can
       // only tighten an entry, and restoring writes means closing it first.
       if (disableWrite) existing.readOnly = true;
-      if (existing.released) activateEntry(state, existing);
       return describe(state, existing, path, false, dir);
     }
 
     const container = directoryEntryContaining(state, path);
-    if (container) {
+    if (container && (!container.released || restoreEntry(state, container))) {
       if (disableWrite) container.readOnly = true;
-      if (container.released) activateEntry(state, container);
       if (!container.reused.includes(path)) container.reused.push(path);
       return describe(state, container, path, true, dir);
     }
@@ -2218,10 +2219,16 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
 
 function tickIdle(state: State): void {
   if (state.idleSeconds <= 0) return;
-  // An attached follower or an in-flight response holds every window, which is
-  // what keeps a long download from being cut off mid-transfer.
+  // An attached follower holds every window.
   if (state.held > 0) return;
-  if (state.server !== null && state.server.pendingRequests > 0) return;
+  // Open SSE streams are counted in pendingRequests too, but each holds only
+  // its own entry. A non-stream response still being written refreshes every
+  // active clock, so a long download is neither cut off nor mistaken for idleness.
+  const writing = state.server === null ? 0 : state.server.pendingRequests - state.streams.size;
+  if (writing > 0) {
+    anchorActiveEntries(state);
+    return;
+  }
   const now = Date.now();
   let changed = false;
   for (const entry of state.entries.values()) {

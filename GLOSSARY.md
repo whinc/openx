@@ -63,7 +63,7 @@ a tab, space or newline in a filename cannot break the line.
 page, a code/text viewer page, a csv or tsv table page, an svg wrapper page or a
 notebook page. Generated pages carry the event stream, the change
 banner and the keepalive, which
-is why only they can hold the daemon alive. A PDF, an image, a video or a served `.html`
+is why only they can hold their entry's session from releasing. A PDF, an image, a video or a served `.html`
 is not a generated page — it is bytes passed through unchanged, so a visible one cannot keep
 its session from releasing.
 

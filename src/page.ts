@@ -335,20 +335,20 @@ p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MON
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: var(--notice-code); word-break: break-all; }
 /* released session landing page */
-.released-card { max-width: 560px; margin: 48px auto; padding: 28px 24px; border: 1px solid var(--line); border-radius: 12px;
+.released-card { max-width: 560px; margin: 48px auto; padding: 28px 24px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); }
 .released-kicker { margin: 0 0 4px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
 .released-card h1 { margin: 0 0 10px; font-size: 22px; line-height: 1.3; }
 .released-detail { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .released-path { margin: 0 0 18px; word-break: break-all; }
-.released-path code { padding: 2px 6px; border-radius: 4px; background: var(--code-bg); font: 12px/1.5 ${PAGE_MONO}; }
-button.released-restore { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 14px;
+.released-path code { padding: 2px 6px; border-radius: 6px; background: var(--code-bg); font: 12px/1.5 ${PAGE_MONO}; }
+button.released-restore { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px;
   border: 1px solid var(--btn-primary-bg); border-radius: 6px; background: var(--btn-primary-bg);
   color: var(--btn-primary-text); font: 500 14px/21px ${PAGE_FONT}; cursor: pointer; }
 button.released-restore:hover:not(:disabled) { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover); }
 button.released-restore:disabled { opacity: .65; cursor: default; }
 button.released-restore:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.released-error { margin: 12px 0 0; color: var(--notice-text); font-size: 13px; line-height: 1.5; }
+.released-error { margin: 12px 0 0; color: var(--error-text); font-size: 13px; line-height: 1.5; }
 /* unified browser page: one tree drawer, one content column */
 body.browser { min-height: 100dvh; }
 body.tree-pinned main { margin-left: max(280px, calc((100vw + 280px - 860px) / 2)); margin-right: auto; }
@@ -803,7 +803,7 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
 .sessions-close-released:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--line-strong); }
 .sessions-close-released:disabled { opacity: .5; cursor: default; }
 .sessions-close-released:focus-visible, .session-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.sessions-error { margin: 0 16px 10px; color: var(--notice-text); font: 12px/1.5 ${PAGE_FONT}; }
+.sessions-error { margin: 0 16px 10px; color: var(--error-text); font: 12px/1.5 ${PAGE_FONT}; }
 .sessions-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
 .sessions-title { font: 600 14px/1.35 ${PAGE_FONT}; }
 .sessions-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
@@ -815,7 +815,7 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
 .sessions-list { list-style: none; margin: 0; padding: 0; }
 .session-row { display: flex; align-items: center; gap: 4px; }
 .session-row .session-link { flex: 1; min-width: 0; }
-.session-action { flex: none; min-height: 24px; padding: 2px 8px; border: 1px solid var(--btn-border); border-radius: 6px;
+.session-action { flex: none; min-height: 28px; padding: 2px 8px; border: 1px solid var(--btn-border); border-radius: 6px;
   background: var(--btn-bg); color: var(--text); font: 500 12px/1.4 ${PAGE_FONT}; cursor: pointer; }
 .session-action:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--line-strong); }
 .session-action:disabled { opacity: .5; cursor: default; }
@@ -839,6 +839,7 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
   .sessions-trigger { width: 44px; height: 44px; }
   .sessions-close { width: 44px; height: 44px; }
   .session-link { padding: 9px 8px; }
+  .session-action, .sessions-close-released { min-height: 44px; }
 }
 `;
 
@@ -1127,7 +1128,7 @@ __OWN_CHECK__
         done = true;
         clearTimeout(timer);
         // A released session stops quietly: the page keeps its old content
-        // until the reader refreshes or navigates (Q9 B).
+        // until the reader refreshes or navigates.
         if (response.status === 410) {
           finished = true;
           closeStream();

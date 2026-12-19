@@ -1626,9 +1626,15 @@ line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' 
   && pass "a failed restore keeps the entry released" \
   || bad "a failed restore keeps the entry released" "$line"
 printf 'back\n' >"$tmp/work/gone.txt"
-req -X POST "http://127.0.0.1:$port2/__sessions/$gone_id/restore?token=$gone_tok" | grep -q '"ok":true' \
-  && pass "a failed restore works once the path returns" \
-  || bad "a failed restore works once the path returns"
+rereg_url=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" --no-open --port "$port2" gone.txt 2>/dev/null | head -n 1)
+rereg_line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$gone_id" '$1 == want')
+gone_path=${gone_url%%\?*}
+got=$(req -o "$tmp/gone-rereg.out" -w '%{http_code}' -b "$ijar" "$gone_path")
+[ "$(id_of "$rereg_url")" = "$gone_id" ] \
+  && [ "$(printf '%s' "$rereg_line" | awk -F '\t' '{print $4}')" != "released" ] \
+  && [ "$got" = "200" ] \
+  && pass "re-registering a released path restores it" \
+  || bad "re-registering a released path restores it" "url=$rereg_url line=$rereg_line got=$got"
 
 # per-entry clocks: touching one session does not hold another
 printf 'one\n' >"$tmp/work/idle-one.txt"
@@ -2260,8 +2266,12 @@ kill -0 "$idle_pid" 2>/dev/null && pass "an unauthorised request does not stop t
 
 mkdir -p "$tmp/rt-live-hold"
 chmod 700 "$tmp/rt-live-hold"
+printf '# other\n' >"$tmp/live/other.md"
 portH=$(free_port)
-hold_url=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" --no-open --port "$portH" --idle 3 "$tmp/live/doc.md" 2>/dev/null | head -n 1)
+hold_urls=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" --no-open --port "$portH" --idle 3 "$tmp/live/doc.md" "$tmp/live/other.md" 2>/dev/null)
+hold_url=$(printf '%s\n' "$hold_urls" | sed -n '1p')
+other_url=$(printf '%s\n' "$hold_urls" | sed -n '2p')
+other_id=$(id_of "$other_url")
 hold_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$tmp/rt-live-hold/server.json")
 hold_id=$(id_of "$hold_url")
 hold_tok=$(printf '%s' "$hold_url" | sed 's/.*token=//')
@@ -2275,6 +2285,20 @@ hold_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | a
 [ "$(printf '%s' "$hold_entry" | awk -F '\t' '{print $4}')" != "released" ] \
   && pass "a held stream keeps its session past the idle window" \
   || bad "a held stream keeps its session past the idle window" "$hold_entry"
+# A held stream protects only its own entry; the sibling releases on schedule.
+other_released=0
+i=0
+while [ "$i" -lt 40 ]; do
+  other_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$other_id" '$1 == want')
+  if [ "$(printf '%s' "$other_entry" | awk -F '\t' '{print $4}')" = "released" ]; then other_released=1; break; fi
+  sleep 0.25
+  i=$((i + 1))
+done
+hold_entry=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$hold_id" '$1 == want')
+[ "$other_released" = "1" ] \
+  && [ "$(printf '%s' "$hold_entry" | awk -F '\t' '{print $4}')" != "released" ] \
+  && pass "a held stream does not hold another session" \
+  || bad "a held stream does not hold another session" "hold=$hold_entry other=$other_entry"
 # No window is running under a stream, so the budget is not elapsing: status
 # must not count it down.
 hold_line=$(OPENX_RUNTIME_DIR="$tmp/rt-live-hold" "$cli_bin" status 2>/dev/null | grep -E '^origin ')

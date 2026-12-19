@@ -166,6 +166,15 @@ describe("status entry lines", () => {
     expect(pretty[1]).toContain("○");
     expect(pretty[1]).toContain("released");
   });
+
+  test("a released entry whose path vanished keeps the missing marker", () => {
+    const pretty = formatEntryLines([{ ...entry, released: true, missing: true }], {
+      pretty: true,
+      width: 100,
+    });
+    expect(pretty[1]).toContain("!");
+    expect(pretty[1]).toContain("released");
+  });
 });
 
 describe("pretty entry lines", () => {
