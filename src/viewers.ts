@@ -7,7 +7,7 @@ import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import type { Theme } from "./config.ts";
 import { t } from "./i18n.ts";
-import { generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
+import { MARKDOWN_OPTIONS, generatedPage, generatedPageParts, highlightFences, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
@@ -607,9 +607,9 @@ function renderCell(cell: NotebookCell, language: string): string {
     case "markdown": {
       const source = joined(cell.source);
       if (source === "") return "";
-      // Raw HTML is escaped by the parser, so a Markdown cell cannot inject the
-      // markup a code output is allowed to carry.
-      const html = Bun.markdown.html(source, { noHtmlBlocks: true, noHtmlSpans: true });
+      // A cell is parsed like a document: raw HTML renders, disallowed tags are
+      // escaped by tagfilter, and sanitizeHtml strips active content afterwards.
+      const html = Bun.markdown.html(source, MARKDOWN_OPTIONS);
       // A fence in a cell is the same fence as in a document: the allowlist
       // first, then the server-side highlight the Markdown page uses.
       return '<div class="cell cell-markdown">' + highlightFences(sanitizeHtml(html)) + "</div>";

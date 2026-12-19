@@ -151,10 +151,10 @@ describe("markdownPage", () => {
   const page = (source: string, name = "doc.md", nonce = "abc123") =>
     markdownPage({ source, name, nonce });
 
-  test("the title is the first ATX heading, escaped", () => {
+  test("the title is the first ATX heading, escaped while inline HTML renders", () => {
     const html = page("# Hello <world>\n\n## Second\n");
     expect(html).toContain("<title>Hello &lt;world&gt;</title>");
-    expect(html).toContain("<h1>Hello &lt;world&gt;</h1>");
+    expect(html).toContain("<h1>Hello <world></h1>");
   });
 
   test("without a heading the title is the file name", () => {
@@ -169,11 +169,12 @@ describe("markdownPage", () => {
     expect(html).toContain('<pre><code class="language-js">');
   });
 
-  test("raw html in the source stays text", () => {
-    const html = page("<script>alert(1)</script>\n\n<b>bold</b>\n");
+  test("raw html renders after tagfilter and the sanitizer", () => {
+    const html = page('<script>alert(1)</script>\n\n<b onclick="x()">bold</b>\n');
     expect(html).not.toContain("<script>alert(1)</script>");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
+    expect(html).not.toContain("onclick");
+    expect(html).toContain("&lt;script>alert(1)&lt;/script>");
+    expect(html).toContain("<b>bold</b>");
   });
 
   test("javascript: links are neutralised, ordinary links pass", () => {

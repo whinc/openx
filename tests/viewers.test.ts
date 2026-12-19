@@ -281,15 +281,16 @@ describe("notebookPage", () => {
     expect(html).toContain('<span class="token keyword">const</span>');
   });
 
-  test("a markdown cell's raw html is escaped and an unknown cell type is skipped", () => {
+  test("a markdown cell renders raw html through tagfilter and skips an unknown cell type", () => {
     const html = nbPage(
       notebook([
-        { cell_type: "markdown", source: "<script>alert(1)</script>\n" },
+        { cell_type: "markdown", source: "<script>alert(1)</script>\n\n<b>bold</b>\n" },
         { cell_type: "mystery", source: "x" },
       ]),
     );
     expect(html).not.toContain("<script>alert(1)");
-    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;script>alert(1)&lt;/script>");
+    expect(html).toContain("<b>bold</b>");
     expect(html).not.toContain("mystery");
   });
   test("a stream output keeps its text and stderr is marked", () => {

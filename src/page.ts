@@ -1397,9 +1397,15 @@ function splitFrontmatter(
 }
 
 /**
- * Renders a Markdown document server-side. Raw HTML blocks and spans are
- * escaped and every URL attribute passes the allowlist, because a .md file is
- * untrusted content that shares the daemon's origin and its token cookie.
+ * GFM parsing shared by every Markdown surface: raw HTML blocks and spans are
+ * parsed, bare URLs/www/emails become autolinks, and GFM's disallowed raw HTML
+ * tags are escaped to text. sanitizeHtml still runs after it, because a .md
+ * file is untrusted content that shares the daemon's origin and token cookie.
+ */
+export const MARKDOWN_OPTIONS = { autolinks: true, tagFilter: true };
+
+/**
+ * Renders a Markdown document server-side.
  */
 export interface DocumentView {
   /** The page title: the first heading, or the file name. */
@@ -1427,7 +1433,7 @@ export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput,
       ? `<pre><code class="language-${meta.language}">${highlight(meta.block, meta.language)}</code></pre>`
       : "") +
     highlightFences(
-      sanitizeHtml(Bun.markdown.html(raw, { noHtmlBlocks: true, noHtmlSpans: true })),
+      sanitizeHtml(Bun.markdown.html(raw, MARKDOWN_OPTIONS)),
     );
   // One inline slot carries both boots: the diagram pass first, then the
   // change stream.
@@ -1600,12 +1606,32 @@ export async function* markdownChunks(
 
     const render = (lines: string[]): string => {
       const html = highlightFences(
-        sanitizeHtml(Bun.markdown.html(lines.join("\n"), { noHtmlBlocks: true, noHtmlSpans: true })),
+        sanitizeHtml(Bun.markdown.html(lines.join("\n"), MARKDOWN_OPTIONS)),
       );
       return transform ? transform(html) : html;
     };
     let block: string[] = [];
     let blockSize = 0;
+    // A blank line does not end a list, blockquote or indented code block: hold
+    // it until the next real line says whether the container continues, so a
+    // loose list or a multi-paragraph item is parsed as one block.
+    let pendingBlank: string[] = [];
+    let container: "quote" | "list" | "indent" | null = null;
+    const blockContainer = (line: string): typeof container => {
+      if (/^ {0,3}>/.test(line)) return "quote";
+      if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line)) return "list";
+      if (/^(?: {4}|\t)/.test(line)) return "indent";
+      return null;
+    };
+    const continuesContainer = (kind: NonNullable<typeof container>, line: string): boolean => {
+      if (kind === "quote") return /^ {0,3}>/.test(line);
+      if (kind === "list") {
+        return (
+          /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) || /^(?: {2,}|\t)/.test(line)
+        );
+      }
+      return /^(?: {4}|\t)/.test(line);
+    };
     // A block is flushed at 256 KiB even without a blank line, and an open fence
     // is closed and reopened so a huge paragraph or code block cannot sit in memory
     // until EOF.
@@ -1614,6 +1640,8 @@ export async function* markdownChunks(
       const html = render(block);
       block = [];
       blockSize = 0;
+      pendingBlank = [];
+      container = null;
       return html;
     };
     let fence: { char: string; length: number; opening: string } | null = null;
@@ -1646,19 +1674,34 @@ export async function* markdownChunks(
         }
         continue;
       }
+      if (line.trim() === "") {
+        if (block.length > 0 || pendingBlank.length > 0) pendingBlank.push(line);
+        continue;
+      }
+      if (pendingBlank.length > 0 && block.length > 0) {
+        const kept = container !== null && continuesContainer(container, line);
+        if (!kept) {
+          yield take();
+        } else {
+          for (const blank of pendingBlank) {
+            block.push(blank);
+            blockSize += blank.length + 1;
+          }
+          pendingBlank = [];
+        }
+      } else if (pendingBlank.length > 0) {
+        pendingBlank = [];
+      }
       if (fenceLine !== null) {
         fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
         block.push(line);
         blockSize += line.length + 1;
         continue;
       }
-      if (line.trim() === "") {
-        if (block.length > 0) yield take();
-        continue;
-      }
       if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
         yield take();
       }
+      if (block.length === 0) container = blockContainer(line);
       block.push(line);
       blockSize += line.length + 1;
       if (blockSize >= BLOCK_LIMIT) yield take();

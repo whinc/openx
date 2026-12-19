@@ -203,6 +203,15 @@ describe("markdownChunks", () => {
     expect(html).toContain("<th>a</th>");
   });
 
+  test("a loose list and a multi-paragraph item stay one block", async () => {
+    const file = put("loose.md", "- one\n\n- two\n\n  second paragraph\n\nAfter the list.\n");
+    const html = await collect(markdownChunks(file));
+    expect(html.match(/<ul>/g)).toHaveLength(1);
+    expect(html).toContain("<li>\n<p>one</p>\n</li>");
+    expect(html).toContain("<p>second paragraph</p>");
+    expect(html).toContain("<p>After the list.</p>");
+  });
+
   test("an unclosed frontmatter marker leaves the heading as the title", async () => {
     const file = put("unclosed.md", "---\n# Heading\n");
     expect(await markdownTitle(file, "unclosed.md")).toBe("Heading");
