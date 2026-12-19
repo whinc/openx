@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, generatedPage, landingPage, markdownPage, pageCsp, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, generatedPage, landingPage, markdownPage, pageCsp, releasedPage, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { SESSION_MENU_SCRIPT, sessionMenuHtml } from "../src/ui/sessions.tsx";
 import { browserTree, directoryView } from "../src/ui/browser.tsx";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
 
@@ -439,6 +440,22 @@ describe("a directory index", () => {
   });
 });
 
+describe("SessionMenu", () => {
+  const items = [
+    { id: "abcd1234", kind: "file" as const, name: "a.md", path: "~/a.md", href: "/abcd1234/a.md", current: true, missing: false, released: false },
+    { id: "efgh5678", kind: "dir" as const, name: "docs", path: "~/docs", href: "/efgh5678/", current: false, missing: false, released: true },
+  ];
+
+  test("active rows offer release, released rows offer restore and the top button closes released sessions", () => {
+    const html = sessionMenuHtml(items);
+    expect(html).toContain('data-session-release="abcd1234"');
+    expect(html).toContain('data-session-restore="efgh5678"');
+    expect(html).toContain("Close all released sessions (1)");
+    expect(html).toContain("Released");
+    expect(() => new Function(SESSION_MENU_SCRIPT)).not.toThrow();
+  });
+});
+
 describe("landingPage", () => {
   test("a visitor who lands on the daemon gets the install line, a usage line and the repository", () => {
     const html = landingPage({ kind: "home", nonce: "n1" });
@@ -456,6 +473,17 @@ describe("landingPage", () => {
     expect(banner).toBeGreaterThan(-1);
     expect(banner).toBeLessThan(html.indexOf("<h1>"));
     expect(banner).toBeLessThan(html.indexOf("<h2>Install</h2>"));
+  });
+
+  test("releasedPage shows the notice, the path and one restore button whose script parses", () => {
+    const html = releasedPage({ id: "abcd1234", name: "notes.md", path: "~/notes.md", nonce: "n1" });
+    expect(html).toContain("Session released");
+    expect(html).toContain("<code>~/notes.md</code>");
+    expect(html).toContain('data-released-restore="abcd1234"');
+    expect(html).toContain('data-released-error');
+    const script = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1];
+    expect(script).toBeDefined();
+    expect(() => new Function(script!)).not.toThrow();
   });
 
   test("each reason says something different, and only the miss echoes a path", () => {

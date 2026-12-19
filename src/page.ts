@@ -334,6 +334,21 @@ p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MON
 .notice .notice-title { margin: 0 0 4px; font-weight: 600; font-size: 15px; }
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: var(--notice-code); word-break: break-all; }
+/* released session landing page */
+.released-card { max-width: 560px; margin: 48px auto; padding: 28px 24px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); }
+.released-kicker { margin: 0 0 4px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
+.released-card h1 { margin: 0 0 10px; font-size: 22px; line-height: 1.3; }
+.released-detail { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.released-path { margin: 0 0 18px; word-break: break-all; }
+.released-path code { padding: 2px 6px; border-radius: 6px; background: var(--code-bg); font: 12px/1.5 ${PAGE_MONO}; }
+button.released-restore { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px;
+  border: 1px solid var(--btn-primary-bg); border-radius: 6px; background: var(--btn-primary-bg);
+  color: var(--btn-primary-text); font: 500 14px/21px ${PAGE_FONT}; cursor: pointer; }
+button.released-restore:hover:not(:disabled) { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover); }
+button.released-restore:disabled { opacity: .65; cursor: default; }
+button.released-restore:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.released-error { margin: 12px 0 0; color: var(--error-text); font-size: 13px; line-height: 1.5; }
 /* unified browser page: one tree drawer, one content column */
 body.browser { min-height: 100dvh; --bar-h: 48px; }
 body.browser main { padding: calc(var(--bar-h) + 16px) 24px 64px; }
@@ -788,6 +803,13 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
   flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-sheet); }
 .sessions-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px 10px 16px; }
 .sessions-head > div { flex: 1; min-width: 0; }
+.sessions-toolbar { padding: 0 12px 10px 16px; }
+.sessions-close-released { width: 100%; min-height: 28px; padding: 4px 10px; border: 1px solid var(--btn-border); border-radius: 6px;
+  background: var(--btn-bg); color: var(--text); font: 500 12px/1.4 ${PAGE_FONT}; cursor: pointer; }
+.sessions-close-released:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--line-strong); }
+.sessions-close-released:disabled { opacity: .5; cursor: default; }
+.sessions-close-released:focus-visible, .session-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sessions-error { margin: 0 16px 10px; color: var(--error-text); font: 12px/1.5 ${PAGE_FONT}; }
 .sessions-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
 .sessions-title { font: 600 14px/1.35 ${PAGE_FONT}; }
 .sessions-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
@@ -797,6 +819,12 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
 .sessions-close svg { width: 14px; height: 14px; }
 .sessions-body { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 10px; }
 .sessions-list { list-style: none; margin: 0; padding: 0; }
+.session-row { display: flex; align-items: center; gap: 4px; }
+.session-row .session-link { flex: 1; min-width: 0; }
+.session-action { flex: none; min-height: 28px; padding: 2px 8px; border: 1px solid var(--btn-border); border-radius: 6px;
+  background: var(--btn-bg); color: var(--text); font: 500 12px/1.4 ${PAGE_FONT}; cursor: pointer; }
+.session-action:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--line-strong); }
+.session-action:disabled { opacity: .5; cursor: default; }
 .session-link { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--text);
   text-decoration: none; }
 .session-link:hover { background: var(--hover); }
@@ -809,12 +837,15 @@ details.sessions-drawer > summary::-webkit-details-marker { display: none; }
 .session-badge { flex: none; align-self: center; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px;
   color: var(--muted); font: 10.5px/1.5 ${PAGE_FONT}; }
 .session-link[aria-current="page"] .session-badge { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }
+.session-row.released .session-name { color: var(--muted); }
+.session-row.released .session-badge { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); color: var(--accent); }
 .sessions-foot { margin: 8px 6px 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted);
   font: 11.5px/1.5 ${PAGE_FONT}; }
 @media (pointer: coarse), (max-width: 900px) {
   .sessions-trigger { width: 44px; height: 44px; }
   .sessions-close { width: 44px; height: 44px; }
   .session-link { padding: 9px 8px; }
+  .session-action, .sessions-close-released { min-height: 44px; }
 }
 `;
 
@@ -1102,6 +1133,13 @@ __OWN_CHECK__
         if (done) return;
         done = true;
         clearTimeout(timer);
+        // A released session stops quietly: the page keeps its old content
+        // until the reader refreshes or navigates.
+        if (response.status === 410) {
+          finished = true;
+          closeStream();
+          return;
+        }
         var text = verdict(response);
         if (text === "") connect();
         else show(text, false);
@@ -1127,6 +1165,11 @@ __OWN_CHECK__
       credentials: "same-origin",
     })
       .then(function (response) {
+        if (response.status === 410) {
+          finished = true;
+          closeStream();
+          return null;
+        }
         var text = verdict(response);
         if (text !== "") {
           show(text, false);
@@ -1886,3 +1929,81 @@ export function landingPage({ kind, nonce, path, theme }: LandingPageInput): str
   ].join("");
   return generatedPage({ title: "openx", body, nonce, theme });
 }
+
+export interface ReleasedPageInput {
+  id: string;
+  name: string;
+  /** The entry's registered path as shown to the reader. */
+  path: string;
+  nonce?: string;
+  theme?: Theme;
+  /** Server-rendered open-sessions menu. */
+  sessions?: string;
+}
+
+/** The page a released entry answers a navigation with: a notice and one restore button. */
+export function releasedPage({ id, name, path, nonce, theme, sessions }: ReleasedPageInput): string {
+  const body = [
+    '<section class="released-card">',
+    '<p class="released-kicker">openx</p>',
+    `<h1>${escapeHtml(t("released.title"))}</h1>`,
+    `<p class="released-detail">${escapeHtml(t("released.detail"))}</p>`,
+    `<p class="released-path"><code>${escapeHtml(path)}</code></p>`,
+    '<div class="released-actions">',
+    `<button type="button" class="released-restore" data-released-restore="${escapeHtml(id)}" data-restoring="${escapeHtml(t("released.restoring"))}" data-failed="${escapeHtml(t("released.failed"))}"><span data-restore-label>${escapeHtml(t("released.restore"))}</span></button>`,
+    "</div>",
+    '<p class="released-error" role="alert" data-released-error hidden></p>',
+    "</section>",
+  ].join("");
+  return generatedPage({
+    title: name ? `${name} · ${t("released.title")}` : t("released.title"),
+    body,
+    nonce,
+    script: RELEASED_RESTORE_SCRIPT,
+    theme,
+    sessions,
+  });
+}
+
+const RELEASED_RESTORE_SCRIPT = `(function () {
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var button = target.closest("[data-released-restore]");
+    if (!button || button.disabled) return;
+    event.preventDefault();
+    var label = button.querySelector("[data-restore-label]") || button;
+    var original = label.textContent;
+    var id = button.getAttribute("data-released-restore");
+    var error = document.querySelector("[data-released-error]");
+    if (error) {
+      error.hidden = true;
+      error.textContent = "";
+    }
+    label.textContent = button.getAttribute("data-restoring") || original;
+    button.disabled = true;
+    fetch("/__sessions/" + encodeURIComponent(id || "") + "/restore", {
+      method: "POST",
+      credentials: "same-origin",
+    })
+      .then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (!response.ok || !data.ok) {
+            throw new Error(data.message || button.getAttribute("data-failed") || "");
+          }
+          return data;
+        });
+      })
+      .then(function () {
+        location.reload();
+      })
+      .catch(function (failure) {
+        button.disabled = false;
+        label.textContent = original;
+        if (error) {
+          error.textContent = (failure && failure.message) || button.getAttribute("data-failed") || "";
+          error.hidden = false;
+        }
+      });
+  });
+})();`;

@@ -156,6 +156,25 @@ describe("status entry lines", () => {
   test("a missing path flips only the flag", () => {
     expect(formatEntryLine({ ...entry, missing: true }).split("\t")[4]).toBe("1");
   });
+
+  test("a released entry prints released in the watcher column, keeping seven columns", () => {
+    const line = formatEntryLine({ ...entry, released: true });
+    const columns = line.split("\t");
+    expect(columns).toHaveLength(7);
+    expect(columns[3]).toBe("released");
+    const pretty = formatEntryLines([{ ...entry, released: true }], { pretty: true, width: 100 });
+    expect(pretty[1]).toContain("○");
+    expect(pretty[1]).toContain("released");
+  });
+
+  test("a released entry whose path vanished keeps the missing marker", () => {
+    const pretty = formatEntryLines([{ ...entry, released: true, missing: true }], {
+      pretty: true,
+      width: 100,
+    });
+    expect(pretty[1]).toContain("!");
+    expect(pretty[1]).toContain("released");
+  });
 });
 
 describe("pretty entry lines", () => {

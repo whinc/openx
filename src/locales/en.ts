@@ -270,6 +270,18 @@ export const en = {
   "sessions.close": "Close sessions",
   "sessions.current": "Current",
   "sessions.missing": "Unavailable",
+  "sessions.released": "Released",
+  "sessions.release": "Release",
+  "sessions.restore": "Restore",
+  "sessions.closeReleased": "Close all released sessions ({{count}})",
+  "sessions.closeReleasedConfirm": "Permanently close all {{count}} released sessions? Their links can no longer be restored.",
+  "sessions.actionFailed": "The action failed. Try again.",
+  "released.title": "Session released",
+  "released.detail": "This session was released after idling to free resources. Restore it to open the original address again.",
+  "released.restore": "Restore session",
+  "released.restoring": "Restoring…",
+  "released.missing": "The path no longer exists or cannot be accessed, so the session cannot be restored.",
+  "released.failed": "Could not restore the session. Try again.",
   "sessions.foot": "Links opened with openx on this machine.",
 } as const;
 

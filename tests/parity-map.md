@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **60 carried, 13 reworded, 20 retired** — 93 in total.
+Accounting: **59 carried, 14 reworded, 20 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (60)
+## Carried unchanged (59)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -80,10 +80,9 @@ it.
 | `headerless js keeps type` | `headerless js keeps type` | no `Sec-Fetch-Dest`, `Accept: */*` |
 | `html accept is a navigation` | `html accept is a navigation` | no `Sec-Fetch-Dest`, `Accept: text/html` |
 | `new link works` | `the restarted daemon serves` | after `stop` and a restart |
-| `idle exit` | `idle exit` |  |
 | `opens http url` | `the opener receives the printed URL` | the fake opener records its argv |
 
-## Reworded (13)
+## Reworded (14)
 
 The behaviour survives; the wording of what is asserted no longer does.
 
@@ -99,6 +98,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `root listing 200` | `/d/<id>/?token=` returns the entry's root index | `the root index is html` | the root is now an entry, not the origin |
 | `watched server starts` | a daemon started on an explicit port serves its root | `cold start exits 0`, `the same text URL serves the raw bytes without a navigation` | there is no watched pid any more; the start budget replaced it |
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
+| `idle exit` | the idle window releases the session while the daemon, its token and a restorable link stay | `idle release`, `an idle release keeps the daemon alive`, `the idle link stays on the release page` | links outlive the idle window; a released session parks on a release page with restore instead of revoking every URL |
 
 | `md raw html escaped` | allowed raw HTML renders while GFM-disallowed tags are escaped and active content is sanitized | `disallowed raw html is escaped`, `allowed raw html renders`, `raw html does not execute` | GFM renders raw HTML; the page shares the daemon origin and token cookie, so tagfilter and sanitizeHtml keep scripts and handlers from executing |
 | `binary downloads` | a navigation shows the download page with an attachment link; `?download=1` returns the raw bytes as an attachment | `unknown binary shows the download page`, `the download page links the attachment`, `unknown binary downloads` | files with no preview get a landing page with icon, size and download button instead of an immediate download |
@@ -120,7 +120,7 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `site-absolute path resolves` | the registry has no origin-wide root to strip; the 404 is pinned by `foreign prefix still 404` |
 | `site-absolute css type` | same reason; there is no prefix to resolve |
 | `stripped prefix stays in root` | same reason; traversal is covered by `404 for $raw` |
-| `exits when watched pid dies` | lifetime is idle-based now — see `idle exit` |
+| `exits when watched pid dies` | lifetime is idle-based now — see `idle release` |
 | `no watch without yazi parent` | there is no watching relationship to opt out of |
 | `port increments by one` | a busy port is retried with backoff and then reported — see `a foreign port fails the start` |
 | `port holder starts` | the fake holder is harness set-up, not an assertion; the failure it drives is `a foreign port fails the start` |

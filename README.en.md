@@ -84,7 +84,7 @@ openx report.md            # render it, open the browser, print the URL
 openx docs/ chart.png      # one URL per path, in argument order; only the first opens
 openx --lan report.md      # print the LAN address a phone can open
 openx --no-open report.md  # print the URL only
-openx --idle 0 report.md   # keep the daemon up for a long read
+openx --idle 0 report.md   # keep sessions from releasing for a long read
 openx --disable-write docs/ # register the path read-only even when write mode is on
 openx examples/            # the repository's samples, one file per supported type
 ```
@@ -116,7 +116,7 @@ write = false
 
 | Key | Description | Default |
 | --- | --- | --- |
-| `idle` | Seconds without activity before the daemon exits and retires its links; `0` disables idle exit | `600` |
+| `idle` | Seconds without activity before a session releases its watchers and streams; the link stays on a release page with a restore button; `0` never releases | `600` |
 | `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
 | `language` | Page interface language: `en` English or `zh-CN` Simplified Chinese | `en` |
 | `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
@@ -125,8 +125,12 @@ write = false
 
 ## Worth knowing
 
-One background daemon serves every path on the fixed port 8087, and it exits after 10 idle
-minutes by default, which retires the links handed out so far; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to keep one alive.
+One background daemon serves every path on the fixed port 8087, and a session releases its
+watchers and event streams after 10 idle minutes by default while its link stays on a release
+page with a restore button; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to
+never release. The sessions switcher (top right of a page) lists every session with a release
+or restore action per row and a top button that permanently closes all released sessions;
+`openx close` still revokes directly.
 A link carries a token, so it can go to someone on the same network, not somewhere public.
 `openx ~/notes/x.md` is served through `~/notes`, so do not open a directory that holds keys.
 
