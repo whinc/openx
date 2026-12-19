@@ -96,10 +96,12 @@ describe("paneFor", () => {
     expect(pane("blob", "text/html").kind).toBe("frame");
   });
 
-  test("a type nothing can show says so instead of failing", () => {
-    const view = pane("blob", "application/zip");
-    expect(view.kind).toBe("note");
-    expect(view.content).toContain("no preview");
+  test("a type nothing can show gets the download pane", () => {
+    const view = pane("blob", "application/zip", undefined, "docs/blob.zip");
+    expect(view.kind).toBe("html");
+    expect(view.content).toContain(`href="docs/blob.zip?download=1"`);
+    expect(view.content).toContain("Download");
+    expect(view.content).toContain("FILE");
   });
 
   test("size never turns a previewable type away", async () => {

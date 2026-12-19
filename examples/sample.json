@@ -1,0 +1,6 @@
+{
+  "name": "openx",
+  "version": "0.7.0",
+  "features": ["markdown", "tables", "notebooks"],
+  "enabled": true
+}

@@ -48,7 +48,7 @@ import {
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath, treePath } from "./tree.ts";
 import { directoryPage, type Crumb, type PageNotice } from "./ui/directory.tsx";
-import { codePageStream, csvPageStream, notebookPageStream, svgPage } from "./viewers.ts";
+import { codePageStream, csvPageStream, downloadPage, notebookPageStream, svgPage } from "./viewers.ts";
 import { decide, isMarkdownPath, needsSample, type Decision } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
 import {
@@ -488,14 +488,18 @@ function serveResource(
   if (isMarkdownPath(file)) return serveMarkdown(req, headers, entry, file, name, theme);
 
   const reported = Bun.file(file).type || "";
-  const decision: Decision = navigation
-    ? decide({
-        type: reported,
-        navigation: true,
-        path: file,
-        sample: needsSample(reported) ? readSample(file) : undefined,
-      })
-    : { inline: true, type: reported || "application/octet-stream" };
+  // `?download=1` is what the download page's button asks for: the file's own
+  // bytes as an attachment, even though the request is a navigation.
+  const wantsDownload = new URL(req.url).searchParams.has("download");
+  const decision: Decision =
+    navigation && !wantsDownload
+      ? decide({
+          type: reported,
+          navigation: true,
+          path: file,
+          sample: needsSample(reported) ? readSample(file) : undefined,
+        })
+      : { inline: !wantsDownload, type: reported || "application/octet-stream" };
 
   // A navigation may be handed to a page renderer. Anything else keeps the
   // file's own bytes and type, which is what `curl` and every subresource
@@ -510,6 +514,8 @@ function serveResource(
       return serveSvg(req, headers, entry, file, name, theme);
     case "notebook":
       return serveNotebook(req, headers, entry, file, name, theme);
+    case "download":
+      return serveDownload(req, headers, entry, file, name, stat.size, theme);
   }
 
   headers.set("Content-Type", decision.type);
@@ -1058,6 +1064,21 @@ function serveSvg(
 ): Response {
   const nonce = crypto.randomUUID();
   const html = svgPage({ name, nonce, id: entry.id, path: documentPath(entry, file), theme });
+  return serveGenerated(req, headers, { nonce, name }, html);
+}
+
+/** A file with no preview as its download landing page: icon, size, button. */
+function serveDownload(
+  req: Request,
+  headers: Headers,
+  entry: Entry,
+  file: string,
+  name: string,
+  size: number,
+  theme: Theme,
+): Response {
+  const nonce = crypto.randomUUID();
+  const html = downloadPage({ name, size, nonce, id: entry.id, path: documentPath(entry, file), theme });
   return serveGenerated(req, headers, { nonce, name }, html);
 }
 

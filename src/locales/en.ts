@@ -174,6 +174,7 @@ export const en = {
   "viewer.notebookUnreadable": "This notebook could not be read.",
   "viewer.notebookEmpty": "This notebook has no cells.",
   "viewer.svgNote": "SVG image · shown as an image, so any script inside the file does not run.",
+  "viewer.download": "Download",
   "viewer.outputSummary_one": "Output ({{count}} line)",
   "viewer.outputSummary_other": "Output ({{count}} lines)",
 

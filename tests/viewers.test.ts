@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codePage, csvPage, notebookPage, svgPage } from "../src/viewers.ts";
+import { codePage, csvPage, downloadPage, notebookPage, svgPage } from "../src/viewers.ts";
 
 function page(source: string, name = "app.ts", extra: { id?: string; path?: string } = {}): string {
   return codePage({ source, name, nonce: "n1", id: "abc12345", path: "src/app.ts", ...extra });
@@ -205,6 +205,37 @@ describe("svgPage", () => {
     const html = svg();
     expect(html).not.toContain("/__assets/");
     expect(html).not.toContain("<svg");
+  });
+});
+
+describe("downloadPage", () => {
+  test("shows the icon badge, readable size and an attachment link", () => {
+    const html = downloadPage({
+      name: "report.docx",
+      size: 2 * 1024,
+      nonce: "n1",
+      id: "abc12345",
+      path: "docs/report.docx",
+    });
+    expect(html).toContain("<title>report.docx</title>");
+    expect(html).toContain('<h1 class="path">report.docx</h1>');
+    expect(html).toContain('<span class="download-ext">DOCX</span>');
+    expect(html).toContain('<p class="download-size">2.0 KB</p>');
+    expect(html).toContain('<a class="download-button" href="report.docx?download=1">Download</a>');
+  });
+
+  test("a name without an extension gets the FILE badge", () => {
+    const html = downloadPage({ name: "blob", size: 3, nonce: "n1" });
+    expect(html).toContain('<span class="download-ext">FILE</span>');
+    expect(html).toContain("3 B");
+  });
+
+  test("escapes the name, and a page without an entry has no stream banner", () => {
+    const html = downloadPage({ name: "a<b>.zip", size: 10, nonce: "n1" });
+    expect(html).toContain("<title>a&lt;b&gt;.zip</title>");
+    expect(html).toContain('<h1 class="path">a&lt;b&gt;.zip</h1>');
+    expect(html).toContain("ZIP");
+    expect(html).not.toContain("__events");
   });
 });
 
@@ -467,7 +498,7 @@ describe("notebookPage", () => {
     );
     expect(html).not.toContain("plotly");
     expect(html).not.toContain("$$x$$");
-    expect(html).not.toContain("download");
+    expect(html).not.toContain("<a ");
     expect(html).not.toContain('class="output');
   });
   test("a long output folds behind a details element and a short one does not", () => {

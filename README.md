@@ -15,21 +15,41 @@ http://127.0.0.1:8087/f/7p4wq8ze/dashboard.html?token=…
 
 ## 支持的文件
 
-| 类型 | 格式 | 打开后 | 效果 |
-| --- | --- | --- | --- |
-| Markdown | `.md` `.markdown` | 渲染成页面：标题、表格、代码高亮（服务端完成）、mermaid 图 | [![Markdown 渲染页](examples/screenshots/markdown.png)](examples/screenshots/markdown.png) |
-| 目录 | 任意目录 | 左侧目录树、右侧所选文件：默认打开目录的 README，点文件夹名称进入该目录并打开它的 README，点文件夹图标或行其余位置就地展开，点文件换右侧内容，面包屑回到上层 | [![目录页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
-| 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用 | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
-| 图片 | `.png` `.jpg` `.gif` `.webp` `.avif` | 就地显示，浏览器自己的图片视图 | [![图片](examples/screenshots/image.png)](examples/screenshots/image.png) |
-| 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 | [![SVG 包装页](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
-| PDF | `.pdf` | 浏览器内置阅读器，可翻页与缩放 | [![PDF 阅读](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
-| 音视频 | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | 播放器直接播放，可拖动进度 | [![视频播放](examples/screenshots/media.png)](examples/screenshots/media.png) |
-| 表格 | `.csv` `.tsv` | 首行作表头，表头吸顶；引号、引号内换行按原样；大表流式完整显示 | [![CSV 表格](examples/screenshots/table.png)](examples/screenshots/table.png) |
-| Notebook | `.ipynb` | 按单元格顺序显示 Markdown、代码与已保存的输出：图片内联、错误标红、长输出折叠 | [![Notebook 页](examples/screenshots/notebook.png)](examples/screenshots/notebook.png) |
-| 代码与文本 | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`、`LICENSE` 等无扩展名文件 | 带行号与语法高亮；diff 有增删配色；不认识的扩展名按纯文本显示，不会被下载 | [![代码页](examples/screenshots/code.png)](examples/screenshots/code.png) |
-| 其他 | zip、二进制、Office 文档 | 下载 | — |
+| 类型 | 格式 | 打开后 | 示例 | 效果 |
+| --- | --- | --- | --- | --- |
+| Markdown | `.md` | 渲染成页面：标题、表格、代码高亮（服务端完成）、mermaid 图 | [gfm.md](examples/gfm.md) | [![Markdown 渲染页](examples/screenshots/md.png)](examples/screenshots/md.png) |
+|  | `.markdown` |  | [sample.markdown](examples/sample.markdown) | [![Markdown（.markdown）渲染页](examples/screenshots/markdown-ext.png)](examples/screenshots/markdown-ext.png) |
+| 目录 | 任意目录 | 左侧目录树、右侧所选文件：默认打开目录的 README，点文件夹就地展开，点文件换右侧内容，面包屑回到上层 | [tree/](examples/tree/) | [![目录页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
+| 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用 | [report.html](examples/report.html) | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
+| 图片 | `.png` | 就地显示，浏览器自己的图片视图 | [chart.png](examples/chart.png) | [![图片（PNG）](examples/screenshots/png.png)](examples/screenshots/png.png) |
+|  | `.jpg` |  | [sample.jpg](examples/sample.jpg) | [![图片（JPEG）](examples/screenshots/jpg.png)](examples/screenshots/jpg.png) |
+|  | `.gif` |  | [sample.gif](examples/sample.gif) | [![图片（GIF）](examples/screenshots/gif.png)](examples/screenshots/gif.png) |
+|  | `.webp` |  | [sample.webp](examples/sample.webp) | [![图片（WebP）](examples/screenshots/webp.png)](examples/screenshots/webp.png) |
+|  | `.avif` |  | [sample.avif](examples/sample.avif) | [![图片（AVIF）](examples/screenshots/avif.png)](examples/screenshots/avif.png) |
+| 矢量图 | `.svg` | 包装页里按图片显示，文件里带的脚本不会执行 | [icon.svg](examples/icon.svg) | [![SVG 包装页](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
+| PDF | `.pdf` | 浏览器内置阅读器，可翻页与缩放 | [report.pdf](examples/report.pdf) | [![PDF 阅读](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
+| 音视频 | `.mp4` | 播放器直接播放，可拖动进度 | [clip.mp4](examples/clip.mp4) | [![视频播放（MP4）](examples/screenshots/mp4.png)](examples/screenshots/mp4.png) |
+|  | `.webm` |  | [sample.webm](examples/sample.webm) | [![视频播放（WebM）](examples/screenshots/webm.png)](examples/screenshots/webm.png) |
+|  | `.mov` |  | [sample.mov](examples/sample.mov) | [![视频播放（MOV）](examples/screenshots/mov.png)](examples/screenshots/mov.png) |
+|  | `.mp3` |  | [tone.mp3](examples/tone.mp3) | [![音频播放（MP3）](examples/screenshots/mp3.png)](examples/screenshots/mp3.png) |
+|  | `.wav` |  | [tone.wav](examples/tone.wav) | [![音频播放（WAV）](examples/screenshots/wav.png)](examples/screenshots/wav.png) |
+|  | `.m4a` |  | [sample.m4a](examples/sample.m4a) | [![音频播放（M4A）](examples/screenshots/m4a.png)](examples/screenshots/m4a.png) |
+| 表格 | `.csv` | 首行作表头，表头吸顶；引号、引号内换行按原样；大表流式完整显示 | [data.csv](examples/data.csv) | [![CSV 表格](examples/screenshots/csv.png)](examples/screenshots/csv.png) |
+|  | `.tsv` |  | [sample.tsv](examples/sample.tsv) | [![TSV 表格](examples/screenshots/tsv.png)](examples/screenshots/tsv.png) |
+| Notebook | `.ipynb` | 按单元格顺序显示 Markdown、代码与已保存的输出：图片内联、错误标红、长输出折叠 | [analysis.ipynb](examples/analysis.ipynb) | [![Notebook 页](examples/screenshots/ipynb.png)](examples/screenshots/ipynb.png) |
+| 代码与文本 | `.ts` | 带行号与语法高亮；diff 有增删配色；不认识的扩展名按纯文本显示，不会被下载 | [app.ts](examples/app.ts) | [![代码页（TypeScript）](examples/screenshots/ts.png)](examples/screenshots/ts.png) |
+|  | `.py` |  | [sample.py](examples/sample.py) | [![代码页（Python）](examples/screenshots/py.png)](examples/screenshots/py.png) |
+|  | `.json` |  | [sample.json](examples/sample.json) | [![代码页（JSON）](examples/screenshots/json.png)](examples/screenshots/json.png) |
+|  | `.yaml` |  | [sample.yaml](examples/sample.yaml) | [![代码页（YAML）](examples/screenshots/yaml.png)](examples/screenshots/yaml.png) |
+|  | `.toml` |  | [sample.toml](examples/sample.toml) | [![代码页（TOML）](examples/screenshots/toml.png)](examples/screenshots/toml.png) |
+|  | `.sql` |  | [sample.sql](examples/sample.sql) | [![代码页（SQL）](examples/screenshots/sql.png)](examples/screenshots/sql.png) |
+|  | `.sh` |  | [sample.sh](examples/sample.sh) | [![代码页（Shell）](examples/screenshots/sh.png)](examples/screenshots/sh.png) |
+|  | `LICENSE` |  | [LICENSE](examples/LICENSE) | [![纯文本页（无扩展名）](examples/screenshots/license.png)](examples/screenshots/license.png) |
+| 其他 | `.zip` | 下载页显示文件图标、大小与下载按钮，点下载取得原文件 | [archive.zip](examples/archive.zip) | [![下载页（ZIP）](examples/screenshots/zip.png)](examples/screenshots/zip.png) |
+|  | 二进制 |  | [sample.bin](examples/sample.bin) | [![下载页（二进制）](examples/screenshots/bin.png)](examples/screenshots/bin.png) |
+|  | Office 文档 |  | [sample.docx](examples/sample.docx) | [![下载页（Office 文档）](examples/screenshots/docx.png)](examples/screenshots/docx.png) |
 
-表格里的截图就是仓库自带的样例：`openx examples/` 打开整个目录，逐条点进去看即可，也可以把它们当作改完之后的回归参照。点图片可单独打开原图。
+表格里的示例链接与截图都来自 `examples/`：`openx examples/` 打开整个目录，点任意示例就能直接看效果，截图也是改完之后的回归参照，点图片可单独打开原图。Markdown 的完整语法夹具在 [`examples/gfm.md`](examples/gfm.md)（frontmatter 指向 GFM 规范）；每类扩展语法另用独立 `.md` 文件，并在本表登记一行。
 
 ## 安装
 

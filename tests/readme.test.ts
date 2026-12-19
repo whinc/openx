@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readmePath } from "../src/tree.ts";
@@ -69,6 +78,60 @@ describe("readmePath", () => {
       expect(readmePath(root)).toBe(expected("docs/README.md"));
     } finally {
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("README support tables", () => {
+  const repo = join(import.meta.dir, "..");
+
+  function tableRows(markdown: string, heading: string): string[][] {
+    const start = markdown.indexOf(heading);
+    expect(start).toBeGreaterThan(-1);
+    const table: string[][] = [];
+    let started = false;
+    for (const line of markdown.slice(start).split("\n").slice(1)) {
+      if (line.startsWith("|")) {
+        started = true;
+        table.push(
+          line
+            .split("|")
+            .slice(1, -1)
+            .map((cell) => cell.trim()),
+        );
+      } else if (started) {
+        break;
+      }
+    }
+    return table.slice(2);
+  }
+
+  const zh = tableRows(readFileSync(join(repo, "README.md"), "utf8"), "## 支持的文件");
+  const en = tableRows(readFileSync(join(repo, "README.en.md"), "utf8"), "## What it opens");
+
+  test("both languages list the same concrete formats", () => {
+    expect(zh).toHaveLength(31);
+    expect(en).toHaveLength(31);
+    const codeFormats = (rows: string[][]): string[] =>
+      rows.map((row) => row[1]!).filter((cell) => cell.startsWith("`"));
+    expect(codeFormats(zh)).toHaveLength(28);
+    expect(codeFormats(zh)).toEqual(codeFormats(en));
+  });
+
+  test("every example link and screenshot exists, and screenshots are 1200x800", () => {
+    for (const table of [zh, en]) {
+      for (const cells of table) {
+        expect(cells).toHaveLength(5);
+        const example = /\]\(([^)]+)\)/.exec(cells[3]!);
+        expect(example).not.toBeNull();
+        expect(existsSync(join(repo, example![1]!))).toBe(true);
+        const image = /\]\(([^)]+)\)/.exec(cells[4]!);
+        expect(image).not.toBeNull();
+        const path = image![1]!;
+        expect(cells[4]).toContain(`](${path})](${path})`);
+        const png = readFileSync(join(repo, path));
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 800]);
+      }
     }
   });
 });

@@ -174,6 +174,7 @@ export const zhCN: Messages = {
   "viewer.notebookUnreadable": "无法读取此笔记本。",
   "viewer.notebookEmpty": "此笔记本没有单元格。",
   "viewer.svgNote": "SVG 图像 · 以图像方式显示，因此文件中的脚本不会运行。",
+  "viewer.download": "下载",
   "viewer.outputSummary_one": "输出（{{count}} 行）",
   "viewer.outputSummary_other": "输出（{{count}} 行）",
 

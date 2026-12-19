@@ -10,7 +10,7 @@ at the commit this port was written against. It prints **93 labels**: 92 through
 `listing has $needle`, is a loop over four filenames, so the suite prints 96
 names for 93 labels.
 
-Accounting: **62 carried, 11 reworded, 20 retired** — 93 in total.
+Accounting: **60 carried, 13 reworded, 20 retired** — 93 in total.
 
 Every carried and reworded row names the `tests/e2e.sh` assertion that now holds
 it. A row that names two assertions is one behaviour split across two cases
@@ -18,7 +18,7 @@ it. A row that names two assertions is one behaviour split across two cases
 neighbouring assertion still pins the surviving part of the behaviour, they name
 it.
 
-## Carried unchanged (62)
+## Carried unchanged (60)
 
 | Baseline assertion | Held by `tests/e2e.sh` | Notes |
 | --- | --- | --- |
@@ -72,8 +72,6 @@ it.
 | `txt body raw` | `the same text URL serves the raw bytes without a navigation` | the bytes are the non-navigation answer now; a navigation gets the page |
 | `unknown ext text sniffed` | `unknown ext text rendered` | `.zzz` has no MIME entry, so the 8 KiB sample decides; the page escapes it |
 | `binary sniff falls back` | `unknown binary is octet-stream` |  |
-| `binary downloads` | `unknown binary downloads` |  |
-| `zip downloads` | `zip downloads` |  |
 | `non-ascii href encoded` | `non-ascii href encoded` | the pane's href for the chosen file, not only the response header |
 | `non-ascii filename header` | `a non-ascii name is percent-encoded in filename*` |  |
 | `css top-level is text` | `css top-level is a text page` | a navigation on a stylesheet gets the text viewer |
@@ -85,7 +83,7 @@ it.
 | `idle exit` | `idle exit` |  |
 | `opens http url` | `the opener receives the printed URL` | the fake opener records its argv |
 
-## Reworded (11)
+## Reworded (13)
 
 The behaviour survives; the wording of what is asserted no longer does.
 
@@ -103,6 +101,8 @@ The behaviour survives; the wording of what is asserted no longer does.
 | `crash exits without hang` | a runtime directory that fails the ownership check makes start-up exit 1 inside the budget | `crash exits without hang`, `the ownership failure names the path` | the failure moved from a crashing helper to a rejected runtime directory |
 
 | `md raw html escaped` | allowed raw HTML renders while GFM-disallowed tags are escaped and active content is sanitized | `disallowed raw html is escaped`, `allowed raw html renders`, `raw html does not execute` | GFM renders raw HTML; the page shares the daemon origin and token cookie, so tagfilter and sanitizeHtml keep scripts and handlers from executing |
+| `binary downloads` | a navigation shows the download page with an attachment link; `?download=1` returns the raw bytes as an attachment | `unknown binary shows the download page`, `the download page links the attachment`, `unknown binary downloads` | files with no preview get a landing page with icon, size and download button instead of an immediate download |
+| `zip downloads` | a navigation shows the download page; `?download=1` returns the attachment | `zip shows the download page`, `zip downloads` | same landing-page behaviour for archives |
 
 ## Retired (20)
 

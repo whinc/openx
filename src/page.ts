@@ -12,6 +12,13 @@ import { textChunks, textLines } from "./stream.ts";
 
 export { escapeHtml } from "./html.ts";
 
+/** A byte count in the reader's words: "512 B", "2.6 KB", "1.0 MB". */
+export function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /**
  * The policy of a served HTML file. A single-file report or dashboard often
  * pulls its charting library from a CDN while it loads, so https: is an
@@ -302,8 +309,8 @@ tr:nth-child(2n) { background: var(--surface); }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--line); }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
-section.pane > div:not(.table) > table { display: block; width: fit-content; max-width: 100%;
-  margin-inline: 0; overflow-x: auto; }
+main > table, section.pane > div:not(.table) > table { display: block; width: fit-content;
+  max-width: 100%; margin-inline: 0; overflow-x: auto; }
 hr { height: 4px; padding: 0; margin: 24px 0; background: var(--line); border: 0; }
 /* Prism class names, GitHub light tokens and their dark counterparts */
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--token-comment); }
@@ -742,6 +749,7 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
   section.pane header.pane-head button.edit { padding: 0 12px; }
   section.pane header.pane-head .pane-tools a { padding: 0 6px; }
   section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
+  a.download-button { min-height: 44px; }
   section.pane header.pane-head .help-inline { padding: 0 12px; }
   nav.crumbs .fold, nav.crumbs .help { padding: 0 12px; }
   aside.tree .tree-handle { padding: 0 12px; }
@@ -807,6 +815,23 @@ figure.svg { display: flex; align-items: center; justify-content: center; margin
   border-radius: 6px; }
 figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
 p.svg-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+/* download landing page: a file with no preview shows its icon, size and one way out */
+figure.download { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0;
+  padding: 48px 24px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; text-align: center; }
+span.download-icon { position: relative; display: block; width: 72px; height: 90px; color: var(--line-strong); }
+span.download-icon svg { display: block; width: 100%; height: 100%; }
+span.download-ext { position: absolute; left: 6px; right: 6px; bottom: 14px; padding: 1px 0;
+  background: var(--accent); color: #fff; border-radius: 3px; text-align: center;
+  font: 600 10px/1.5 ${PAGE_MONO}; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+p.download-size { margin: 0; color: var(--muted); font: 13px/1.5 ${PAGE_MONO}; }
+a.download-button { display: inline-flex; align-items: center; justify-content: center;
+  min-height: 32px; padding: 4px 16px; border: 1px solid var(--btn-primary-bg); border-radius: 6px;
+  background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600;
+  text-decoration: none; }
+a.download-button:hover { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover);
+  text-decoration: none; }
 /* notebook: one block per cell, its outputs framed so a long one stays bounded.
    The cell classes are prefixed so they cannot collide with the code viewer. */
 div.cell { margin: 0 0 20px; }

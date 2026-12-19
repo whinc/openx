@@ -258,12 +258,25 @@ esac
 
 bin_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" data.bin 2>/dev/null | head -n 1)
 bin_path=${bin_url%%\?*}
-got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path")
+got=$(req -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" "$bin_path")
 case $got in
   "200 application/octet-stream"*) pass "unknown binary is octet-stream" ;;
   *) bad "unknown binary is octet-stream" "$got" ;;
 esac
-disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
+got=$(req -o "$tmp/bin-page.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path")
+case $got in
+  "200 text/html"*) pass "unknown binary shows the download page" ;;
+  *) bad "unknown binary shows the download page" "$got" ;;
+esac
+grep -q 'class="download-button" href="data.bin?download=1"' "$tmp/bin-page.html" \
+  && pass "the download page links the attachment" || bad "the download page links the attachment"
+got=$(req -o "$tmp/bin-download.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path?download=1")
+case $got in
+  "200 application/octet-stream"*) pass "unknown binary downloads with the query" ;;
+  *) bad "unknown binary downloads with the query" "$got" ;;
+esac
+cmp -s "$tmp/bin-download.out" "$tmp/work/data.bin" && pass "the download returns the raw bytes" || bad "the download returns the raw bytes"
+disp=$(req -o /dev/null -D - -b "$jar" -H 'Sec-Fetch-Dest: document' "$bin_path?download=1" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Dd]isposition: //p')
 case $disp in
   attachment*) pass "unknown binary downloads" ;;
   *) bad "unknown binary downloads" "$disp" ;;
@@ -1075,10 +1088,10 @@ printf 'unknown\n' >"$tmp/work/thing.xyz"
 for name in '数据 集.bin' thing.xyz; do
   u=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" "$name" 2>/dev/null | head -n 1)
   p=$(printf '%s' "$u" | cut -d'?' -f1)
-  req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$p"
+  req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$p?download=1"
   grep -qi '^content-disposition: attachment;' "$tmp/disp.headers" && pass "$name downloads" || bad "$name downloads" "$(hget content-disposition <"$tmp/disp.headers")"
 done
-req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" '数据 集.bin' 2>/dev/null | head -n 1 | cut -d'?' -f1)"
+req -b "$jar" -H 'Sec-Fetch-Dest: document' -o /dev/null -D "$tmp/disp.headers" "$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" '数据 集.bin' 2>/dev/null | head -n 1 | cut -d'?' -f1)?download=1"
 disp=$(hget content-disposition <"$tmp/disp.headers")
 case $disp in
   *"filename*=UTF-8''%E6%95%B0%E6%8D%AE%20%E9%9B%86.bin"*) pass 'a non-ascii name is percent-encoded in filename*' ;;
@@ -2319,7 +2332,11 @@ else
 fi
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
   && pass "mp4 content-type" || bad "mp4 content-type"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" | grep -qi '^content-disposition: attachment' \
+req -D - -o "$tmp/p-zip.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" \
+  | grep -qi '^content-type: text/html' \
+  && grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip.html" \
+  && pass "zip shows the download page" || bad "zip shows the download page"
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip?download=1" | grep -qi '^content-disposition: attachment' \
   && pass "zip downloads" || bad "zip downloads"
 # text sniffing: a navigation lands on the text viewer, and the same URL
 # without one keeps the octet-stream the file reports

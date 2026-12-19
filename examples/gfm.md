@@ -210,6 +210,14 @@ link.
 
 The extension escapes disallowed tags such as <script>alert(1)</script>, <iframe src="https://example.com"></iframe>, <style>body {}</style>, <title>t</title>, <textarea>x</textarea>, <xmp>x</xmp>, <noembed>x</noembed>, <noframes>x</noframes>, and <plaintext> into visible text instead of markup.
 
+## Regression fixtures
+
+The onerror= handler and the onclick= attribute must stay readable.
+
+```mermaid
+graph TD; A[openx file]-->B[URL]; B-->C[browser page];
+```
+
 ## Deviations
 
 openx follows GFM except for the sanitization applied to every generated page

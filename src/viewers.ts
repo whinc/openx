@@ -7,7 +7,7 @@ import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import type { Theme } from "./config.ts";
 import { t } from "./i18n.ts";
-import { generatedPage, generatedPageParts, renderMarkdown, sanitizeHtml, streamScript } from "./page.ts";
+import { formatBytes, generatedPage, generatedPageParts, renderMarkdown, sanitizeHtml, streamScript } from "./page.ts";
 import { codeLanguage } from "./render-policy.ts";
 import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
@@ -499,6 +499,65 @@ export function svgView(reference: string, name: string): { html: string } {
  */
 function lastSegment(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+export interface DownloadViewInput {
+  /** The file name: the source of the icon's extension badge. */
+  name: string;
+  /** The file size in bytes. */
+  size: number;
+  /** The download URL, relative to the page and already percent-encoded. */
+  href: string;
+}
+
+/** The upper-case extension shown on the icon; a name with none says FILE. */
+function badgeFor(name: string): string {
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : "";
+  return escapeHtml((extension || "FILE").toUpperCase());
+}
+
+/**
+ * A file with no preview: its icon, size and the one link that downloads it.
+ * The landing page adds the file name; the directory pane already shows it in
+ * the header, so the markup itself stays the same in both places.
+ */
+export function downloadView({ name, size, href }: DownloadViewInput): string {
+  return (
+    '<figure class="download">' +
+    '<span class="download-icon" aria-hidden="true">' +
+    '<svg viewBox="0 0 48 60" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">' +
+    '<path d="M9 2h20l10 10v46H9z"/><path d="M29 2v10h10"/>' +
+    "</svg>" +
+    `<span class="download-ext">${badgeFor(name)}</span>` +
+    "</span>" +
+    `<p class="download-size">${escapeHtml(formatBytes(size))}</p>` +
+    `<a class="download-button" href="${escapeHtml(href)}">${escapeHtml(t("viewer.download"))}</a>` +
+    "</figure>"
+  );
+}
+
+export interface DownloadPageInput {
+  name: string;
+  size: number;
+  nonce: string;
+  /** The entry the document is served under; without it there is no stream. */
+  id?: string;
+  /** The document's path relative to the served root, percent-encoded. */
+  path?: string;
+  /** The configured page theme; auto follows the system. */
+  theme?: Theme;
+}
+
+/**
+ * A non-renderable file's landing page. The download link keeps the document's
+ * own URL and adds `?download=1`, which turns the response into an attachment.
+ */
+export function downloadPage({ name, size, nonce, id, path, theme }: DownloadPageInput): string {
+  const href = lastSegment(path === undefined || path === "" ? encodePath(name) : path) + "?download=1";
+  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + downloadView({ name, size, href });
+  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
+  return generatedPage({ title: name, body, nonce, script, theme });
 }
 
 export interface NotebookPageInput {

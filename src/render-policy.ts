@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code" | "csv" | "svg" | "notebook";
+export type Renderer = "code" | "csv" | "svg" | "notebook" | "download";
 
 export interface Decision {
   inline: boolean;
@@ -194,7 +194,11 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
   if (!bare || bare === OCTET) {
     return isTextSample(sample ?? new Uint8Array())
       ? textDecision(navigation, path)
-      : { inline: false, type: OCTET };
+      : navigation
+        ? { inline: false, type: OCTET, renderer: "download" }
+        : { inline: false, type: OCTET };
   }
-  return { inline: false, type };
+  return navigation
+    ? { inline: false, type, renderer: "download" }
+    : { inline: false, type };
 }

@@ -4,11 +4,12 @@
 
 import { basename } from "node:path";
 import { t } from "./i18n.ts";
-import { markdownBoot, markdownChunks } from "./page.ts";
+import { formatBytes, markdownBoot, markdownChunks } from "./page.ts";
 import { codeLanguage, decide, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
 import { PANE_STREAM_MARKER } from "./stream.ts";
-import { codeViewStream, csvViewStream, notebookViewStream, svgView } from "./viewers.ts";
+import { codeViewStream, csvViewStream, downloadView, notebookViewStream, svgView } from "./viewers.ts";
 
+export { formatBytes };
 export { PANE_STREAM_MARKER } from "./stream.ts";
 
 /** A server-rendered pane whose body is streamed from the file at response time. */
@@ -64,12 +65,6 @@ const TYPE_NAMES: Record<string, string> = {
   makefile: "Makefile",
 };
 
-export function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /**
  * "Markdown · 2.6 KB": what the file is in the reader's words, and how much of
  * it there is. A code file is named by its language, a picture by its format.
@@ -121,7 +116,7 @@ function relativeTo(html: string, url: string): string {
 /**
  * One file as the pane sees it. The decision is the daemon's navigation policy,
  * so a file shows the same way whether it is opened alone or beside the tree;
- * a type with no renderer gets a sentence and the link to itself.
+ * a type with no renderer gets the download page.
  */
 export function paneFor({ file, path, url, type, size, sample }: PaneInput): PaneView {
   const name = basename(file);
@@ -150,6 +145,14 @@ export function paneFor({ file, path, url, type, size, sample }: PaneInput): Pan
     case "svg":
       // The svg is referenced as an image, exactly as its own page does it.
       return { ...head, kind: "html", content: svgView(url, name).html };
+    case "download":
+      // The pane's own URL is the directory page, so the link names the file
+      // relative to it and adds the attachment query.
+      return {
+        ...head,
+        kind: "html",
+        content: downloadView({ name, size, href: url + "?download=1" }),
+      };
   }
   const bare = normalizeType(decision.type || type);
   if (bare.startsWith("image/")) return { ...head, kind: "image", content: url };

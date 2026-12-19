@@ -19,21 +19,41 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 
 ## What it opens
 
-| Kind | Formats | What you get | Looks like |
-| --- | --- | --- | --- |
-| Markdown | `.md` `.markdown` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [![A rendered Markdown page](examples/screenshots/markdown.png)](examples/screenshots/markdown.png) |
-| Directory | any directory | a tree on the left, the chosen file on the right; opens the directory's README by default: a folder's name opens that folder's own page (its README), its icon or the rest of the row expands it in place, files swap the pane, a breadcrumb walks back up | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
-| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
-| Image | `.png` `.jpg` `.gif` `.webp` `.avif` | Shown in place by the browser's own image view | [![An image](examples/screenshots/image.png)](examples/screenshots/image.png) |
-| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [![An SVG wrapper page](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
-| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | [![A PDF page](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
-| Audio, video | `.mp4` `.webm` `.mov` `.mp3` `.wav` `.m4a` | Played in place, seekable | [![A video player](examples/screenshots/media.png)](examples/screenshots/media.png) |
-| Table | `.csv` `.tsv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; large tables stream in full | [![A CSV table](examples/screenshots/table.png)](examples/screenshots/table.png) |
-| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | [![A notebook page](examples/screenshots/notebook.png)](examples/screenshots/notebook.png) |
-| Code and text | `.ts` `.py` `.json` `.yaml` `.toml` `.sql` `.sh`, extension-less files such as `LICENSE` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | [![A code page](examples/screenshots/code.png)](examples/screenshots/code.png) |
-| Everything else | zip, binaries, Office documents | Downloaded | — |
+| Kind | Formats | What you get | Example | Looks like |
+| --- | --- | --- | --- | --- |
+| Markdown | `.md` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [gfm.md](examples/gfm.md) | [![A rendered Markdown page](examples/screenshots/md.png)](examples/screenshots/md.png) |
+|  | `.markdown` |  | [sample.markdown](examples/sample.markdown) | [![A rendered .markdown page](examples/screenshots/markdown-ext.png)](examples/screenshots/markdown-ext.png) |
+| Directory | any directory | a tree on the left, the chosen file on the right; opens the directory's README by default: folders open in place, files swap the pane, a breadcrumb walks back up | [tree/](examples/tree/) | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
+| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work | [report.html](examples/report.html) | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
+| Image | `.png` | Shown in place by the browser's own image view | [chart.png](examples/chart.png) | [![An image (PNG)](examples/screenshots/png.png)](examples/screenshots/png.png) |
+|  | `.jpg` |  | [sample.jpg](examples/sample.jpg) | [![An image (JPEG)](examples/screenshots/jpg.png)](examples/screenshots/jpg.png) |
+|  | `.gif` |  | [sample.gif](examples/sample.gif) | [![An image (GIF)](examples/screenshots/gif.png)](examples/screenshots/gif.png) |
+|  | `.webp` |  | [sample.webp](examples/sample.webp) | [![An image (WebP)](examples/screenshots/webp.png)](examples/screenshots/webp.png) |
+|  | `.avif` |  | [sample.avif](examples/sample.avif) | [![An image (AVIF)](examples/screenshots/avif.png)](examples/screenshots/avif.png) |
+| Vector image | `.svg` | A wrapper page that shows the file as an image, so any script it carries does not run | [icon.svg](examples/icon.svg) | [![An SVG wrapper page](examples/screenshots/svg.png)](examples/screenshots/svg.png) |
+| PDF | `.pdf` | The browser's built-in viewer, with paging and zoom | [report.pdf](examples/report.pdf) | [![A PDF page](examples/screenshots/pdf.png)](examples/screenshots/pdf.png) |
+| Audio, video | `.mp4` | Played in place, seekable | [clip.mp4](examples/clip.mp4) | [![A video player (MP4)](examples/screenshots/mp4.png)](examples/screenshots/mp4.png) |
+|  | `.webm` |  | [sample.webm](examples/sample.webm) | [![A video player (WebM)](examples/screenshots/webm.png)](examples/screenshots/webm.png) |
+|  | `.mov` |  | [sample.mov](examples/sample.mov) | [![A video player (MOV)](examples/screenshots/mov.png)](examples/screenshots/mov.png) |
+|  | `.mp3` |  | [tone.mp3](examples/tone.mp3) | [![An audio player (MP3)](examples/screenshots/mp3.png)](examples/screenshots/mp3.png) |
+|  | `.wav` |  | [tone.wav](examples/tone.wav) | [![An audio player (WAV)](examples/screenshots/wav.png)](examples/screenshots/wav.png) |
+|  | `.m4a` |  | [sample.m4a](examples/sample.m4a) | [![An audio player (M4A)](examples/screenshots/m4a.png)](examples/screenshots/m4a.png) |
+| Table | `.csv` | The first row becomes a sticky header; quotes and in-cell newlines kept intact; large tables stream in full | [data.csv](examples/data.csv) | [![A CSV table](examples/screenshots/csv.png)](examples/screenshots/csv.png) |
+|  | `.tsv` |  | [sample.tsv](examples/sample.tsv) | [![A TSV table](examples/screenshots/tsv.png)](examples/screenshots/tsv.png) |
+| Notebook | `.ipynb` | Cells in the order they were written: Markdown, code and stored outputs — images inline, errors in red, long output folded | [analysis.ipynb](examples/analysis.ipynb) | [![A notebook page](examples/screenshots/ipynb.png)](examples/screenshots/ipynb.png) |
+| Code and text | `.ts` | Line numbers and syntax highlighting; diffs get add/remove colours; an unknown extension is plain text, never a download | [app.ts](examples/app.ts) | [![A code page (TypeScript)](examples/screenshots/ts.png)](examples/screenshots/ts.png) |
+|  | `.py` |  | [sample.py](examples/sample.py) | [![A code page (Python)](examples/screenshots/py.png)](examples/screenshots/py.png) |
+|  | `.json` |  | [sample.json](examples/sample.json) | [![A code page (JSON)](examples/screenshots/json.png)](examples/screenshots/json.png) |
+|  | `.yaml` |  | [sample.yaml](examples/sample.yaml) | [![A code page (YAML)](examples/screenshots/yaml.png)](examples/screenshots/yaml.png) |
+|  | `.toml` |  | [sample.toml](examples/sample.toml) | [![A code page (TOML)](examples/screenshots/toml.png)](examples/screenshots/toml.png) |
+|  | `.sql` |  | [sample.sql](examples/sample.sql) | [![A code page (SQL)](examples/screenshots/sql.png)](examples/screenshots/sql.png) |
+|  | `.sh` |  | [sample.sh](examples/sample.sh) | [![A code page (Shell)](examples/screenshots/sh.png)](examples/screenshots/sh.png) |
+|  | `LICENSE` |  | [LICENSE](examples/LICENSE) | [![A plain text page (no extension)](examples/screenshots/license.png)](examples/screenshots/license.png) |
+| Everything else | `.zip` | A download page with the file icon, size and a download button that fetches the original | [archive.zip](examples/archive.zip) | [![A download page (ZIP)](examples/screenshots/zip.png)](examples/screenshots/zip.png) |
+|  | binary |  | [sample.bin](examples/sample.bin) | [![A download page (binary)](examples/screenshots/bin.png)](examples/screenshots/bin.png) |
+|  | Office document |  | [sample.docx](examples/sample.docx) | [![A download page (Office document)](examples/screenshots/docx.png)](examples/screenshots/docx.png) |
 
-The screenshots are the samples in this repository: `openx examples/` opens the directory, and each file in it is a fixture you can also use as a reference after a change. Click an image to open it on its own.
+The example links and screenshots come from `examples/`: `openx examples/` opens the directory, clicking any example shows how it renders, and the screenshots double as a visual reference after a change; click an image to open it on its own. The complete Markdown syntax fixture is [`examples/gfm.md`](examples/gfm.md) (its frontmatter names the GFM specification); each extension syntax family gets its own `.md` file and a row in this table.
 
 ## Install
 

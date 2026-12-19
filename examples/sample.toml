@@ -1,0 +1,5 @@
+[openx]
+version = "0.7.0"
+idle = 600
+theme = "auto"
+language = "en"

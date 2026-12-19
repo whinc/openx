@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MARKDOWN_OPTIONS, markdownChunks, markdownView } from "../src/page.ts";
-import { readmePath } from "../src/tree.ts";
 
 const examples = join(import.meta.dir, "..", "examples");
 const fixture = join(examples, "gfm.md");
@@ -23,11 +22,15 @@ describe("the GFM example fixture", () => {
     expect(view.html).toContain("github.github.com/gfm/");
   });
 
-  test("the Markdown index declares gfm.md and is the directory README", () => {
-    const readme = readFileSync(join(examples, "README.md"), "utf8");
-    expect(readme).toContain("| `gfm.md` |");
-    expect(readme).toContain("## Markdown examples");
-    expect(readmePath(examples)).toBe(join(realpathSync(examples), "README.md"));
+  test("the root README links gfm.md and declares the Markdown fixture convention", () => {
+    const readme = readFileSync(join(examples, "..", "README.md"), "utf8");
+    expect(readme).toContain("[gfm.md](examples/gfm.md)");
+    expect(readme).toContain("每类扩展语法");
+  });
+
+  test("the handler-text prose and a mermaid fence survive as regression fixtures", () => {
+    expect(view.html).toContain("The onerror= handler and the onclick= attribute must stay readable.");
+    expect(view.html).toContain('<code class="language-mermaid">');
   });
 
   test("the parser options keep GFM raw HTML, autolinks and tagfilter together", () => {
@@ -130,7 +133,7 @@ describe("the GFM example fixture", () => {
     expect(view.html).not.toContain("<iframe");
     expect(view.html).toContain('<span class="inline-raw">inline raw HTML</span>');
     expect(view.html).toContain('<span class="event-demo">event handlers are\nstripped</span>');
-    expect(view.html).not.toContain("onclick");
+    expect(view.html).not.toMatch(/<[^>]*\sonclick=/i);
     expect(view.html).toContain('<a href="#">this one</a>');
   });
 

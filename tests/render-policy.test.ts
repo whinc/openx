@@ -118,11 +118,24 @@ describe("decide", () => {
     ).toEqual({ inline: true, type: "text/plain; charset=utf-8", renderer: "code" });
   });
 
-  test("an unknown type with a binary sample downloads", () => {
+  test("an unknown type with a binary sample gets the download page on a navigation", () => {
     const sample = new Uint8Array([0x00, 0x01, 0x02]);
     expect(
       decide({ type: "application/octet-stream", navigation: true, path: "sample.zzz", sample }),
-    ).toEqual({ inline: false, type: "application/octet-stream" });
+    ).toEqual({ inline: false, type: "application/octet-stream", renderer: "download" });
+  });
+
+  test("zip and office documents get the download page on a navigation", () => {
+    for (const [type, path] of [
+      ["application/zip", "archive.zip"],
+      ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "report.docx"],
+    ]) {
+      expect(decide({ type: type!, navigation: true, path: path! })).toEqual({
+        inline: false,
+        type,
+        renderer: "download",
+      });
+    }
   });
 
   test("an empty file counts as text", () => {
@@ -135,7 +148,7 @@ describe("decide", () => {
 
   test("a non-navigation never selects a renderer", () => {
     const sample = new TextEncoder().encode("const x = 1;\n");
-    for (const type of ["text/plain", "application/json", "application/octet-stream"]) {
+    for (const type of ["text/plain", "application/json", "application/octet-stream", "application/zip"]) {
       const decision = decide({ type, navigation: false, path: "a.ts", sample });
       expect(decision.renderer).toBeUndefined();
     }
