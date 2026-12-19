@@ -6,6 +6,7 @@ import { generatedPage } from "../src/page.ts";
 import { setLanguage } from "../src/i18n.ts";
 import { comparePaths } from "../src/tree-options.ts";
 import {
+  browserEditNote,
   browserHeader,
   browserTree,
   copyScript,
@@ -162,9 +163,13 @@ describe("browserHeader", () => {
       openHref: `/${ID}/a/note.md`,
       writable: false,
     });
+    expect(html).toContain('<header class="browser-bar">');
     expect(html).toContain('data-relative="a/note.md"');
     expect(html).toContain(`data-absolute="${join(root, "a", "note.md")}"`);
-    expect(html).toContain(`<a class="pane-dir" href="/${ID}/a/" title="Back to the folder">a/note.md</a>`);
+    expect(html).toContain(
+      `<a class="pane-dir" href="/${ID}/a/" title="a/note.md" aria-label="Back to the folder"><span class="pane-dir-prefix">a/</span><span class="pane-dir-name">note.md</span></a>`,
+    );
+    expect(html).toContain('class="pane-title" id="pane-title" title="a/note.md"');
     expect(html).toContain(">Absolute path</button>");
     expect(html).toContain('class="pane-path-copy"');
     expect(html).toContain('class="pane-path-info"');
@@ -172,6 +177,7 @@ describe("browserHeader", () => {
     expect(html).toContain(`href="/${ID}/a/note.md" target="_blank" rel="noopener">Open without the tree</a>`);
     expect(html).toContain('<button type="button" class="copy" aria-live="polite">Copy link</button>');
     expect(html).toContain('class="help help-inline"');
+    expect(html).toContain('class="bar-more"');
     expect(html).not.toContain('class="edit"');
   });
 
@@ -188,6 +194,7 @@ describe("browserHeader", () => {
     const editable = browserHeader({ ...base, edit: { editable: true } });
     expect(editable).toContain('class="edit"');
     expect(editable).toContain(">Edit</button>");
+    expect(browserEditNote({ editable: true })).toBe("");
 
     const binary = browserHeader({
       ...base,
@@ -196,7 +203,29 @@ describe("browserHeader", () => {
       edit: { editable: false, message: "Binary files cannot be edited." },
     });
     expect(binary).not.toContain('class="edit"');
-    expect(binary).toContain("Binary files cannot be edited.");
+    expect(browserEditNote({ editable: false, message: "Binary files cannot be edited." })).toContain(
+      "Binary files cannot be edited.",
+    );
+  });
+
+  test("a directory listing's bar keeps path actions and link copying, without file-only controls", () => {
+    const html = browserHeader({
+      relativePath: "docs/",
+      absolutePath: join(root, "docs"),
+      name: "docs",
+      meta: "",
+      back: `/${ID}/`,
+      openHref: null,
+    });
+    expect(html).toContain('<header class="browser-bar">');
+    expect(html).toContain('<span class="pane-dir-prefix"></span><span class="pane-dir-name">docs/</span>');
+    expect(html).toContain('data-info-name="docs"');
+    expect(html).toContain(">Copy link</button>");
+    expect(html).toContain('class="pane-path-copy"');
+    expect(html).toContain('class="pane-path-info"');
+    expect(html).not.toContain('id="pane-title"');
+    expect(html).not.toContain("Open without the tree");
+    expect(html).not.toContain('class="edit"');
   });
 });
 

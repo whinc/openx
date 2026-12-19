@@ -772,12 +772,20 @@ grep -q "<a href=\"/$dir_id/.hidden\">.hidden</a>" "$tmp/index.out" && pass "hid
 grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
 grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
 grep -q 'class="pane-empty"' "$tmp/index.out" && pass "the root index is the directory view" || bad "the root index is the directory view"
+grep -q 'class="browser-bar"' "$tmp/index.out" && grep -q 'data-relative="/"' "$tmp/index.out" && grep -q 'class="bar-more"' "$tmp/index.out" \
+  && pass "the directory index uses the fixed top bar" || bad "the directory index uses the fixed top bar"
+if grep -q 'id="pane-title"' "$tmp/index.out"; then
+  bad "the directory index has no file heading in the top bar" "pane-title present"
+else
+  pass "the directory index has no file heading in the top bar"
+fi
 grep -q 'class="sessions-drawer"' "$tmp/index.out" && pass "the directory index carries the sessions entry" || bad "the directory index carries the sessions entry"
 grep -q 'class="session-link"[^>]*aria-current="page"' "$tmp/index.out" && pass "the sessions list marks the current entry" || bad "the sessions list marks the current entry"
 
 got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}sub/")
 [ "$got" = "200" ] && pass "a subdirectory index is 200" || bad "a subdirectory index is 200" "got $got"
 grep -q '<h1>sub</h1>' "$tmp/sub.out" && pass "a subdirectory names itself" || bad "a subdirectory names itself"
+grep -q 'data-relative="sub/"' "$tmp/sub.out" && pass "a subdirectory bar names its relative path" || bad "a subdirectory bar names its relative path"
 grep -q "<a href=\"/$dir_id/sub/inner.txt\">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
 
 for target in "sub/" "sub/inner.txt" "a.txt"; do
@@ -2467,6 +2475,7 @@ printf '%s' "$p_empty" | grep -q 'class="pane-empty"' && pass "empty dir notice"
 # deciding the element; and the lazy listing the tree expands with
 p_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}notes.md")
 printf '%s' "$p_chosen" | grep -q 'class="pane-title" id="pane-title" title="notes.md"' && pass "the pane shows the chosen file" || bad "the pane shows the chosen file"
+printf '%s' "$p_chosen" | grep -q 'class="browser-bar"' && pass "a file page uses the fixed top bar" || bad "a file page uses the fixed top bar"
 printf '%s' "$p_chosen" | grep -q '<h1>Parity</h1>' && pass "the pane renders the chosen markdown" || bad "the pane renders the chosen markdown"
 if printf '%s' "$p_chosen" | grep -q 'theme-switch'; then
   bad "no in-page theme switch remains" "theme-switch still present"

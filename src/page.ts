@@ -335,7 +335,8 @@ p.diagram-error { margin: 0 0 1em; color: var(--muted); font: 85%/1.6 ${PAGE_MON
 .notice .notice-detail { font-size: 14px; line-height: 1.5; }
 .notice code { background: var(--notice-code); word-break: break-all; }
 /* unified browser page: one tree drawer, one content column */
-body.browser { min-height: 100dvh; }
+body.browser { min-height: 100dvh; --bar-h: 48px; }
+body.browser main { padding: calc(var(--bar-h) + 16px) 24px 64px; }
 body.tree-pinned main { margin-left: max(280px, calc((100vw + 280px - 860px) / 2)); margin-right: auto; }
 #tree-aside-root, aside.tree [data-slot="collapsible"] { display: contents; }
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -426,14 +427,14 @@ aside.tree p.tree-write-status { margin: 0; padding: 8px 12px; color: var(--erro
 aside.tree p.tree-write-status[data-state="busy"] { color: var(--muted); background: var(--surface);
   border-bottom-color: var(--line); }
 aside.tree p.tree-write-status[hidden] { display: none; }
-/* editable file pane: header Edit button, ineligible note and native textarea */
-section.pane header.pane-head button.edit { font: inherit; padding: 4px 0;
+/* editable file pane: top-bar Edit button, ineligible note and native textarea */
+.browser-bar button.edit { font: inherit; padding: 4px 0;
   border: 0; background: none; color: var(--text); cursor: pointer; }
-section.pane header.pane-head button.edit:hover { text-decoration: underline; }
-section.pane header.pane-head button.edit:disabled { color: var(--muted); cursor: default; text-decoration: none; }
-section.pane p.pane-edit-note { margin: -4px 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.browser-bar button.edit:hover { text-decoration: underline; }
+.browser-bar button.edit:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+section.pane p.pane-edit-note { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 section.pane p.pane-edit-note[hidden] { display: none; }
-section.pane.pane-editor-open > :not(header.pane-head):not(.pane-editor) { display: none !important; }
+section.pane.pane-editor-open > :not(.pane-editor) { display: none !important; }
 section.pane div.pane-editor { display: flex; flex-direction: column; gap: 12px; }
 section.pane .editor-bar { display: flex; align-items: center; gap: 8px; }
 section.pane .editor-state { margin-right: auto; color: var(--muted); font-size: 13px; }
@@ -528,14 +529,16 @@ section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 /* the opening screen sits on the same left edge as the documents it leads to;
    centring it in a wide empty pane pulled the eye off the tree */
 section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
-  align-items: flex-start; padding-top: 20px; }
-section.pane div.pane-empty h1 { margin: 0 0 6px; font-size: 21px; border: 0; padding: 0; }
+  align-items: flex-start; padding-top: 0; }
+/* the directory listing names itself for assistive tech, in the top bar's place */
+section.pane div.pane-empty:not(.pane-deleted) h1 { position: absolute; width: 1px; height: 1px; padding: 0;
+  margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 /* the only way out of an empty filter: a plain link is 15px tall */
 section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
 /* the opening screen lists this level like ls -l: name, type, size, modified */
-section.pane table.listing { margin: 16px 0 0; width: 100%; max-width: 56rem;
+section.pane table.listing { margin: 0; width: 100%; max-width: 56rem;
   border-collapse: collapse; font: 14px/1.4 ${PAGE_FONT}; }
 section.pane table.listing th, section.pane table.listing td
   { border: 0; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0;
@@ -562,60 +565,80 @@ section.pane .touch { display: none; }
   section.pane .keys { display: none; }
   section.pane .touch { display: inline; }
 }
-section.pane header.pane-head { display: flex; gap: 4px 16px; align-items: baseline;
-  justify-content: space-between; flex-wrap: wrap;
-  max-width: none; margin: 0 0 18px;
-  font: 400 13px/1.5 ${PAGE_FONT}; word-break: break-word; }
-/* the file is the loudest thing in this row: the actions are quiet text */
-section.pane header.pane-head .pane-tools { font-size: 12px; font-weight: 400; }
-/* The path is context above the filename, set in the mono face a path belongs to. */
-section.pane .pane-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-section.pane .pane-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
-section.pane .pane-dir { color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; overflow-wrap: anywhere; min-width: 0; }
-section.pane .pane-path-actions { display: inline-flex; flex: none; gap: 8px; align-items: baseline;
-  font: 400 12px/1.5 ${PAGE_FONT}; white-space: nowrap; }
-section.pane .pane-path button { font: inherit; padding: 4px 0; border: 0; background: none;
-  color: var(--muted); cursor: pointer; }
-section.pane .pane-path button:hover { color: var(--text); text-decoration: underline; }
-section.pane .pane-meta { color: var(--muted); font-weight: 400; font-size: 13px;
-  white-space: nowrap; }
-/* The filename and its meta moved into the View info dialog; the heading stays
-   in the document for the pane's accessible name without taking a row. */
-section.pane .pane-heading { position: absolute; width: 1px; height: 1px; padding: 0;
+/* The fixed top bar carries every bit of page chrome; the content column
+   starts right under it. On a pinned tree the bar follows the content column. */
+.browser-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; height: var(--bar-h, 48px);
+  background: var(--bg); border-bottom: 1px solid var(--line); }
+body.tree-pinned .browser-bar { left: 280px; }
+.browser-bar-inner { position: relative; display: flex; align-items: center; gap: 12px; max-width: 860px;
+  height: 100%; margin: 0 auto; padding: 0 24px; font: 400 12px/1.5 ${PAGE_FONT}; color: var(--muted); }
+/* The filename and its meta live in the View info dialog; the heading stays
+   in the document for the page's accessible name without taking a row. */
+.browser-bar .pane-heading { position: absolute; width: 1px; height: 1px; padding: 0;
   margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-section.pane .pane-title { margin: 0; padding: 0; border: 0;
+.browser-bar .pane-title { margin: 0; padding: 0; border: 0;
   font: 600 20px/28px ${PAGE_FONT}; color: var(--text);
   word-break: normal; overflow-wrap: anywhere; }
+.browser-bar .pane-dir { display: flex; align-items: baseline; min-width: 0; flex: 0 1 auto;
+  color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; text-decoration: none; white-space: nowrap; }
+.browser-bar .pane-dir:hover { color: var(--text); text-decoration: underline; }
+.browser-bar .pane-dir-prefix { min-width: 0; flex: 0 1 auto; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.browser-bar .pane-dir-name { flex: none; white-space: nowrap; }
+.browser-bar .pane-path-actions { display: inline-flex; flex: none; gap: 8px; align-items: baseline;
+  white-space: nowrap; }
+.browser-bar .pane-path-actions button { font: inherit; padding: 4px 0; border: 0; background: none;
+  color: var(--muted); cursor: pointer; }
+.browser-bar .pane-path-actions button:hover { color: var(--text); text-decoration: underline; }
+/* the tools are text, but a mouse still needs a box it can hit: a link's
+   line box is 18px, so the padding carries it to 24 */
+.browser-bar .pane-tools { display: flex; gap: 12px; align-items: center; flex: none; margin-left: auto;
+  font-size: 12px; font-weight: 400; white-space: nowrap; }
+.browser-bar button.copy { font: inherit; padding: 4px 0;
+  border: 0; background: none; color: var(--text); cursor: pointer; }
+.browser-bar .pane-tools a { padding-block: 4px; }
+.browser-bar .help-inline { display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
+.browser-bar button.copy:hover, .browser-bar .help-inline:hover { text-decoration: underline; }
+.bar-more { display: none; position: relative; flex: none; }
+.bar-more > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer;
+  font: 600 15px/1 ${PAGE_FONT}; }
+.bar-more > summary::-webkit-details-marker { display: none; }
+.bar-more > summary:hover, .bar-more[open] > summary { background: var(--surface); color: var(--text); }
+.bar-more > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.bar-more-panel { position: absolute; top: calc(100% + 8px); right: 0; min-width: 180px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: var(--shadow-sheet); }
+.bar-more-panel button, .bar-more-panel a { display: flex; align-items: center; min-height: 36px; padding: 0 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: 400 13px/1.4 ${PAGE_FONT};
+  text-align: left; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.bar-more-panel button:hover, .bar-more-panel a:hover { background: var(--hover); }
+.bar-more-panel button:focus-visible, .bar-more-panel a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* openx demotes a document's first h1 to h2 for its single h1; keep GitHub's
    32px README title look on that top-level heading */
 section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
-section.pane header.pane-head .pane-tools { display: flex; gap: 12px; align-items: center;
-  flex-wrap: wrap; font-weight: 400; white-space: nowrap; }
-/* the tools are text, but a mouse still needs a box it can hit: a link's
-   line box is 18px, so the padding carries it to 24 */
-section.pane header.pane-head button.copy { font: inherit; padding: 4px 0;
-  border: 0; background: none; color: var(--text); cursor: pointer; }
-section.pane header.pane-head .pane-tools a { padding-block: 4px; }
-/* the shelf's own help button folds with the shelf; this one is for a phone */
-section.pane header.pane-head .help-inline { display: inline; border: 0; background: none;
-  color: var(--text); font: inherit; padding: 5px 10px; cursor: pointer; }
-section.pane header.pane-head button.copy:hover { text-decoration: underline; }
 @media (max-width: 900px) {
-  body.browser main { padding: 72px 16px 48px; }
-  section.pane header.pane-head { margin-bottom: 14px; padding: 0; }
+  body.browser { --bar-h: 56px; }
+  body.browser main { padding: calc(var(--bar-h) + 12px) 16px 48px; }
+  .browser-bar-inner { padding: 0 60px; gap: 8px; }
+  .browser-bar .pane-path-actions { display: none; }
+  .browser-bar .pane-tools { gap: 8px; }
+  .browser-bar .pane-tools a[target="_blank"], .browser-bar .pane-tools .help-inline { display: none; }
+  .bar-more { display: block; }
   section.pane div.pane-empty { min-height: 0; padding-block: 0; justify-content: flex-start; }
 }
 /* A thumb is not a mouse: the controls a phone shows get targets a thumb can
    hit without changing what they look like. Every control is at least 44px in
    both directions; inline prose links keep their line box. */
 @media (pointer: coarse), (max-width: 900px) {
-  section.pane header.pane-head button.copy,
-  section.pane header.pane-head button.edit,
-  section.pane header.pane-head .pane-tools a,
-  section.pane header.pane-head .help-inline,
+  .browser-bar button.copy,
+  .browser-bar button.edit,
+  .browser-bar .pane-tools a,
+  .browser-bar .help-inline,
+  .browser-bar .pane-path-actions button,
+  .bar-more > summary,
   aside.tree .tree-handle,
-  section.pane .pane-dir,
-  section.pane .pane-path button,
   section.pane table.listing td.name a,
   section.pane table.listing td.name .folder,
   section.pane div.pane-empty p.hint a,
@@ -625,12 +648,15 @@ section.pane header.pane-head button.copy:hover { text-decoration: underline; }
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 44px; min-width: 44px;
   }
-  section.pane header.pane-head button.copy,
-  section.pane header.pane-head button.edit { padding: 0 12px; }
-  section.pane header.pane-head .pane-tools a { padding: 0 6px; }
+  .browser-bar .pane-dir { align-items: center; min-height: 44px; }
+  .browser-bar button.copy,
+  .browser-bar button.edit { padding: 0 12px; }
+  .browser-bar .pane-tools a { padding: 0 6px; }
   section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
   a.download-button { min-height: 44px; }
-  section.pane header.pane-head .help-inline { padding: 0 12px; }
+  .browser-bar .help-inline { padding: 0 12px; }
+  .bar-more > summary { width: 44px; height: 44px; }
+  .bar-more-panel button, .bar-more-panel a { min-height: 44px; }
   aside.tree .tree-handle { padding: 0 12px; }
   section.pane table.listing td { padding-block: 0; }
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button { padding: 0 12px; }
@@ -666,6 +692,7 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
   padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
   color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
+body.browser #openx-banner { top: var(--bar-h, 48px); }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
   border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
 #openx-banner button:hover { background: var(--notice-hover); }
@@ -764,10 +791,6 @@ aside.tree[data-drawer] p.tree-empty { margin: 12px 16px; color: var(--muted); f
 }
 /* open-sessions corner entry: one quiet button opening a right-hand sheet */
 details.sessions-drawer { position: fixed; top: 12px; right: 12px; z-index: 46; }
-body.browser section.pane > header.pane-head { padding-right: 36px; }
-@media (max-width: 900px) {
-  body.browser section.pane > header.pane-head { padding-right: 52px; }
-}
 details.sessions-drawer > summary { list-style: none; }
 details.sessions-drawer > summary::-webkit-details-marker { display: none; }
 .sessions-trigger { position: fixed; top: 12px; right: 12px; z-index: 2; width: 28px; height: 28px; display: inline-flex;
@@ -1228,6 +1251,8 @@ export interface GeneratedPageInput {
   theme?: Theme;
   /** The single-file page's left tree drawer shell; absent on directory pages. */
   tree?: FileTreeShell;
+  /** Fixed top bar rendered before <main> on browser pages. */
+  bar?: string;
   /** Server-rendered open-sessions menu placed after </main>. */
   sessions?: string;
 }
@@ -1246,6 +1271,7 @@ export function generatedPageParts({
   lang = getLanguage(),
   theme = "auto",
   tree,
+  bar = "",
   sessions,
 }: Omit<GeneratedPageInput, "body">): { head: string; tail: string } {
   const inlineScript = [tree?.script, script, sessions ? SESSION_MENU_SCRIPT : ""]
@@ -1263,7 +1289,7 @@ export function generatedPageParts({
     // diagram boots wait for DOMContentLoaded, so running here is safe for them.
     nonce ? `<script nonce="${escapeHtml(nonce)}">${inlineScript}</script>` : "",
     ...assets.map((name) => `<script src="${assetUrl(name)}" defer></script>`),
-    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}><main>${tree?.markup ?? ""}`,
+    `</head><body${bodyClass ? ` class="${bodyClass}"` : ""}>${bar}<main>${tree?.markup ?? ""}`,
   ].join("");
   return { head, tail: `</main>${sessions ?? ""}</body></html>` };
 }

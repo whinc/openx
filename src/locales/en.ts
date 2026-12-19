@@ -67,6 +67,7 @@ export const en = {
   "pane.pathToggleAbsolute": "Absolute path",
   "pane.pathToggleRelative": "Relative path",
   "pane.pathInfo": "View info",
+  "pane.more": "More actions",
   "pane.deletedTitle": "File deleted",
   "pane.deletedDetail": "“{{name}}” was moved to the Trash.",
   "pane.showFolder": "Show this folder",

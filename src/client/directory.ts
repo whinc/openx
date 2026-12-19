@@ -598,6 +598,29 @@ function boot(data: TreeData): void {
     }
   };
 
+  const setPathDisplay = (display: HTMLElement, value: string): void => {
+    let prefix = "";
+    let name = value;
+    if (value !== "/") {
+      const trailing = value.endsWith("/");
+      const clean = trailing ? value.slice(0, -1) : value;
+      const cut = clean.lastIndexOf("/");
+      if (cut >= 0) {
+        prefix = clean.slice(0, cut + 1);
+        name = clean.slice(cut + 1) + (trailing ? "/" : "");
+      }
+    }
+    const before = display.querySelector<HTMLElement>(".pane-dir-prefix");
+    const after = display.querySelector<HTMLElement>(".pane-dir-name");
+    if (before !== null && after !== null) {
+      before.textContent = prefix;
+      after.textContent = name;
+    } else {
+      display.textContent = value;
+    }
+    display.setAttribute("title", value);
+  };
+
   const updatePaneMeta = (newSelected: string): void => {
     const base = nameOf(newSelected);
     const title = document.querySelector<HTMLElement>(".pane-title");
@@ -619,6 +642,7 @@ function boot(data: TreeData): void {
         if (meta !== null) meta.textContent = "";
       }
     }
+    const meta = document.querySelector<HTMLElement>(".pane-meta");
     const pathRow = document.querySelector<HTMLElement>(".pane-path");
     if (pathRow !== null) {
       const relative = joinRel(pageDir, newSelected);
@@ -629,17 +653,20 @@ function boot(data: TreeData): void {
           : rootPath.replace(/\/+$/, "") + "/" + relative;
       pathRow.dataset.relative = relative;
       pathRow.dataset.absolute = absolute;
+      pathRow.dataset.infoName = base;
+      if (meta !== null) pathRow.dataset.infoMeta = meta.textContent ?? "";
       const display = pathRow.querySelector<HTMLElement>(".pane-dir");
       if (display !== null) {
-        display.textContent = pathRow.dataset.mode === "absolute" ? absolute : relative;
+        setPathDisplay(display, pathRow.dataset.mode === "absolute" ? absolute : relative);
         const cut = relative.lastIndexOf("/");
         const parent = cut === -1 ? "" : relative.slice(0, cut);
         display.setAttribute("href", dirUrl(parent));
       }
     }
     const encoded = encodeRelPath(newSelected);
-    const external = document.querySelector<HTMLAnchorElement>(".pane-tools a[target=_blank]");
-    if (external !== null) external.setAttribute("href", "/" + data.entry + "/" + encoded);
+    for (const external of document.querySelectorAll<HTMLAnchorElement>(".browser-bar a[target=_blank]")) {
+      external.setAttribute("href", "/" + data.entry + "/" + encoded);
+    }
     for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
       "figure.svg img, .native-image img, .native-media video, .native-media audio, iframe.native-frame",
     )) {
@@ -655,6 +682,11 @@ function boot(data: TreeData): void {
       if (!response.ok) return false;
       const html = await response.text();
       const doc = new DOMParser().parseFromString(html, "text/html");
+      const nextBar = doc.querySelector<HTMLElement>("header.browser-bar");
+      const currentBar = document.querySelector<HTMLElement>("header.browser-bar");
+      if (nextBar !== null && currentBar !== null) {
+        currentBar.replaceWith(document.importNode(nextBar, true));
+      }
       const nextPane = doc.querySelector<HTMLElement>("section.pane");
       const currentPane = document.querySelector<HTMLElement>("section.pane");
       if (nextPane === null || currentPane === null) return false;
@@ -962,6 +994,8 @@ function boot(data: TreeData): void {
     const parent = cut === -1 ? "" : deletedPublic.slice(0, cut);
     history.replaceState(null, "", dirUrl(parent));
     document.title = data.name;
+    document.querySelector("header.browser-bar")?.remove();
+    document.body.style.setProperty("--bar-h", "0px");
     const pane = document.querySelector<HTMLElement>("section.pane");
     if (pane === null) return;
     pane.classList.remove("frame");
@@ -1380,14 +1414,13 @@ function boot(data: TreeData): void {
   };
   const showPaneEditError = (message: string): void => {
     const section = document.querySelector<HTMLElement>("section.pane");
-    const header = section?.querySelector<HTMLElement>("header.pane-head") ?? null;
-    if (section === null || header === null) return;
+    if (section === null) return;
     let note = section.querySelector<HTMLElement>("p.pane-edit-note.pane-edit-error");
     if (note === null) {
       note = document.createElement("p");
       note.className = "pane-edit-note pane-edit-error";
       note.setAttribute("role", "alert");
-      header.insertAdjacentElement("afterend", note);
+      section.prepend(note);
     }
     note.textContent = message;
   };
@@ -1526,8 +1559,7 @@ function boot(data: TreeData): void {
     if (editor !== null) exitEditor(false);
     const section = document.querySelector<HTMLElement>("section.pane");
     if (section === null) return;
-    const header = section.querySelector<HTMLElement>("header.pane-head");
-    const editButton = header?.querySelector<HTMLButtonElement>("button.edit") ?? null;
+    const editButton = document.querySelector<HTMLButtonElement>(".browser-bar button.edit");
     const editButtonDisplay = editButton?.style.display ?? "";
     const root = document.createElement("div");
     root.className = "pane-editor";
@@ -1573,8 +1605,7 @@ function boot(data: TreeData): void {
     textarea.setAttribute("autocorrect", "off");
     textarea.wrap = "off";
     root.append(bar, notice, conflict, textarea);
-    if (header !== null) header.insertAdjacentElement("afterend", root);
-    else section.prepend(root);
+    section.prepend(root);
     section.classList.add("pane-editor-open");
     if (editButton !== null) editButton.style.display = "none";
     const onExternalChange = (): void => {
@@ -2154,7 +2185,7 @@ function boot(data: TreeData): void {
     document.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      if (target.closest("section.pane header.pane-head button.edit") === null) return;
+      if (target.closest(".browser-bar button.edit") === null) return;
       event.preventDefault();
       void startEdit();
     });

@@ -67,6 +67,7 @@ export const zhCN: Messages = {
   "pane.pathToggleAbsolute": "绝对路径",
   "pane.pathToggleRelative": "相对路径",
   "pane.pathInfo": "查看信息",
+  "pane.more": "更多操作",
   "pane.deletedTitle": "文件已删除",
   "pane.deletedDetail": "“{{name}}”已被移到废纸篓。",
   "pane.showFolder": "显示此文件夹",

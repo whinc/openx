@@ -162,22 +162,51 @@ export function copyScript(token?: string): string {
     }
     return copied;
   };
+  var setPathDisplay = function (display, value) {
+    var prefix = "";
+    var name = value;
+    if (value !== "/") {
+      var trailing = value.slice(-1) === "/";
+      var clean = trailing ? value.slice(0, -1) : value;
+      var cut = clean.lastIndexOf("/");
+      if (cut >= 0) {
+        prefix = clean.slice(0, cut + 1);
+        name = clean.slice(cut + 1) + (trailing ? "/" : "");
+      }
+    }
+    var before = display.querySelector(".pane-dir-prefix");
+    var after = display.querySelector(".pane-dir-name");
+    if (before && after) {
+      before.textContent = prefix;
+      after.textContent = name;
+    } else {
+      display.textContent = value;
+    }
+    display.setAttribute("title", value);
+  };
   var showPath = function (row, absolute) {
     var relativePath = row.getAttribute("data-relative") || "";
     var absolutePath = row.getAttribute("data-absolute") || "";
     var display = row.querySelector(".pane-dir");
-    if (display) display.textContent = absolute ? absolutePath : relativePath;
+    if (display) setPathDisplay(display, absolute ? absolutePath : relativePath);
     row.setAttribute("data-mode", absolute ? "absolute" : "relative");
-    var toggle = row.querySelector(".pane-path-toggle");
-    if (toggle) {
-      toggle.textContent = absolute ? labels.relativePath : labels.absolutePath;
+    var toggles = row.querySelectorAll(".pane-path-toggle");
+    for (var i = 0; i < toggles.length; i++) {
+      toggles[i].textContent = absolute ? labels.relativePath : labels.absolutePath;
     }
   };
   // Delegated so a pane refreshed in place keeps both actions alive.
   document.addEventListener("click", function (event) {
     var target = event.target;
     if (!(target instanceof Element)) return;
-    var linkButton = target.closest(".pane-head button.copy");
+    var more = target.closest("details.bar-more");
+    if (more === null) {
+      var openMore = document.querySelector("details.bar-more[open]");
+      if (openMore) openMore.open = false;
+    } else if (target.closest(".bar-more-panel") !== null) {
+      setTimeout(function () { more.open = false; }, 0);
+    }
+    var linkButton = target.closest(".browser-bar button.copy");
     if (linkButton) {
       copy(address(), linkButton, labels.copyLink, labels.failedUseAddress);
       return;
@@ -194,41 +223,44 @@ export function copyScript(token?: string): string {
     if (!display) return;
     copy(display.textContent || "", pathButton, labels.copyPath, labels.failed);
   });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    var openMore = document.querySelector("details.bar-more[open]");
+    if (openMore === null) return;
+    event.preventDefault();
+    openMore.open = false;
+    var summary = openMore.querySelector("summary");
+    if (summary) summary.focus();
+  });
 });`;
 }
 
-/** The full path relative to the served root: context above the file name, and the way back. */
-function PanePath({
-  relativePath,
-  absolutePath,
-  back,
-}: {
-  relativePath: string;
-  absolutePath: string;
-  back: string;
-}): ReactElement {
+/** Split a path into the directory prefix and the trailing name kept visible when truncating. */
+function splitPathLabel(value: string): { prefix: string; name: string } {
+  if (value === "/") return { prefix: "", name: "/" };
+  const trailing = value.endsWith("/");
+  const clean = trailing ? value.slice(0, -1) : value;
+  const cut = clean.lastIndexOf("/");
+  if (cut === -1) return { prefix: "", name: clean + (trailing ? "/" : "") };
+  return {
+    prefix: clean.slice(0, cut + 1),
+    name: clean.slice(cut + 1) + (trailing ? "/" : ""),
+  };
+}
+
+function PathActions(): ReactElement {
   return (
-    <div
-      className="pane-path"
-      data-relative={relativePath}
-      data-absolute={absolutePath}
-      data-mode="relative"
-    >
-      <a className="pane-dir" href={back} title={t("shelf.backToFolder")}>
-        {relativePath}
-      </a>
-      <span className="pane-path-actions">
-        <button type="button" className="pane-path-copy" aria-live="polite">
-          {t("pane.pathCopy")}
-        </button>
-        <button type="button" className="pane-path-toggle">
-          {t("pane.pathToggleAbsolute")}
-        </button>
-        <button type="button" className="pane-path-info">
-          {t("pane.pathInfo")}
-        </button>
-      </span>
-    </div>
+    <>
+      <button type="button" className="pane-path-copy" aria-live="polite">
+        {t("pane.pathCopy")}
+      </button>
+      <button type="button" className="pane-path-toggle">
+        {t("pane.pathToggleAbsolute")}
+      </button>
+      <button type="button" className="pane-path-info">
+        {t("pane.pathInfo")}
+      </button>
+    </>
   );
 }
 
@@ -241,8 +273,8 @@ export interface BrowserHeaderInput {
   meta: string;
   /** The folder this file lives in, as the page URL with a trailing slash. */
   back: string;
-  /** The file's own canonical URL, for opening without the tree. */
-  openHref: string;
+  /** The file's own canonical URL for opening without the tree; null on a directory listing. */
+  openHref: string | null;
   writable?: boolean;
   edit?: Editability | null;
 }
@@ -257,18 +289,37 @@ export function browserHeader({
   writable = false,
   edit = null,
 }: BrowserHeaderInput): string {
+  const { prefix, name: displayName } = splitPathLabel(relativePath);
   const header = (
-    <>
-      <header className="pane-head">
-        <div className="pane-file">
-          <PanePath relativePath={relativePath} absolutePath={absolutePath} back={back} />
-          <div className="pane-heading">
+    <header className="browser-bar">
+      <div
+        className="browser-bar-inner pane-path"
+        data-relative={relativePath}
+        data-absolute={absolutePath}
+        data-mode="relative"
+        data-info-name={name}
+        data-info-meta={meta}
+      >
+        {openHref !== null ? (
+          <span className="pane-heading">
             <h1 className="pane-title" id="pane-title" title={relativePath}>
               {name}
             </h1>
             <span className="pane-meta">{meta}</span>
-          </div>
-        </div>
+          </span>
+        ) : null}
+        <a
+          className="pane-dir"
+          href={back}
+          title={relativePath}
+          aria-label={t("shelf.backToFolder")}
+        >
+          <span className="pane-dir-prefix">{prefix}</span>
+          <span className="pane-dir-name">{displayName}</span>
+        </a>
+        <span className="pane-path-actions">
+          <PathActions />
+        </span>
         <span className="pane-tools">
           {writable && edit?.editable === true ? (
             <button type="button" className="edit">
@@ -278,9 +329,11 @@ export function browserHeader({
           <button type="button" className="copy" aria-live="polite">
             {t("pane.copyLink")}
           </button>
-          <a href={openHref} target="_blank" rel="noopener">
-            {t("pane.openWithoutTree")}
-          </a>
+          {openHref !== null ? (
+            <a href={openHref} target="_blank" rel="noopener">
+              {t("pane.openWithoutTree")}
+            </a>
+          ) : null}
           <button
             type="button"
             className="help help-inline"
@@ -290,15 +343,36 @@ export function browserHeader({
             ?
           </button>
         </span>
-      </header>
-      {writable && edit !== null && !edit.editable ? (
-        <p className="pane-edit-note" role="note">
-          {edit.message ?? t("pane.editNotEditable")}
-        </p>
-      ) : null}
-    </>
+        <details className="bar-more">
+          <summary className="bar-more-trigger" aria-label={t("pane.more")} title={t("pane.more")}>
+            ···
+          </summary>
+          <div className="bar-more-panel">
+            <PathActions />
+            {openHref !== null ? (
+              <a href={openHref} target="_blank" rel="noopener">
+                {t("pane.openWithoutTree")}
+              </a>
+            ) : null}
+            <button type="button" className="help" aria-haspopup="dialog">
+              {t("shelf.keysAndLinks")}
+            </button>
+          </div>
+        </details>
+      </div>
+    </header>
   );
   return renderToStaticMarkup(header);
+}
+
+/** The inline explanation shown in the body when a writable file cannot be edited. */
+export function browserEditNote(edit: Editability | null): string {
+  if (edit === null || edit.editable) return "";
+  return renderToStaticMarkup(
+    <p className="pane-edit-note" role="note">
+      {edit.message ?? t("pane.editNotEditable")}
+    </p>,
+  );
 }
 
 export interface ListingEntry {

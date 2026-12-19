@@ -34,8 +34,14 @@ export function FileInfoDialog() {
       opener = button;
       void info.open({
         payload: {
-          name: document.querySelector<HTMLElement>(".pane-title")?.textContent ?? "",
-          meta: document.querySelector<HTMLElement>(".pane-meta")?.textContent ?? "",
+          name:
+            row?.getAttribute("data-info-name") ||
+            document.querySelector<HTMLElement>(".pane-title")?.textContent ||
+            "",
+          meta:
+            row?.getAttribute("data-info-meta") ??
+            document.querySelector<HTMLElement>(".pane-meta")?.textContent ??
+            "",
           relative: row?.getAttribute("data-relative") ?? "",
           absolute: row?.getAttribute("data-absolute") ?? "",
         },

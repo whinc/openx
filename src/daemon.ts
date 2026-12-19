@@ -21,7 +21,6 @@ import { setLanguage, t } from "./i18n.ts";
 import {
   baseHeaders,
   contentDisposition,
-  escapeHtml,
   FILE_CSP,
   generatedPage,
   generatedPageParts,
@@ -52,6 +51,7 @@ import {
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath } from "./tree.ts";
 import {
+  browserEditNote,
   browserHeader,
   browserTree,
   copyScript,
@@ -544,7 +544,8 @@ interface FilePageOptions {
 
 interface FileChrome {
   tree: BrowserTreeShell;
-  header: string;
+  bar: string;
+  note: string;
 }
 
 function fileChrome(
@@ -563,7 +564,7 @@ function fileChrome(
   const backDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
   const back = options.backHref ?? entryDirHref(entry, backDir, filter);
   const openHref = entryFileHref(entry, rel, null);
-  const header = browserHeader({
+  const bar = browserHeader({
     relativePath: rel,
     absolutePath: file,
     name,
@@ -576,7 +577,7 @@ function fileChrome(
   const tree =
     options.tree ??
     browserTree({ entryId: entry.id, root: entry.root, selected: rel, query: filter, writable });
-  return { tree, header };
+  return { tree, bar, note: browserEditNote(edit) };
 }
 
 function serveResource(
@@ -672,11 +673,21 @@ function serveDirectoryListing(
     query: filter,
     writable,
   });
+  const folder = basename(dir) || dir;
+  const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
+  const bar = browserHeader({
+    relativePath: dirRel === "" ? "/" : `${dirRel}/`,
+    absolutePath: dir,
+    name: folder,
+    meta: "",
+    back: entryDirHref(entry, parent, filter),
+    openHref: null,
+  });
   const body = "<section class=\"pane\">" + directoryView({
     id: entry.id,
     dir,
     dirRel,
-    folder: basename(dir) || dir,
+    folder,
     query: filter,
   }) + "</section>";
   const script = [
@@ -684,7 +695,7 @@ function serveDirectoryListing(
     streamScript({ id: entry.id, path: encodePath(dirRel), index: true, writable }),
   ].join("\n");
   const html = generatedPage({
-    title: basename(dir) || dir,
+    title: folder,
     body,
     nonce,
     script,
@@ -692,6 +703,7 @@ function serveDirectoryListing(
     bodyClass: "browser",
     theme: state.theme,
     tree,
+    bar,
     sessions: sessionsFor(state, entry.id),
   });
   return serveGenerated(req, headers, { nonce }, html);
@@ -740,9 +752,10 @@ function serveFileTarget(
         bodyClass: "browser",
         theme,
         tree: chrome.tree,
+        bar: chrome.bar,
         sessions,
       });
-      yield parts.head + "<section class=\"pane\">" + chrome.header;
+      yield parts.head + "<section class=\"pane\">" + chrome.note;
       yield* markdownChunks(file, transform);
       yield "</section>" + parts.tail;
     })();
@@ -774,22 +787,19 @@ function serveFileTarget(
     ): Response => {
       const html = generatedPage({
         title: name,
-        body: "<section class=\"pane\">" + chrome.header + content + "</section>",
+        body: "<section class=\"pane\">" + chrome.note + content + "</section>",
         nonce,
         script: pageScript,
         assets: ["directory.js"],
         bodyClass: pageOptions.bodyClass ?? "browser",
         theme,
         tree: chrome.tree,
+        bar: chrome.bar,
         sessions,
       });
       return serveGenerated(req, headers, { nonce, name: options.dispositionName, frame: pageOptions.frame }, html);
     };
-    const renderStream = (
-      contentHead: string,
-      chunks: AsyncIterable<string>,
-      assets: string[],
-    ): Response => {
+    const renderStream = (chunks: AsyncIterable<string>, assets: string[]): Response => {
       const parts = generatedPageParts({
         title: name,
         nonce,
@@ -798,10 +808,11 @@ function serveFileTarget(
         bodyClass: "browser",
         theme,
         tree: chrome.tree,
+        bar: chrome.bar,
         sessions,
       });
       const body = (async function* () {
-        yield parts.head + "<section class=\"pane\">" + chrome.header + contentHead;
+        yield parts.head + "<section class=\"pane\">" + chrome.note;
         yield* chunks;
         yield "</section>" + parts.tail;
       })();
@@ -809,26 +820,18 @@ function serveFileTarget(
     };
     switch (decision.renderer) {
       case "code":
-        return renderStream("<h1 class=\"path\">" + escapeHtml(name) + "</h1>", codeViewStream(file, name), []);
+        return renderStream(codeViewStream(file, name), []);
       case "csv":
-        return renderStream(
-          "<h1 class=\"path\">" + escapeHtml(name) + "</h1>",
-          csvViewStream(file, /\.tsv$/i.test(file) ? "\t" : ","),
-          [],
-        );
+        return renderStream(csvViewStream(file, /\.tsv$/i.test(file) ? "\t" : ","), []);
       case "notebook":
-        return renderStream("<h1 class=\"path\">" + escapeHtml(name) + "</h1>", notebookViewStream(file), []);
+        return renderStream(notebookViewStream(file), []);
       case "svg": {
         const reference = lastSegment(encodePath(rel));
-        const content = "<h1 class=\"path\">" + escapeHtml(name) + "</h1>" + svgView(reference, name).html;
-        return renderStatic(content);
+        return renderStatic(svgView(reference, name).html);
       }
       case "download": {
         const reference = lastSegment(encodePath(rel));
-        const content =
-          "<h1 class=\"path\">" + escapeHtml(name) + "</h1>" +
-          downloadView({ name, size: stat.size, href: downloadHref(reference) });
-        return renderStatic(content);
+        return renderStatic(downloadView({ name, size: stat.size, href: downloadHref(reference) }));
       }
     }
     const nativeKind = nativeKindFor(decision.type);
