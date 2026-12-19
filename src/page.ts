@@ -1638,9 +1638,9 @@ export async function* markdownChunks(
     let block: string[] = [];
     let blockSize = 0;
     // A blank line does not end a list, blockquote, indented code block or
-    // multi-line HTML block: hold one blank until the next real line says
-    // whether it continues, so loose lists and block HTML stay one block.
-    let pendingBlank = false;
+    // multi-line HTML block: hold the blanks until the next real line says
+    // whether it continues, so loose lists, code blocks and HTML stay whole.
+    let pendingBlanks = 0;
     const QUOTE = /^ {0,3}>/;
     const LIST = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
     const INDENT = /^(?: {4}|\t)/;
@@ -1685,7 +1685,7 @@ export async function* markdownChunks(
       const html = render(block);
       block = [];
       blockSize = 0;
-      pendingBlank = false;
+      pendingBlanks = 0;
       container = null;
       htmlClose = null;
       return html;
@@ -1716,6 +1716,7 @@ export async function* markdownChunks(
             yield render([...block, open.char.repeat(open.length)]);
             block = [];
             blockSize = 0;
+            pendingBlanks = 0;
             container = null;
             htmlClose = null;
           }
@@ -1723,21 +1724,24 @@ export async function* markdownChunks(
         continue;
       }
       if (line.trim() === "") {
-        if (block.length > 0) pendingBlank = true;
+        if (block.length > 0) pendingBlanks++;
         continue;
       }
-      if (pendingBlank && block.length > 0) {
+      if (pendingBlanks > 0 && block.length > 0) {
         const kept =
           htmlClose !== null || (container !== null && continuesContainer(container, line));
         if (!kept) {
           yield take();
         } else {
-          block.push("");
-          blockSize += 1;
-          pendingBlank = false;
+          // Keep the exact blank run (a <pre> or indented code block shows it),
+          // bounded by the same block limit as any other content.
+          const blanks = Math.min(pendingBlanks, BLOCK_LIMIT - blockSize);
+          for (let i = 0; i < blanks; i++) block.push("");
+          blockSize += blanks;
+          pendingBlanks = 0;
         }
-      } else if (pendingBlank) {
-        pendingBlank = false;
+      } else if (pendingBlanks > 0) {
+        pendingBlanks = 0;
       }
       if (fenceLine !== null) {
         fence = { char: fenceLine[1]![0]!, length: fenceLine[1]!.length, opening: line };
@@ -1748,13 +1752,16 @@ export async function* markdownChunks(
       if (/^ {0,3}#{1,6}[ \t]/.test(line) && block.length > 0) {
         yield take();
       }
-      if (block.length === 0) {
-        container = blockContainer(line);
+      if (block.length === 0) container = blockContainer(line);
+      // Types 1-5 can start mid-block (after a paragraph, without a blank
+      // line), so look for an opening marker on every line.
+      if (htmlClose === null) {
         htmlClose = htmlBlockClose(line);
+      } else if (htmlClose.test(line)) {
+        htmlClose = null;
       }
       block.push(line);
       blockSize += line.length + 1;
-      if (htmlClose !== null && htmlClose.test(line)) htmlClose = null;
       if (blockSize >= BLOCK_LIMIT) yield take();
     }
     if (block.length > 0) yield take();

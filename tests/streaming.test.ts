@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { markdownChunks, markdownTitle } from "../src/page.ts";
+import { markdownChunks, markdownTitle, renderMarkdown } from "../src/page.ts";
 import { collect, textLines } from "../src/stream.ts";
 import { codeViewStream, csvViewStream, notebookViewStream } from "../src/viewers.ts";
 
@@ -221,6 +221,19 @@ describe("markdownChunks", () => {
     expect(html).toContain("<pre>\nline one\n\nline two\n</pre>");
     expect(html).toContain("<!--\ncomment\n\n-->");
     expect(html).toContain("<p>After.</p>");
+  });
+
+  test("consecutive blanks and an HTML block after a paragraph keep streaming parity", async () => {
+    const source =
+      "<pre>\nline one\n\n\nline two\n</pre>\n\n" +
+      "    code one\n\n\n    code two\n\n" +
+      "para\n<!--\ncomment\n\n-->\n\n" +
+      "para\n<pre>\nraw one\n\nraw two\n</pre>\n";
+    const file = put("parity.md", source);
+    const html = await collect(markdownChunks(file));
+    expect(html).toContain("<pre>\nline one\n\n\nline two\n</pre>");
+    expect(html).toContain("<pre><code>code one\n\n\ncode two\n</code></pre>");
+    expect(html).toBe(renderMarkdown(source));
   });
 
   test("an unclosed frontmatter marker leaves the heading as the title", async () => {
