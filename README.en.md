@@ -14,8 +14,8 @@ http://127.0.0.1:8087/7p4wq8ze/dashboard.html?token=…
 ```
 
 Add `--lan` and the printed address is the LAN one, so a phone or tablet on the same network opens
-it directly. The common case is browsing AI output: the reports, charts, screenshots, PDFs and
-single-file HTML it leaves in temp directories are worth a glance, not a reader install.
+it directly. The common use is browsing AI output: reports, charts, screenshots, PDFs and
+single-file HTML left in temp directories are worth a glance, not a reader install.
 
 ## What it opens
 
@@ -53,12 +53,12 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 |  | binary |  | [sample.bin](examples/sample.bin) | [![A download page (binary)](examples/screenshots/bin.png)](examples/screenshots/bin.png) |
 |  | Office document |  | [sample.docx](examples/sample.docx) | [![A download page (Office document)](examples/screenshots/docx.png)](examples/screenshots/docx.png) |
 
-Examples and screenshots live in `examples/`: run `openx examples/` to open them all, and click an image to view it on its own. The Markdown syntax fixture is [`examples/gfm.md`](examples/gfm.md); each extension syntax family has its own file and row in this table.
+Examples and screenshots live in `examples/`: run `openx examples/`, open them one by one, and click an image to view it on its own. The Markdown syntax fixture is [`examples/gfm.md`](examples/gfm.md).
 
 ## Install
 
-With Bun 1.4 or newer, install straight from this repository: Bun fetches the source and links one
-shim, nothing to download or build.
+With Bun 1.4 or newer, install from this repository: Bun fetches the source and links one shim,
+with nothing to download or build.
 
 ```sh
 bun install -g github:whinc/openx
@@ -71,8 +71,8 @@ curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | 
 ```
 
 Or download `openx-<os>-<arch>` from Releases (darwin and linux, arm64 and x64) and `chmod +x` it.
-The binary is about 65 MB, compiled ahead of time with unused runtime features trimmed; on macOS,
-clear the quarantine attribute once with `xattr -d com.apple.quarantine <file>`.
+The binary is about 65 MB, compiled ahead of time with unused runtime trimmed; on macOS, clear a
+quarantine attribute with `xattr -d com.apple.quarantine <file>`.
 
 To upgrade, run `openx upgrade` or `bun update -g @whinc/openx`. `github:whinc/openx#v0.12.0` pins a
 release. npm is not published yet.
@@ -89,7 +89,7 @@ openx --disable-write docs/ # register the path read-only even when write mode i
 openx examples/            # the repository's samples, one file per supported type
 ```
 
-stdout carries nothing but URLs, one per line, so it feeds a script directly; warnings go to stderr. If the browser opener is missing or fails, one stderr line says why while the URL is still printed and the exit code stays 0. Add `?shell=0` to a page URL to drop openx's shell (top bar, tree, sessions) and keep only the content; Markdown reached from an HTML preview's iframe renders this way automatically.
+stdout carries only URLs, one per line, so it feeds a script directly; warnings go to stderr. If the browser opener is missing or fails, one stderr line says why while the URL is still printed and the exit code stays 0. Add `?shell=0` to a page URL to drop openx's shell (top bar, tree, sessions) and keep only the content; Markdown reached from an HTML preview iframe renders this way automatically.
 
 | Command | What it does |
 | --- | --- |
@@ -118,30 +118,37 @@ hide_hidden = false
 
 | Key | Description | Default |
 | --- | --- | --- |
-| `idle` | Seconds without activity before a session releases its watchers and streams; the link stays on a release page with a restore button; `0` never releases | `600` |
-| `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
-| `language` | Page interface language: `en` English or `zh-CN` Simplified Chinese | `en` |
-| `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
-| `gitignore` | Hide files and folders matched by `.gitignore` rules in both the tree and folder listing (version-control and OS metadata such as `.git`, `.svn`, `.hg`, `.DS_Store` and `Thumbs.db` is always hidden); the switch in the tree's Settings dialog saves to the browser and takes precedence when present, otherwise this value is the initial setting | `false` |
-| `hide_hidden` | Hide dotfiles and dotfolders such as `.env` and `.github`; independent of `gitignore` and toggled separately in the Settings dialog | `false` |
+| `idle` | Seconds without activity before a session releases its watchers and event streams; the link stays on a release page with a restore button; `0` never releases | `600` |
+| `theme` | Default page theme: `light`, `dark`, or `auto` (follow the system) | `auto` |
+| `language` | Page interface language: `en` or `zh-CN` | `en` |
+| `write` | Allow modifying files on directory pages; off by default, read the write risks below before enabling | `false` |
+| `gitignore` | Hide files matched by `.gitignore` rules in the tree and listing; version-control and OS metadata (`.git`, `.DS_Store`, and similar) are always hidden. The switch in the tree Settings dialog saves to the browser and takes precedence | `false` |
+| `hide_hidden` | Hide dotfiles and dotfolders; independent of `gitignore`, toggled separately in the tree Settings dialog | `false` |
 
-`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config file at start-up, so run `openx restart` after editing it.
+`--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config at start-up, so run `openx restart` after editing it.
 
 ## Worth knowing
 
-One background daemon serves every path on the fixed port 8087, and a session releases its
-watchers and event streams after 10 idle minutes by default while its link stays on a release
-page with a restore button; adjust `idle` in `~/.openx/config.toml` or pass `--idle 0` to
-never release. The sessions switcher (top right of a page) lists every session with a release
-or restore action per row and a top button that permanently closes all released sessions;
-`openx close` still revokes directly.
-A link carries a token, so it can go to someone on the same network, not somewhere public.
-`openx ~/notes/x.md` is served through `~/notes`, so do not open a directory that holds keys.
+- One background daemon serves every path on port 8087. After 10 idle minutes (`idle`), a session
+  releases its watchers and event streams while the link stays on a release page; `--idle 0` never
+  releases. The sessions switcher at the top right releases, restores or closes released sessions;
+  `openx close` revokes directly.
+- A link carries a token, so it can go to someone on the same network, never somewhere public.
+  `openx ~/notes/x.md` is served through `~/notes`; do not open a directory that holds keys.
+- Write mode is off by default: a directory entry becomes writable only after `write = true` and
+  `openx restart`. `openx --disable-write <path>` keeps one entry read-only across restarts and
+  plain `openx <path>`; to restore writes, run `openx close <id>` and register again. File entries
+  are always read-only.
+- A writable directory page supports creating, renaming, moving, duplicating, deleting and editing
+  files, confined to the registered directory. Deletes move entries to the system trash (macOS
+  `~/.Trash`, Linux `$XDG_DATA_HOME/Trash`). Only valid UTF-8, non-binary files up to 2 MiB are
+  editable; saves replace the file atomically, and an external change on disk reports a conflict
+  instead of being overwritten.
+- A writable daemon bound to a non-loopback address warns at start-up: anyone on the network can
+  modify files, and a same-origin HTML page shares the token and can call the write endpoints.
 
-Write mode is off by default: a directory entry becomes writable only after `write = true` is in the config and the daemon has been restarted. Mark one entry read-only with `openx --disable-write <path>`; the marker survives restart, plain `openx <path>` keeps it, and restoring writes means `openx close <id>` then registering again. File entries are always read-only. A writable directory page supports creating, renaming, moving, duplicating, deleting and editing files, all confined to the registered directory. Deletes move entries to the system trash (macOS `~/.Trash`, Linux `$XDG_DATA_HOME/Trash`). Only valid UTF-8, non-binary files of at most 2 MiB are editable, and saves replace the file atomically. If the file changed on disk, the editor reports a conflict instead of overwriting it. A writable daemon bound to a non-loopback address prints a start-up warning: anyone on the network can modify files over plaintext HTTP, and a same-origin served HTML page shares the origin token and can call the write endpoints. That is why write mode must be opted into.
-
-To host a real site, or to get HTTPS or cache headers, use `caddy` or `nginx`. openx only turns
-one local file into a link you can open.
+To host a site, or to get HTTPS or cache headers, use `caddy` or `nginx`. openx only turns one
+local file into a link you can open.
 
 Design notes live in [docs/adr](docs/adr) and the vocabulary in [GLOSSARY.md](GLOSSARY.md).
 
