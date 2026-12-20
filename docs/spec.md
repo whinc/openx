@@ -349,7 +349,7 @@ They are served at `/__assets/<build>/<name>`, where `<build>` is that hash, wit
 
 ### Browser handoff
 
-The URL is handed to `open` on macOS and `xdg-open` elsewhere, started detached so a blocking opener cannot hold the command. A failing opener is not an error: the URL is already on stdout, so the command still exits 0. The printed URL is the fallback contract, which is why it is emitted before the handoff is attempted.
+The URL is handed to `open` on macOS and `xdg-open` elsewhere, started detached so a blocking opener cannot hold the command. A failing or missing opener is not an error: the URL is already on stdout, so the command still exits 0, and one line on stderr says why the browser did not open (the opener's own message, or the spawn failure). The printed URL is the fallback contract, which is why it is emitted before the handoff is attempted.
 
 ### Command surface
 

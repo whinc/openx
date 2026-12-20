@@ -1636,6 +1636,7 @@ rc=$?
 
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
+echo "no display available" >&2
 exit 1
 SH
 chmod 755 "$tmp/bin/open"
@@ -1646,6 +1647,9 @@ OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/bin:$PATH" \
 rc=$?
 [ "$rc" -eq 0 ] && pass "a failing opener is not an error" || bad "a failing opener is not an error" "rc=$rc"
 [ "$(cat "$tmp/fail.out")" = "$url" ] && pass "the URL is printed even when the opener fails" || bad "the URL is printed even when the opener fails" "$(cat "$tmp/fail.out")"
+[ "$(wc -l <"$tmp/fail.err" | tr -d ' ')" = "1" ] && grep -q "could not open the browser.*no display available" "$tmp/fail.err" \
+  && pass "a failing opener prints one reason line" \
+  || bad "a failing opener prints one reason line" "$(cat "$tmp/fail.err")"
 
 # a missing opener is not an error either. The PATH holds Bun and the two tools
 # the npm shim needs to resolve its own symlink, and no open or xdg-open.
@@ -1658,6 +1662,9 @@ OPENX_RUNTIME_DIR="$tmp/rt" PATH="$tmp/nobin" \
 rc=$?
 [ "$rc" -eq 0 ] && pass "a missing opener is not an error" || bad "a missing opener is not an error" "rc=$rc"
 [ "$(cat "$tmp/missing.out")" = "$url" ] && pass "the URL is printed without an opener" || bad "the URL is printed without an opener" "$(cat "$tmp/missing.out")"
+[ "$(wc -l <"$tmp/missing.err" | tr -d ' ')" = "1" ] && grep -q "could not open the browser.*not found" "$tmp/missing.err" \
+  && pass "a missing opener prints one reason line" \
+  || bad "a missing opener prints one reason line" "$(cat "$tmp/missing.err")"
 
 rm -f "$tmp/opened"
 OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \

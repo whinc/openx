@@ -209,7 +209,7 @@ export async function main(argv: string[]): Promise<number> {
   const targets = parsed.paths.filter(isBrowsableUrl);
   const localPaths = parsed.paths.filter((path) => !isBrowsableUrl(path));
   if (targets.length > 0 && localPaths.length === 0) {
-    openTargets(targets, parsed);
+    await openTargets(targets, parsed);
     return 0;
   }
   parsed.paths = localPaths;
@@ -266,7 +266,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // Mixed targets open only after every local path validated, so one bad path
   // still aborts without any side effect.
-  if (targets.length > 0) openTargets(targets, parsed);
+  if (targets.length > 0) await openTargets(targets, parsed);
 
   const deadline = new Deadline(START_BUDGET_MS);
   const wanted: Wanted = { port, host, idle, write: preferences.config.write, explicit };
@@ -348,7 +348,7 @@ export async function main(argv: string[]): Promise<number> {
   // A follower is watching the log, not the page, so --attach takes the place
   // of the browser handoff rather than adding to it.
   if (parsed.attach) return followLog(paths, started.started);
-  if (!parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv))) handoff(entries[0]!.url);
+  if (!parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv))) await handoff(entries[0]!.url);
   return 0;
 }
 
@@ -883,10 +883,10 @@ function logTail(logPath: string, lines: number): string[] {
   }
 }
 
-function openTargets(targets: string[], parsed: Parsed): void {
+async function openTargets(targets: string[], parsed: Parsed): Promise<void> {
   for (const target of targets) {
     console.log(target);
-    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) handoff(target);
+    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) await handoff(target);
   }
 }
 
@@ -899,13 +899,47 @@ function isBrowsableUrl(arg: string): boolean {
   }
 }
 
-function handoff(url: string): void {
+/** The opener normally exits at once; a child still running after this has launched. */
+const OPENER_SETTLE_MS = 750;
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+async function handoff(url: string): Promise<void> {
   const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  let child: Bun.Subprocess<"ignore", "ignore", "pipe">;
   try {
-    Bun.spawn({ cmd: [opener, url], stdio: ["ignore", "ignore", "ignore"], detached: true }).unref();
-  } catch {
-    // The URL is already on stdout; a missing opener is not an error.
+    child = Bun.spawn({
+      cmd: [opener, url],
+      stdio: ["ignore", "ignore", "pipe"],
+      detached: true,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    note(`openx: could not open the browser: ${oneLine(message) || "opener not found"}`);
+    return;
   }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const code = await Promise.race([
+    child.exited,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), OPENER_SETTLE_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (code === null) {
+    child.unref();
+    void child.stderr.cancel().catch(() => {});
+    return;
+  }
+  if (code === 0) {
+    void child.stderr.cancel().catch(() => {});
+    return;
+  }
+  const raw = await new Response(child.stderr).text().catch(() => "");
+  const reason = oneLine(raw);
+  note(`openx: could not open the browser: ${reason || `${opener} exited with code ${code}`}`);
 }
 
 // --- following the log ----------------------------------------------------
