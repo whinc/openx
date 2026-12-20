@@ -1,0 +1,48 @@
+#!/bin/sh
+# pre-commit 门禁（随仓库跟踪；全局 core.hooksPath 会 exec 本文件）。
+# 跑 CI 里的快速检查与单测；e2e / package / channels 太慢，留给 CI 与发版前。
+# 绕过：git commit --no-verify。
+set -u
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  if [ -e "$(git rev-parse --git-dir)/$f" ]; then
+    echo "⏭  pre-commit: $f 进行中 → 跳过 openx 检查"
+    exit 0
+  fi
+done
+
+# GUI 客户端继承 launchd 的 PATH，可能找不到 bun
+if ! command -v bun >/dev/null 2>&1; then
+  for cand in "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+    if [ -x "$cand" ]; then
+      PATH="$(dirname "$cand"):$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+
+if ! command -v bun >/dev/null 2>&1; then
+  echo "❌ pre-commit 拦截：找不到 bun（PATH / ~/.bun/bin / /opt/homebrew/bin 均无）" >&2
+  exit 1
+fi
+if [ ! -d node_modules ]; then
+  echo "❌ pre-commit 拦截：node_modules 不存在，先跑 bun install" >&2
+  exit 1
+fi
+
+fail=0
+echo "🔍 pre-commit: openx 检查（vendor-assets / install.sh / typecheck / bun test）…"
+bun scripts/vendor-assets.ts --check || fail=1
+sh -n scripts/install.sh || fail=1
+bun run typecheck || fail=1
+bun test || fail=1
+
+if [ "$fail" -ne 0 ]; then
+  echo "❌ pre-commit 拦截：openx 检查失败（原始输出见上）" >&2
+  echo "   确需绕过：git commit --no-verify" >&2
+  exit 1
+fi
+echo "✅ pre-commit: openx 检查通过"
