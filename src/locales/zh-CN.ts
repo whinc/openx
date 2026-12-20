@@ -40,6 +40,14 @@ export const zhCN: Messages = {
   "tree.action.moveTo": "移动到…",
   "tree.action.duplicate": "创建副本",
   "tree.action.delete": "删除",
+  "tree.ignoredNoticeFile": "当前打开的文件被 .gitignore 忽略，仍按原样显示。可在目录树底部的「{{settings}}」中修改。",
+  "tree.ignoredNoticeDir": "当前打开的目录被 .gitignore 忽略，仍按原样显示。可在目录树底部的「{{settings}}」中修改。",
+
+  "settings.entry": "设置",
+  "settings.title": "设置",
+  "settings.ignoreGitignored": "隐藏被 .gitignore 忽略的文件",
+  "settings.ignoreGitignoredDescription":
+    "按各目录 .gitignore 的规则隐藏文件和文件夹（.git 始终隐藏）。关闭后目录树显示全部文件和文件夹。",
 
   "pane.filteredLead": "文件树已筛选为“",
   "pane.filteredTail": "”。",

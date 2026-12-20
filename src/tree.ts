@@ -4,7 +4,30 @@
 
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
+import { GitIgnore } from "./gitignore.ts";
+
+export interface TreeListOptions {
+  /** The root a .gitignore rule set belongs to; defaults to the listed directory. */
+  root?: string;
+  /** Hide entries matched by .gitignore rules under the root. */
+  gitignore?: boolean;
+  /** The listed directory's path relative to root, when the caller already knows it. */
+  base?: string;
+}
+
+function ignoreBase(root: string, dir: string): string {
+  let rel = relative(root, dir);
+  if (rel === ".." || rel.startsWith(".." + sep)) {
+    try {
+      rel = relative(realpathSync(root), realpathSync(dir));
+    } catch {
+      rel = "";
+    }
+  }
+  rel = rel.split(sep).join("/");
+  return rel === "" || rel === "." ? "" : rel + "/";
+}
 
 export interface TreeListing {
   /** The listed entries plus the chain down to the selected file. */
@@ -59,11 +82,19 @@ export function ancestors(rel: string): string[] {
 }
 
 /** One level under `prefix`, as the tree names it. */
-export function childListing(dir: string, prefix: string): { paths: string[]; unloaded: string[] } {
+export function childListing(
+  dir: string,
+  prefix: string,
+  options: TreeListOptions & { keep?: (path: string) => boolean } = {},
+): { paths: string[]; unloaded: string[] } {
   const paths: string[] = [];
   const unloaded: string[] = [];
+  const root = options.root ?? dir;
+  const rules = options.gitignore === true ? new GitIgnore(root) : null;
+  const base = rules === null ? "" : (options.base ?? ignoreBase(root, dir));
   for (const entry of readLevel(dir)) {
     const rel = prefix + entry.name + (entry.dir ? "/" : "");
+    if (rules !== null && rules.ignores(base + entry.name, entry.dir) && options.keep?.(rel) !== true) continue;
     paths.push(rel);
     if (entry.dir) unloaded.push(rel);
   }
@@ -75,7 +106,7 @@ export function childListing(dir: string, prefix: string): { paths: string[]; un
  * selected file so the tree can show it selected. Every directory not opened
  * along the way is marked unloaded, so expanding it fetches its children.
  */
-export function treeListing(dir: string, selected: string | null): TreeListing {
+export function treeListing(dir: string, selected: string | null, options: TreeListOptions = {}): TreeListing {
   // The caller may hand over a path that goes through a symlink (a temp
   // directory on macOS does); the ancestor check compares real paths.
   let base = dir;
@@ -88,8 +119,19 @@ export function treeListing(dir: string, selected: string | null): TreeListing {
   const unloaded: string[] = [];
   const expanded: string[] = [];
   const loaded = new Set<string>();
+  const root = options.root ?? dir;
+  const keep = new Set<string>();
+  if (selected !== null) {
+    keep.add(selected);
+    for (const rel of ancestors(selected)) keep.add(rel);
+  }
   const add = (absolute: string, prefix: string): void => {
-    const level = childListing(absolute, prefix);
+    const level = childListing(absolute, prefix, {
+      ...options,
+      root,
+      base: prefix,
+      keep: (path) => keep.has(path),
+    });
     paths.push(...level.paths);
     unloaded.push(...level.unloaded);
     loaded.add(prefix);
@@ -122,7 +164,7 @@ const FIND_VISIT = 4000;
  * invisible to its own filter; this is the answer it needs. The walk skips
  * `.git`, stops at a depth and a visit budget, and never leaves `dir`.
  */
-export function findListing(dir: string, query: string): { paths: string[] } {
+export function findListing(dir: string, query: string, options: TreeListOptions = {}): { paths: string[] } {
   const needle = query.trim().toLowerCase();
   if (needle === "") return { paths: [] };
   let base = dir;
@@ -131,6 +173,9 @@ export function findListing(dir: string, query: string): { paths: string[] } {
   } catch {
     return { paths: [] };
   }
+  const root = options.root ?? dir;
+  const rules = options.gitignore === true ? new GitIgnore(root) : null;
+  const ignoredBase = rules === null ? "" : ignoreBase(root, dir);
   // Breadth first, so a match beside the reader outranks one buried in
   // node_modules: the shallowest name is the one they can actually open.
   const hits: string[] = [];
@@ -155,6 +200,7 @@ export function findListing(dir: string, query: string): { paths: string[] } {
       // Two directories nobody wants in a name filter: one is history, the
       // other is thousands of packages that bury the reader's own file.
       if (entry.dir && (entry.name === ".git" || entry.name === "node_modules")) continue;
+      if (rules !== null && rules.ignores(ignoredBase + prefix + entry.name, entry.dir)) continue;
       const rel = prefix + entry.name + (entry.dir ? "/" : "");
       if (entry.name.toLowerCase().includes(needle)) hits.push(rel);
       else if (entry.dir) queue.push({ absolute: join(absolute, entry.name), prefix: rel, depth: depth + 1 });

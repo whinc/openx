@@ -20,6 +20,7 @@ if (process.env.OPENX_DAEMON === "1") {
     theme: preferences.config.theme,
     language: preferences.config.language,
     write: preferences.config.write,
+    gitignore: preferences.config.gitignore,
   });
 } else {
   process.exit(await main(argv));

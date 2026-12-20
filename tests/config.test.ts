@@ -40,7 +40,7 @@ describe("config", () => {
   test("idle, theme, language and write are read from the TOML file", () => {
     writeConfig('idle = 120\ntheme = "dark"\nlanguage = "zh-CN"\nwrite = true\n');
     const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
-    expect(config).toEqual({ idle: 120, theme: "dark", language: "zh-CN", write: true });
+    expect(config).toEqual({ idle: 120, theme: "dark", language: "zh-CN", write: true, gitignore: true });
     expect(warnings).toEqual([]);
   });
 
@@ -64,6 +64,24 @@ describe("config", () => {
       expect(config.write).toBe(false);
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("write");
+    }
+  });
+
+  test("gitignore is on by default and reads true or false", () => {
+    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(true);
+    writeConfig("gitignore = false\n");
+    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(false);
+    writeConfig("gitignore = true\n");
+    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(true);
+  });
+
+  test("a non-boolean gitignore value is ignored with a warning and stays on", () => {
+    for (const raw of ['gitignore = "false"', "gitignore = 0", "gitignore = [true]"]) {
+      writeConfig(raw + "\n");
+      const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+      expect(config.gitignore).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("gitignore");
     }
   });
 

@@ -40,6 +40,16 @@ export const en = {
   "tree.action.moveTo": "Move to…",
   "tree.action.duplicate": "Duplicate",
   "tree.action.delete": "Delete",
+  "tree.ignoredNoticeFile":
+    "This file is ignored by .gitignore and is still shown. Change this in {{settings}} at the bottom of the tree.",
+  "tree.ignoredNoticeDir":
+    "This folder is ignored by .gitignore and is still shown. Change this in {{settings}} at the bottom of the tree.",
+
+  "settings.entry": "Settings",
+  "settings.title": "Settings",
+  "settings.ignoreGitignored": "Hide files ignored by .gitignore",
+  "settings.ignoreGitignoredDescription":
+    "Hide files and folders matching each .gitignore (including .git). Turn off to show everything in the tree.",
 
   "pane.filteredLead": "The tree is filtered to “",
   "pane.filteredTail": "”.",

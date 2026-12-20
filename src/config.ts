@@ -19,9 +19,11 @@ export interface Config {
   language: Language;
   /** Allow file-tree writes on directory entries; off unless opted into. */
   write: boolean;
+  /** Hide directory-tree entries matched by .gitignore; this is the initial value when localStorage has none. */
+  gitignore: boolean;
 }
 
-export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", language: DEFAULT_LANGUAGE, write: false };
+export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", language: DEFAULT_LANGUAGE, write: false, gitignore: true };
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.HOME?.trim() || homedir();
@@ -106,5 +108,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
-  return { config: { idle, theme, language, write }, warnings };
+  let gitignore = DEFAULT_CONFIG.gitignore;
+  if ("gitignore" in raw) {
+    const value = raw.gitignore;
+    if (typeof value === "boolean") {
+      gitignore = value;
+    } else {
+      warnings.push(`openx: ignoring gitignore in ${file}: expected true or false`);
+    }
+  }
+
+  return { config: { idle, theme, language, write, gitignore }, warnings };
 }

@@ -106,6 +106,7 @@ Config (~/.openx/config.toml, read at daemon start; edits need openx restart):
   theme = "auto"    light, dark or auto
   language = "en"   interface language: en or zh-CN
   write = false     enable file-tree writes on directory entries
+  gitignore = true  hide directory-tree entries matched by .gitignore rules
 
 Subcommands:
   status            daemon state plus one line per entry

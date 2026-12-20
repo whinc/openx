@@ -9,6 +9,7 @@ import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { getLanguage, t } from "./i18n.ts";
 import { textChunks, textLines } from "./stream.ts";
+import { TREE_GITIGNORE_EVENT, TREE_GITIGNORE_KEY, TREE_SETTINGS_EVENT } from "./tree-prefs.ts";
 import type { BrowserTreeShell as FileTreeShell } from "./ui/browser.tsx";
 import { SESSION_MENU_SCRIPT } from "./ui/sessions.tsx";
 
@@ -362,6 +363,7 @@ aside.tree .tree-panel[hidden] { display: none; }
 [data-slot="dialog-content"].help-sheet,
 [data-slot="dialog-content"].move-dialog,
 [data-slot="dialog-content"].info-dialog,
+[data-slot="dialog-content"].settings-dialog,
 [data-slot="alert-dialog-content"].confirm-dialog { position: fixed; inset: 50% auto auto 50%; z-index: 21;
   transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
   border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px;
@@ -370,8 +372,25 @@ aside.tree .tree-panel[hidden] { display: none; }
 [data-slot="dialog-content"].help-sheet:focus,
 [data-slot="dialog-content"].move-dialog:focus,
 [data-slot="dialog-content"].info-dialog:focus,
+[data-slot="dialog-content"].settings-dialog:focus,
 [data-slot="alert-dialog-content"].confirm-dialog:focus { outline: none; }
 [data-slot="dialog-content"].info-dialog { width: min(480px, calc(100vw - 32px)); }
+[data-slot="dialog-content"].settings-dialog { width: min(420px, calc(100vw - 32px)); }
+.settings-dialog [data-slot="dialog-title"] { margin: 0 0 12px; padding: 0; border: 0; font-size: 15px; }
+.settings-dialog .settings-field { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 18px; }
+.settings-dialog [data-slot="switch"] { position: relative; flex: none; width: 34px; height: 20px; margin-top: 1px;
+  padding: 0; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-2); cursor: pointer; }
+.settings-dialog [data-slot="switch"][data-checked] { background: var(--accent); border-color: var(--accent); }
+.settings-dialog [data-slot="switch-thumb"] { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--card); transition: transform .12s ease; }
+.settings-dialog [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { transform: translateX(14px); }
+.settings-dialog [data-slot="switch"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.settings-dialog [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 600; }
+.settings-dialog [data-slot="field-description"] { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.settings-dialog .info-actions { margin: 0; text-align: right; }
+.settings-dialog button:not([data-slot="switch"]) { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border);
+  border-radius: 6px; background: var(--btn-bg); color: var(--text); cursor: pointer; }
+.settings-dialog button:not([data-slot="switch"]):hover { background: var(--btn-hover); }
 .info-dialog [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .info-dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px;
   margin: 0 0 16px; }
@@ -482,6 +501,14 @@ section.pane textarea.editor-text:focus { outline: 2px solid var(--focus); outli
 .tree-menu-content [data-slot="menu-separator"] { height: 1px; margin: 4px 0; background: var(--line); }
 aside.tree p.tree-note { margin: auto 0 0; padding: 8px 12px; border-top: 1px solid var(--line);
   color: var(--muted); font: 12px/1.5 ${PAGE_MONO}; }
+aside.tree .tree-settings { display: flex; padding: 6px 12px 10px; flex: none; }
+aside.tree .tree-settings-button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+  font: 500 12px/1.4 ${PAGE_FONT}; }
+aside.tree .tree-settings-button:hover { background: var(--hover); color: var(--text); }
+aside.tree .tree-settings-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+aside.tree .tree-settings-button svg { width: 14px; height: 14px; }
+@media (pointer: coarse) { aside.tree .tree-settings-button { min-height: 44px; } }
 /* finding nothing is not a warning: yellow is kept for what the disk did */
 aside.tree p.tree-nomatch { margin: 0; padding: 8px 12px; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--hover);
@@ -687,12 +714,16 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
 /* the change banner: fixed, so a notice never moves the document */
 #openx-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
   display: none; gap: 12px; align-items: center; justify-content: center;
-  padding: 8px 14px; background: var(--notice-bg); border-bottom: 1px solid var(--notice-line);
+  padding: 8px 14px; background: linear-gradient(var(--notice-bg), var(--notice-bg)), var(--bg);
+  border-bottom: 1px solid var(--notice-line);
   color: var(--text); font: 13px/1.4 ${PAGE_FONT}; box-shadow: var(--shadow-banner); }
 #openx-banner.show { display: flex; }
 #openx-banner button { font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line);
   border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
 #openx-banner button:hover { background: var(--notice-hover); }
+#openx-banner button.banner-link { padding: 0; border: 0; background: none; color: var(--accent);
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+#openx-banner button.banner-link:hover { background: none; }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
 figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
@@ -956,6 +987,12 @@ export function streamScript({ id, path, index, writable = false }: StreamScript
     __T_URL_EXPIRED__: JSON.stringify(t("stream.urlExpired")),
     __T_NO_LONGER_SERVED__: JSON.stringify(t("stream.noLongerServed")),
     __T_SERVER_STOPPED__: JSON.stringify(t("stream.serverStopped")),
+    __T_IGNORED_FILE__: JSON.stringify(t("tree.ignoredNoticeFile")),
+    __T_IGNORED_DIR__: JSON.stringify(t("tree.ignoredNoticeDir")),
+    __T_SETTINGS__: JSON.stringify(t("settings.entry")),
+    __PREF_KEY__: JSON.stringify(TREE_GITIGNORE_KEY),
+    __PREF_EVENT__: JSON.stringify(TREE_GITIGNORE_EVENT),
+    __SETTINGS_EVENT__: JSON.stringify(TREE_SETTINGS_EVENT),
   });
 }
 
@@ -964,6 +1001,10 @@ const CLIENT_CODE = String.raw`(function () {
   var counter = 0, seen = false, stream = null, pollTimer = null;
   var finished = false, declined = false;
   var bar = null, message = null, reload = null;
+  var changeShown = false, changeText = "", changeReload = false, ignoredDismissed = false;
+  var treeData = window.__openxTree || null;
+  var ignoredTarget = !!(treeData && treeData.ignoredTarget);
+  var ignoredIsDir = !!(treeData && treeData.ignoredIsDir);
 
   function make(tag, text) {
     var node = document.createElement(tag);
@@ -971,12 +1012,49 @@ const CLIENT_CODE = String.raw`(function () {
     return node;
   }
 
+  function readPref() {
+    try {
+      var raw = localStorage.getItem(__PREF_KEY__);
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+    } catch (error) {}
+    return !!(treeData && treeData.gitignore);
+  }
+
+  function render() {
+    if (changeShown) {
+      message.textContent = changeText;
+      reload.style.display = changeReload ? "" : "none";
+      bar.classList.add("show");
+      return;
+    }
+    if (ignoredTarget && !ignoredDismissed && readPref()) {
+      var template = ignoredIsDir ? __T_IGNORED_DIR__ : __T_IGNORED_FILE__;
+      var parts = template.split("{{settings}}");
+      message.textContent = "";
+      if (parts[0]) message.appendChild(document.createTextNode(parts[0]));
+      var link = make("button", __T_SETTINGS__);
+      link.type = "button";
+      link.className = "banner-link";
+      link.addEventListener("click", function () {
+        window.dispatchEvent(new Event(__SETTINGS_EVENT__));
+      });
+      message.appendChild(link);
+      if (parts[1]) message.appendChild(document.createTextNode(parts[1]));
+      reload.style.display = "none";
+      bar.classList.add("show");
+      return;
+    }
+    bar.classList.remove("show");
+  }
+
   // A dismissed banner stays down until the next event; a change never reloads
-  // the page by itself.
+  // the page by itself, and it wins the top slot while it is up.
   function show(text, canReload) {
-    message.textContent = text;
-    reload.style.display = canReload ? "" : "none";
-    bar.classList.add("show");
+    changeText = text;
+    changeReload = canReload;
+    changeShown = true;
+    render();
   }
 
   function build() {
@@ -1000,12 +1078,21 @@ const CLIENT_CODE = String.raw`(function () {
     dismiss.type = "button";
     dismiss.setAttribute("aria-label", __T_DISMISS__);
     dismiss.addEventListener("click", function () {
-      bar.classList.remove("show");
+      if (changeShown) {
+        changeShown = false;
+      } else {
+        ignoredDismissed = true;
+      }
+      render();
     });
     bar.appendChild(message);
     bar.appendChild(reload);
     bar.appendChild(dismiss);
     document.body.insertBefore(bar, document.body.firstChild);
+    window.addEventListener(__PREF_EVENT__, function () {
+      render();
+    });
+    render();
     // A reload keeps the reader where they were: the position was saved on the
     // way into the reload, and is restored here on the way out.
     try {

@@ -12,6 +12,7 @@ import {
 } from "@pierre/trees";
 import { setLanguage, t, type Language } from "../i18n.ts";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
+import { readGitignore, TREE_GITIGNORE_EVENT } from "../tree-prefs.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
 import {
@@ -50,6 +51,12 @@ interface TreeData {
   writable?: boolean;
   /** Tree-relative file paths the server found editable; absent on read-only pages. */
   editable?: string[];
+  /** The entry kind, and the config default for hiding .gitignore matches. */
+  entryKind: "file" | "dir";
+  gitignore: boolean;
+  /** Whether the current page target is itself ignored by .gitignore. */
+  ignoredTarget: boolean;
+  ignoredIsDir: boolean;
 }
 
 interface ChildPage {
@@ -163,6 +170,8 @@ function boot(data: TreeData): void {
   if (host === null) return;
   const treeHost = document.querySelector<HTMLElement>(".tree-host");
   const storageKey = `${EXPANDED_KEY}:${data.entry}:${data.dir}`;
+  // The saved browser choice wins; the config value rendered the first paint.
+  let hideIgnored = readGitignore(data.gitignore);
   // What the tree knows about, for the "no matches" line: the first paint's
   // paths plus every folder the reader has opened.
   const knownTreePaths = new Set(data.paths);
@@ -282,7 +291,7 @@ function boot(data: TreeData): void {
     clearTimeout(findTimer);
     findTimer = setTimeout(() => {
       const trail = data.dir === "" ? "" : data.dir + "/";
-      void fetch(`/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}`)
+      void fetch(`/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}&gitignore=${hideIgnored ? 1 : 0}`)
         .then((response) => (response.ok ? (response.json() as Promise<{ paths: string[] }>) : { paths: [] }))
         .then((page) => {
           // An answer for a query the reader has already replaced is dropped,
@@ -1843,10 +1852,85 @@ function boot(data: TreeData): void {
       window.location.assign(urlFor(file));
     },
   });
+  const fetchTreeChildren = async (
+    dir: string,
+    settings: string,
+  ): Promise<{ paths: string[]; unloaded: string[]; editable: string[] }> => {
+    const url = `/__tree/${data.entry}/${dir === "" ? "" : segment(dir)}?gitignore=${settings}`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`listing failed with ${response.status}`);
+    const page = (await response.json()) as ChildPage;
+    return { paths: page.paths, unloaded: page.unloadedDirectories, editable: page.editable ?? [] };
+  };
+  const treeAncestors = (path: string): string[] => {
+    const parts = path.replace(/\/+$/, "").split("/").filter(Boolean);
+    const chain: string[] = [];
+    for (let index = 1; index < parts.length; index++) chain.push(parts.slice(0, index).join("/") + "/");
+    return chain;
+  };
+  let refreshSequence = 0;
+  async function refreshTreeForGitignore(): Promise<void> {
+    const ticket = ++refreshSequence;
+    const settings = hideIgnored ? "1" : "0";
+    const kept = new Set<string>();
+    const anchorDirs = new Set<string>();
+    for (const selected of data.initialSelectedPaths) {
+      kept.add(selected);
+      for (const ancestor of treeAncestors(selected)) {
+        kept.add(ancestor);
+        anchorDirs.add(ancestor);
+      }
+    }
+    try {
+      const visible = new Set<string>(kept);
+      const editable = new Set<string>();
+      const wantDirs = new Set<string>(anchorDirs);
+      for (const path of expanded) wantDirs.add(path);
+      const dirs = [...wantDirs]
+        .filter((path) => treeAncestors(path).every((ancestor) => wantDirs.has(ancestor)))
+        .sort((left, right) => left.split("/").length - right.split("/").length);
+      const root = await fetchTreeChildren("", settings);
+      if (ticket !== refreshSequence) return;
+      for (const path of root.paths) visible.add(path);
+      for (const path of root.editable) editable.add(path);
+      const loaded = new Set<string>([""]);
+      for (const dir of dirs) {
+        if (!visible.has(dir)) continue;
+        const page = await fetchTreeChildren(dir, settings);
+        if (ticket !== refreshSequence) return;
+        loaded.add(dir);
+        for (const path of page.paths) visible.add(dir + path);
+        for (const path of page.unloaded) visible.add(dir + path);
+        for (const path of page.editable) editable.add(dir + path);
+      }
+      if (ticket !== refreshSequence) return;
+      for (const path of kept) visible.add(path);
+      for (const path of data.editable ?? []) if (visible.has(path)) editable.add(path);
+      knownTreePaths.clear();
+      for (const path of visible) knownTreePaths.add(path);
+      editablePaths.clear();
+      for (const path of editable) editablePaths.add(path);
+      model.resetPaths([...visible], {
+        initialExpandedPaths: [...wantDirs].filter((path) => visible.has(path)),
+        unloadedDirectories: [...visible].filter((path) => path.endsWith("/") && !loaded.has(path)),
+      });
+      if (activeQuery !== "") applySearch(activeQuery);
+      if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
+    } catch {
+      // A failed refresh keeps the tree the reader already has.
+    }
+  }
+  window.addEventListener(TREE_GITIGNORE_EVENT, (event) => {
+    const next = (event as CustomEvent<boolean>).detail;
+    const value = typeof next === "boolean" ? next : readGitignore(data.gitignore);
+    if (value === hideIgnored) return;
+    hideIgnored = value;
+    void refreshTreeForGitignore();
+  });
   const loader = model.loadOnExpand(async (directory, { signal }) => {
     const trail = data.dir === "" ? "" : data.dir + "/";
     try {
-      const response = await fetch(`/__tree/${data.entry}/${trail}${segment(directory)}`, { signal });
+      const response = await fetch(`/__tree/${data.entry}/${trail}${segment(directory)}?gitignore=${hideIgnored ? 1 : 0}`, { signal });
       if (!response.ok) throw new Error(`listing failed with ${response.status}`);
       // The daemon answers with the directory's own children; the model wants
       // every path from the tree's root down. A path a local move or search
@@ -1904,6 +1988,7 @@ function boot(data: TreeData): void {
     applySearch(data.query);
     if (document.activeElement === host) host.blur();
   }
+  if (hideIgnored !== data.gitignore) void refreshTreeForGitignore();
   // Filtering then walking is one gesture: Enter opens the first file the
   // filter found, and the down arrow hands the keyboard to that row. The
   // listener sits on the shadow root in the capture phase: the library's own

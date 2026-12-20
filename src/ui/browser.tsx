@@ -10,6 +10,8 @@ import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { getLanguage, t } from "../i18n.ts";
 import { formatBytes } from "../page.ts";
 import { editabilityForListing, type Editability } from "../fs-ops.ts";
+import { GitIgnore } from "../gitignore.ts";
+import type { EntryKind } from "../shared.ts";
 import { treeListing } from "../tree.ts";
 import { treeOptions, treeSurface } from "../tree-options.ts";
 import { TreeAside } from "./tree-aside.tsx";
@@ -31,6 +33,10 @@ export interface BrowserTreeInput {
   treeSelected?: string | null;
   query: string | null;
   writable?: boolean;
+  /** Entry kind decides the drawer default: directory entries open pinned, file entries stay folded. */
+  entryKind?: EntryKind;
+  /** Hide entries matched by .gitignore rules; the server renders this config default. */
+  gitignore?: boolean;
 }
 
 function scriptSafe(value: unknown): string {
@@ -44,17 +50,30 @@ export function browserTree({
   treeSelected,
   query,
   writable = false,
+  entryKind = "file",
+  gitignore = true,
 }: BrowserTreeInput): BrowserTreeShell {
-  const listing = treeListing(root, treeSelected === undefined ? selected : treeSelected);
+  const target = treeSelected === undefined ? selected : treeSelected;
+  const listing = treeListing(root, target, { gitignore });
   const editable = writable ? editabilityForListing(root, root, listing.paths).editable : undefined;
   const label = basename(root) || root;
   const paneName = selected === null ? null : basename(selected);
   const empty = listing.paths.length === 0;
+  const rules = new GitIgnore(root);
+  let ignoredTarget = false;
+  let ignoredIsDir = false;
+  if (selected !== null) {
+    ignoredTarget = rules.ignores(selected.replace(/\/+$/, ""), false);
+  } else if (target !== null && target !== undefined) {
+    const bare = target.replace(/\/+$/, "");
+    ignoredIsDir = true;
+    ignoredTarget = bare !== "" && rules.ignores(bare, true);
+  }
   const options = treeOptions(
     listing.paths,
     listing.unloaded,
     listing.expanded,
-    treeSelected === undefined ? selected : treeSelected,
+    target,
     query,
   );
   const treeHtml = empty
@@ -67,6 +86,8 @@ export function browserTree({
     paneName,
     paths: listing.paths,
     writable,
+    entryKind,
+    gitignore,
   };
   const asideHtml = renderToString(<TreeAside {...asideProps} />);
   const data = {
@@ -78,10 +99,16 @@ export function browserTree({
     language: getLanguage(),
     selected,
     query,
+    entryKind,
+    gitignore,
+    ignoredTarget,
+    ignoredIsDir,
     aside: {
       empty: asideProps.empty,
       label: asideProps.label,
       paneName: asideProps.paneName,
+      entryKind,
+      gitignore,
       ...(writable ? { writable: true } : {}),
     },
     ...(writable ? { writable: true, editable: editable ?? [] } : {}),

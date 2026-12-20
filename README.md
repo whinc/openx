@@ -104,6 +104,7 @@ idle = 600
 theme = "auto"
 language = "en"
 write = false
+gitignore = true
 ```
 
 | 配置项 | 描述 | 默认值 |
@@ -112,6 +113,7 @@ write = false
 | `theme` | 页面默认主题：`light` 亮色、`dark` 深色、`auto` 跟随系统 | `auto` |
 | `language` | 页面界面语言：`en` 英文、`zh-CN` 简体中文 | `en` |
 | `write` | 是否允许在目录页里修改文件（重命名、移动、删除、新建、复制、编辑）；默认只读，开启前请读下面的写风险 | `false` |
+| `gitignore` | 目录树是否按 `.gitignore` 规则隐藏被忽略的文件和文件夹（`.git` 始终隐藏）；目录树底部「设置」里的开关保存到浏览器的 localStorage，有记录时优先于这里，没有记录时才用这个值作为初始值 | `true` |
 
 命令行 `--idle` 和 `OPENX_IDLE` 优先于配置文件；配置值非法时会在 stderr 提示并回退默认值。配置文件在守护进程启动时读取，改完执行 `openx restart` 生效。
 

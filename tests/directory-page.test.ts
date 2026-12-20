@@ -43,6 +43,10 @@ interface TreeData {
   query: string | null;
   writable?: boolean;
   editable?: string[];
+  entryKind: "file" | "dir";
+  gitignore: boolean;
+  ignoredTarget: boolean;
+  ignoredIsDir: boolean;
 }
 
 function treeData(html: string): TreeData {
@@ -289,16 +293,57 @@ describe("directoryView", () => {
     expect(html).toContain('class="pane-listing" hidden');
   });
 
-  test("the tree and opening listing still show entries ignored by .gitignore", () => {
+  test("the tree hides entries ignored by .gitignore while the opening listing still shows them", () => {
     put(".gitignore", "dist/\n*.log\n");
     mkdirSync(join(root, "dist"));
+    put("dist/app.js", "x");
     put("app.log", "hello");
+    put("keep.txt", "ok");
+    mkdirSync(join(root, ".git"));
+    put(".git/HEAD", "ref: refs/heads/main\n");
     const html = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
     expect(html).toContain(`<a href="/${ID}/dist/">dist/</a>`);
     expect(html).toContain(`<a href="/${ID}/app.log">app.log</a>`);
     const { data } = pageTree({ entryId: ID, root, selected: null, query: null });
-    expect(data.paths).toContain("dist/");
-    expect(data.paths).toContain("app.log");
+    expect([...data.paths].sort()).toEqual([".gitignore", "keep.txt"]);
+    expect(data.gitignore).toBe(true);
+    const all = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: false });
+    expect(all.data.paths).toContain("dist/");
+    expect(all.data.paths).toContain("app.log");
+    expect(all.data.paths).toContain(".git/");
+  });
+
+  test("the selected ignored file stays in the tree and flags the ignored notice", () => {
+    put(".gitignore", "*.log\ndist/\n");
+    mkdirSync(join(root, "dist"));
+    put("app.log", "hello");
+    put("dist/out.md", "# out");
+    const file = pageTree({ entryId: ID, root, selected: "app.log", query: null });
+    expect(file.data.paths).toContain("app.log");
+    expect(file.data.ignoredTarget).toBe(true);
+    expect(file.data.ignoredIsDir).toBe(false);
+    const nested = pageTree({ entryId: ID, root, selected: "dist/out.md", query: null });
+    expect(nested.data.paths).toContain("dist/");
+    expect(nested.data.paths).toContain("dist/out.md");
+    expect(nested.data.ignoredTarget).toBe(true);
+    const dir = pageTree({ entryId: ID, root, selected: null, treeSelected: "dist/", query: null });
+    expect(dir.data.paths).toContain("dist/");
+    expect(dir.data.ignoredTarget).toBe(true);
+    expect(dir.data.ignoredIsDir).toBe(true);
+    const clean = pageTree({ entryId: ID, root, selected: "keep.txt", query: null });
+    expect(clean.data.ignoredTarget).toBe(false);
+  });
+
+  test("directory entries default the drawer pinned open and file entries stay folded", () => {
+    put("a.txt");
+    const dir = pageTree({ entryId: ID, root, selected: null, query: null, entryKind: "dir" });
+    expect(dir.tree.markup).toContain('data-pinned=""');
+    expect(dir.tree.markup).not.toContain('data-collapsed=""');
+    expect(dir.tree.markup).toContain('class="tree-settings-button"');
+    const file = pageTree({ entryId: ID, root, selected: "a.txt", query: null, entryKind: "file" });
+    expect(file.tree.markup).toContain('data-collapsed=""');
+    expect(file.tree.markup).not.toContain('data-pinned=""');
+    expect(file.tree.markup).toContain('class="tree-settings-button"');
   });
 });
 

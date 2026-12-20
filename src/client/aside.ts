@@ -9,6 +9,8 @@ export interface AsideData {
   label: string;
   paneName: string | null;
   writable?: boolean;
+  entryKind?: "file" | "dir";
+  gitignore?: boolean;
 }
 
 export function mountAside(data: AsideData, paths: string[]): void {
@@ -26,6 +28,8 @@ export function mountAside(data: AsideData, paths: string[]): void {
       paneName: data.paneName,
       paths,
       writable: data.writable === true,
+      entryKind: data.entryKind ?? "file",
+      gitignore: data.gitignore ?? true,
     }),
   );
 }

@@ -127,6 +127,7 @@ export interface DaemonOptions {
   theme: Theme;
   language: Language;
   write: boolean;
+  gitignore: boolean;
 }
 
 interface RegistryEntry extends Entry {
@@ -174,6 +175,7 @@ interface State {
   idleSeconds: number;
   theme: Theme;
   write: boolean;
+  gitignore: boolean;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
   log: RotatingLog;
@@ -223,6 +225,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     idleSeconds: options.idle,
     theme: options.theme,
     write: options.write,
+    gitignore: options.gitignore,
     server: null,
     listener: null,
     log: logFile,
@@ -673,6 +676,7 @@ function fileChrome(
   rel: string,
   filter: string | null,
   writable: boolean,
+  gitignore: boolean,
   options: FilePageOptions,
 ): FileChrome {
   const name = basename(file);
@@ -692,7 +696,15 @@ function fileChrome(
   });
   const tree =
     options.tree ??
-    browserTree({ entryId: entry.id, root: entry.root, selected: rel, query: filter, writable });
+    browserTree({
+      entryId: entry.id,
+      root: entry.root,
+      selected: rel,
+      query: filter,
+      writable,
+      entryKind: entry.kind,
+      gitignore,
+    });
   return { tree, bar, note: browserEditNote(edit) };
 }
 
@@ -752,6 +764,8 @@ function serveDirectoryTarget(
       selected: readmeRel,
       query: filter,
       writable,
+      entryKind: entry.kind,
+      gitignore: state.gitignore,
     });
     const inside = relative(dir, readme).split(sep).join("/");
     const insideBase = inside.includes("/") ? inside.slice(0, inside.lastIndexOf("/") + 1) : "";
@@ -788,6 +802,8 @@ function serveDirectoryListing(
     treeSelected: dirRel === "" ? null : dirRel + "/",
     query: filter,
     writable,
+    entryKind: entry.kind,
+    gitignore: state.gitignore,
   });
   const folder = basename(dir) || dir;
   const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
@@ -847,7 +863,7 @@ function serveFileTarget(
   const sessions = sessionsFor(state, entry.id);
 
   if (isMarkdownPath(file) && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -889,7 +905,7 @@ function serveFileTarget(
       : { inline: !wantsDownload, type: servedType || "application/octet-stream" };
 
   if (navigation && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -1002,15 +1018,20 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   const writable = state.write && entry.kind === "dir" && !entry.readOnly;
   // A filter is asked of the daemon because the tree has only loaded the levels
   // the reader opened: a name three folders down is not in its model yet.
-  const query = new URL(req.url).searchParams.get("q");
+  const params = new URL(req.url).searchParams;
+  const query = params.get("q");
+  // The browser's saved setting travels with each request; without it the
+  // daemon answers with the config default it rendered the page from.
+  const gitignoreParam = params.get("gitignore");
+  const gitignore = gitignoreParam === "1" ? true : gitignoreParam === "0" ? false : state.gitignore;
   if (query !== null) {
-    const found = findListing(dir, query);
+    const found = findListing(dir, query, { root: entry.root, gitignore });
     return json({
       ...found,
       ...(writable ? { editable: editabilityForListing(entry.root, dir, found.paths).editable } : {}),
     });
   }
-  const listing = childListing(dir, "");
+  const listing = childListing(dir, "", { root: entry.root, gitignore });
   return json({
     paths: listing.paths,
     unloadedDirectories: listing.unloaded,

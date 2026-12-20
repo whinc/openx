@@ -1,6 +1,6 @@
-// The unified browser page's tree drawer: hidden by default, opened from the
-// corner button or "/", and either an overlay sheet or a pinned side column.
-// The open/pinned state is remembered for the tab in sessionStorage.
+// The unified browser page's tree drawer: directory entries open pinned, file
+// entries start folded, and the user's own choice is remembered for the tab in
+// sessionStorage.
 
 import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -10,6 +10,7 @@ import { ConfirmHost } from "../client/confirm.tsx";
 import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
+import { SettingsDialog } from "../client/settings.tsx";
 
 export interface TreeAsideProps {
   treeHtml: string;
@@ -21,6 +22,8 @@ export interface TreeAsideProps {
   paths: string[];
   /** True only for a writable directory entry; controls render only then. */
   writable?: boolean;
+  entryKind?: "file" | "dir";
+  gitignore?: boolean;
 }
 
 const TREE_VIEW_KEY = "openx-tree-view";
@@ -69,6 +72,15 @@ function PinIcon() {
   );
 }
 
+function GearIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+    </svg>
+  );
+}
+
 /** A tree path as a URL: segments encoded, slashes kept. */
 function linkPath(path: string): string {
   return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
@@ -81,32 +93,40 @@ export function TreeAside({
   paneName,
   paths,
   writable = false,
+  entryKind = "file",
+  gitignore = true,
 }: TreeAsideProps) {
-  const [view, setView] = useState<TreeViewState>({ open: false, pinned: false });
+  const defaultPinned = entryKind === "dir";
+  const [view, setView] = useState<TreeViewState>({ open: defaultPinned, pinned: defaultPinned });
   const [narrow, setNarrow] = useState(false);
   const [restored, setRestored] = useState(false);
   const open = view.open;
   const pinned = view.pinned && !narrow;
+  const updateView = (updater: (current: TreeViewState) => TreeViewState): void => {
+    setView((current) => {
+      const next = updater(current);
+      rememberTreeView(next);
+      return next;
+    });
+  };
 
   // Restore this tab's drawer state before the tree boots, and follow the one
   // breakpoint that turns a pinned column back into an overlay.
   useEffect(() => {
     const stored = readTreeView();
-    if (stored !== null) setView(stored);
     const media = window.matchMedia(NARROW_QUERY);
+    setNarrow(media.matches);
+    if (stored !== null) setView(stored);
+    else if (media.matches && defaultPinned) setView({ open: false, pinned: defaultPinned });
     const sync = () => setNarrow(media.matches);
-    sync();
     media.addEventListener("change", sync);
     setRestored(true);
     return () => media.removeEventListener("change", sync);
-  }, []);
+  }, [defaultPinned]);
   useEffect(() => {
     if (!restored) return;
-    rememberTreeView(view);
-  }, [view, restored]);
-  useEffect(() => {
     document.body.classList.toggle("tree-pinned", pinned && open);
-  }, [pinned, open]);
+  }, [restored, pinned, open]);
   useEffect(() => {
     if (!restored) return;
     const bridge = window as unknown as { __openxAsideReady?: boolean };
@@ -115,7 +135,7 @@ export function TreeAside({
   }, [restored]);
   useEffect(() => {
     const onSession = () => {
-      if (!pinned) setView((current) => (current.open ? { ...current, open: false } : current));
+      if (!pinned) updateView((current) => (current.open ? { ...current, open: false } : current));
     };
     window.addEventListener("openx-session-open", onSession);
     return () => window.removeEventListener("openx-session-open", onSession);
@@ -145,23 +165,23 @@ export function TreeAside({
       if (inField && field !== null && field !== undefined && field.value !== "") return;
       event.preventDefault();
       event.stopPropagation();
-      setView((current) => ({ ...current, open: false }));
+      updateView((current) => ({ ...current, open: false }));
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open]);
 
   const changeOpen = (next: boolean) => {
-    setView((current) => ({ ...current, open: next }));
+    updateView((current) => ({ ...current, open: next }));
     if (next) {
       const sessions = document.querySelector<HTMLDetailsElement>("details.sessions-drawer");
       if (sessions !== null) sessions.open = false;
     }
   };
   const togglePin = () => {
-    setView((current) => ({ open: true, pinned: !current.pinned }));
+    updateView((current) => ({ open: true, pinned: !current.pinned }));
   };
-  const close = () => setView((current) => ({ ...current, open: false }));
+  const close = () => updateView((current) => ({ ...current, open: false }));
   const collapsed = !open;
 
   return (
@@ -245,6 +265,12 @@ export function TreeAside({
               </div>
             </noscript>
             <p className="tree-note">{t("tree.drawerNote")}</p>
+            <div className="tree-settings">
+              <button type="button" className="tree-settings-button">
+                <GearIcon />
+                {t("settings.entry")}
+              </button>
+            </div>
           </CollapsiblePanel>
         </Collapsible>
       </aside>
@@ -256,6 +282,7 @@ export function TreeAside({
       ) : null}
       <HelpSheet />
       <FileInfoDialog />
+      <SettingsDialog initialGitignore={gitignore} />
     </>
   );
 }

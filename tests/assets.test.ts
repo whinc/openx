@@ -115,6 +115,7 @@ describe("vendor-assets --check", () => {
       // the tree options it shares with the server.
       cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
       cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
+      cpSync(join(repo, "src", "tree-prefs.ts"), join(dir, "src", "tree-prefs.ts"));
       cpSync(join(repo, "src", "i18n.ts"), join(dir, "src", "i18n.ts"));
       cpSync(join(repo, "src", "language.ts"), join(dir, "src", "language.ts"));
       cpSync(join(repo, "src", "locales"), join(dir, "src", "locales"), { recursive: true });
