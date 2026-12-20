@@ -643,7 +643,17 @@ export function nativePage({
   sessions?: string;
 }): string {
   const body = nativeView(kind, src, name);
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions, bodyClass: "native" });
+  return entryPage({
+    name,
+    body,
+    nonce,
+    id,
+    path,
+    theme,
+    tree,
+    sessions,
+    bodyClass: kind === "frame" ? "native frame" : "native",
+  });
 }
 
 export interface NotebookPageInput {

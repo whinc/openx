@@ -747,6 +747,12 @@ figure.native-media video { display: block; max-width: 100%; max-height: calc(10
 figure.native-media.native-audio { min-height: 0; justify-content: flex-start; width: min(30rem, 100%); }
 figure.native-media.native-audio audio { display: block; width: 100%; max-width: 30rem; }
 iframe.native-frame { display: block; width: 100%; height: calc(100dvh - 190px); min-height: 60vh; border: 0; background: var(--bg); }
+/* an iframe page is its own document: it fills the content area edge to edge
+   under the top bar, with no centred column cap or side padding */
+body.frame main { max-width: none; margin: 0; padding: var(--bar-h, 48px) 0 0; }
+body.frame.tree-pinned main { margin-left: 280px; margin-right: 0; }
+body.frame section.pane > iframe.native-frame { max-width: none; margin: 0; }
+body.frame iframe.native-frame { height: calc(100dvh - var(--bar-h, 48px)); min-height: 0; }
 /* single-file tree drawer: a quiet corner button and a left sheet */
 aside.tree[data-drawer] { position: fixed; inset: 0; z-index: 45; height: auto; min-height: 0; display: block;
   background: none; border: 0; pointer-events: none; }

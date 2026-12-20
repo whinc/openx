@@ -322,6 +322,9 @@ esac
 grep -q '<iframe class="native-frame" src="page.html"' "$tmp/html.out" \
   && pass "html navigation gets the native frame page" \
   || bad "html navigation gets the native frame page" "$(grep -o '<iframe[^>]*>' "$tmp/html.out")"
+grep -q '<body class="browser native frame">' "$tmp/html.out" \
+  && pass "the html frame page fills the viewport" \
+  || bad "the html frame page fills the viewport" "$(grep -o '<body[^>]*>' "$tmp/html.out")"
 req -o "$tmp/html.raw" -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$html_path"
 grep -q '<h1>inline html</h1>' "$tmp/html.raw" && pass "html is served as written" || bad "html is served as written"
 # A remote script is admitted by the served-file policy and nothing else moves:

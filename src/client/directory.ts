@@ -690,6 +690,11 @@ function boot(data: TreeData): void {
       const nextPane = doc.querySelector<HTMLElement>("section.pane");
       const currentPane = document.querySelector<HTMLElement>("section.pane");
       if (nextPane === null || currentPane === null) return false;
+      // The server decides whether this page is an iframe layout; keep the
+      // pinned-tree class the client owns when adopting it.
+      const pinned = document.body.classList.contains("tree-pinned");
+      document.body.className = doc.body.className;
+      document.body.classList.toggle("tree-pinned", pinned);
       const imported = document.importNode(nextPane, true);
       currentPane.replaceWith(imported);
       document.title = doc.title;

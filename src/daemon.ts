@@ -954,7 +954,7 @@ function serveFileTarget(
     if (nativeKind !== null) {
       const src = lastSegment(encodePath(rel));
       return renderStatic(nativeView(nativeKind, src, name), {
-        bodyClass: "browser native",
+        bodyClass: nativeKind === "frame" ? "browser native frame" : "browser native",
         frame: nativeKind === "frame",
       });
     }
