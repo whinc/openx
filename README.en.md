@@ -89,7 +89,7 @@ openx --disable-write docs/ # register the path read-only even when write mode i
 openx examples/            # the repository's samples, one file per supported type
 ```
 
-stdout carries only URLs, one per line, so it feeds a script directly; warnings go to stderr. If the browser opener is missing or fails, one stderr line says why while the URL is still printed and the exit code stays 0. Add `?shell=0` to a page URL to drop openx's shell (top bar, tree, sessions) and keep only the content; Markdown reached from an HTML preview iframe renders this way automatically. Passing a URL on this machine's running daemon to `openx` also opens the shell-less page.
+stdout carries only URLs, one per line, so it feeds a script directly; warnings go to stderr. If the browser opener is missing or fails, one stderr line says why while the URL is still printed and the exit code stays 0. Add `?shell=0` to a page URL to drop openx's shell (top bar, tree, sessions) and keep only the content; Markdown reached from an HTML preview iframe renders this way automatically.
 
 | Command | What it does |
 | --- | --- |

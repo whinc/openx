@@ -349,7 +349,7 @@ They are served at `/__assets/<build>/<name>`, where `<build>` is that hash, wit
 
 ### Browser handoff
 
-The URL is handed to `open` on macOS and `xdg-open` elsewhere, started detached so a blocking opener cannot hold the command. A failing or missing opener is not an error: the URL is already on stdout, so the command still exits 0, and one line on stderr says why the browser did not open (the opener's own message, or the spawn failure). The printed URL is the fallback contract, which is why it is emitted before the handoff is attempted. An `http:`, `https:` or `file:` URL argument goes straight to the opener without starting the daemon; when its origin matches the live daemon in `server.json`, `shell=0` is added (unless a `shell` parameter is already present) so the browser opens the file itself rather than nesting a preview shell.
+The URL is handed to `open` on macOS and `xdg-open` elsewhere, started detached so a blocking opener cannot hold the command. A failing or missing opener is not an error: the URL is already on stdout, so the command still exits 0, and one line on stderr says why the browser did not open (the opener's own message, or the spawn failure). The printed URL is the fallback contract, which is why it is emitted before the handoff is attempted.
 
 ### Command surface
 

@@ -11,7 +11,7 @@ import {
   parseRouteSource,
   type ServerRecord,
 } from "../src/shared.ts";
-import { registrationNotes, shelllessUrl, startConflict } from "../src/cli.ts";
+import { registrationNotes, startConflict } from "../src/cli.ts";
 
 const record = (bind: string, port = 8087, origin = `http://${bind}:${port}`): ServerRecord => ({
   app: "openx",
@@ -169,22 +169,6 @@ describe("startConflict", () => {
   test("a wildcard daemon still refuses a loopback-only request", () => {
     const message = startConflict(record("0.0.0.0", 8087, "http://10.0.0.5:8087"), { host: "127.0.0.1" });
     expect(message).toContain("0.0.0.0:8087");
-  });
-});
-
-describe("shelllessUrl", () => {
-  test("a URL on our own daemon asks for the shell-less page", () => {
-    expect(shelllessUrl("http://127.0.0.1:8087/abc/page.html?token=t", record("127.0.0.1"))).toBe(
-      "http://127.0.0.1:8087/abc/page.html?token=t&shell=0",
-    );
-  });
-
-  test("an explicit shell choice and other origins are left alone", () => {
-    expect(shelllessUrl("http://127.0.0.1:8087/abc/?shell=1", record("127.0.0.1"))).toBe(
-      "http://127.0.0.1:8087/abc/?shell=1",
-    );
-    expect(shelllessUrl("https://example.com/a?b=1", record("127.0.0.1"))).toBe("https://example.com/a?b=1");
-    expect(shelllessUrl("http://127.0.0.1:8087/abc/", null)).toBe("http://127.0.0.1:8087/abc/");
   });
 });
 

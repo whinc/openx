@@ -101,8 +101,6 @@ import {
   encodePath,
   encodeSegment,
   eventFrame,
-  SHELL_PARAM,
-  SHELL_VALUE,
   entryUrlFor,
   isWildcardAddress,
   lanDiscovery,
@@ -633,6 +631,10 @@ function sessionsFor(state: State, currentId: string): string {
   }
   return sessionMenuHtml(items);
 }
+
+/** `?shell=0` drops the top bar, tree and sessions: the rendered content alone. */
+const SHELL_PARAM = "shell";
+const SHELL_VALUE = "0";
 
 /** The page wrapper a native preview gets: image, media or a framed document. */
 function nativeKindFor(type: string): NativeKind | null {
