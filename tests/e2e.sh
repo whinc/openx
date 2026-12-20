@@ -1607,6 +1607,17 @@ sleep 0.5
 [ "$out" = "$url_target" ] && pass "a URL argument prints itself" || bad "a URL argument prints itself" "got=$out"
 [ "$(cat "$tmp/opened" 2>/dev/null)" = "$url_target" ] && pass "the opener receives the URL argument" || bad "the opener receives the URL argument" "got=$(cat "$tmp/opened" 2>/dev/null)"
 [ ! -e "$tmp/rt-url/server.json" ] && pass "a URL argument starts no daemon" || bad "a URL argument starts no daemon" "$(ls "$tmp/rt-url" 2>/dev/null)"
+# A URL on the running daemon is a file preview, not a wrapper to nest: the
+# browser is sent to the shell-less page so the file itself opens.
+rm -f "$tmp/opened"
+own_bare="${url}&shell=0"
+out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
+  "$cli_bin" "$url" 2>"$tmp/url-own.err")
+rc=$?
+sleep 0.5
+[ "$rc" -eq 0 ] && pass "an own-daemon URL exits 0" || bad "an own-daemon URL exits 0" "rc=$rc $(cat "$tmp/url-own.err")"
+[ "$out" = "$own_bare" ] && pass "an own-daemon URL prints shell-less" || bad "an own-daemon URL prints shell-less" "got=$out"
+[ "$(cat "$tmp/opened" 2>/dev/null)" = "$own_bare" ] && pass "the opener receives the shell-less own-daemon URL" || bad "the opener receives the shell-less own-daemon URL" "got=$(cat "$tmp/opened" 2>/dev/null)"
 rm -f "$tmp/opened"
 out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-url" \
   "$cli_bin" --no-open "file://$tmp/notes.txt" 2>"$tmp/url-file.err")

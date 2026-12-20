@@ -18,6 +18,8 @@ import {
   PROTOCOL_VERSION,
   READY_TIMEOUT_MS,
   REGISTRATION_RESERVE_MS,
+  SHELL_PARAM,
+  SHELL_VALUE,
   START_BUDGET_MS,
   VERSION,
   Deadline,
@@ -86,7 +88,8 @@ const USAGE = `Usage: openx [options] <path...>
        openx status | ls | url <id> | close <id...|--all> | stop | restart | upgrade
 
 Turn a local file or directory into a temporary local URL and print it.
-An http:, https: or file: URL skips the daemon and opens directly in the browser.
+An http:, https: or file: URL skips the daemon and opens directly in the browser;
+  a URL on this daemon opens shell-less.
 One daemon serves every path; a session is released after --idle seconds without
 activity and its link stays on a release page with a restore button.
 
@@ -884,10 +887,30 @@ function logTail(logPath: string, lines: number): string[] {
 }
 
 async function openTargets(targets: string[], parsed: Parsed): Promise<void> {
+  const record = readServerRecord(runtimePaths(process.env));
+  const own = record && recordAlive(record) ? record : null;
   for (const target of targets) {
-    console.log(target);
-    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) await handoff(target);
+    const url = shelllessUrl(target, own);
+    console.log(url);
+    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) await handoff(url);
   }
+}
+
+/**
+ * A link back to this daemon is a file preview, not a page to nest in our
+ * chrome: ask for the shell-less document so the browser shows the file itself.
+ */
+export function shelllessUrl(url: string, record: ServerRecord | null): string {
+  if (!record) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.origin !== record.origin || parsed.searchParams.has(SHELL_PARAM)) return url;
+  parsed.searchParams.set(SHELL_PARAM, SHELL_VALUE);
+  return parsed.toString();
 }
 
 function isBrowsableUrl(arg: string): boolean {

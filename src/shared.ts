@@ -24,6 +24,9 @@ export const PROTOCOL_VERSION = 1;
 export const DEFAULT_PORT = 8087;
 export const DEFAULT_IDLE = 600;
 export const FORBIDDEN_LINE = "openx: token missing or expired — re-run the command that printed this URL";
+/** `?shell=0` drops the page chrome; any other value keeps it. */
+export const SHELL_PARAM = "shell";
+export const SHELL_VALUE = "0";
 
 /** The whole cold-start path is one deadline; nothing inside it extends it. */
 export const START_BUDGET_MS = 15_000;
