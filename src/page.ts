@@ -300,6 +300,8 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code, pre { font-family: ${PAGE_MONO}; }
 code { background: var(--code-bg); padding: .2em .4em; border-radius: 6px; font-size: 85%; }
+/* long inline code wraps instead of widening a narrow page */
+:not(pre) > code { overflow-wrap: anywhere; }
 pre { background: var(--surface); border: 0; border-radius: 6px; padding: 16px; overflow: auto;
   font-size: 85%; line-height: 1.45; }
 pre code { background: none; padding: 0; font-size: 100%; }
