@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { TreeAside } from "../ui/tree-aside.tsx";
 import type { EntryKind } from "../shared.ts";
+import type { TreeViewState } from "../tree-prefs.ts";
 
 export interface AsideData {
   empty: boolean;
@@ -12,6 +13,8 @@ export interface AsideData {
   writable?: boolean;
   entryKind?: EntryKind;
   gitignore?: boolean;
+  initialView?: TreeViewState;
+  remembered?: boolean;
 }
 
 export function mountAside(data: AsideData, paths: string[]): void {
@@ -31,6 +34,8 @@ export function mountAside(data: AsideData, paths: string[]): void {
       writable: data.writable === true,
       entryKind: data.entryKind ?? "file",
       gitignore: data.gitignore ?? true,
+      initialView: data.initialView,
+      remembered: data.remembered === true,
     }),
   );
 }

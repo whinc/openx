@@ -51,6 +51,7 @@ import {
   type EditBaseline,
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath } from "./tree.ts";
+import { defaultTreeView, treeViewFromCookie, type TreeViewState } from "./tree-prefs.ts";
 import {
   browserEditNote,
   browserHeader,
@@ -661,14 +662,22 @@ interface FilePageOptions {
   linkBase?: string;
   /** The inline disposition name; omitted when a README keeps the directory URL. */
   dispositionName?: string;
-  /** Body classes for a page whose target is a directory (defaults to browser). */
-  bodyClass?: string;
 }
 
 interface FileChrome {
   tree: BrowserTreeShell;
   bar: string;
   note: string;
+}
+
+/** The drawer choice the browser sent, or null when it has none. */
+function requestTreeView(req: Request): TreeViewState | null {
+  return treeViewFromCookie(req.headers.get("cookie"));
+}
+
+/** The first-paint page class: a pinned open drawer owns the left column. */
+function browserBodyClass(entry: Entry, view: TreeViewState): string {
+  return view.open && view.pinned ? "browser tree-pinned" : "browser";
 }
 
 function fileChrome(
@@ -679,6 +688,7 @@ function fileChrome(
   filter: string | null,
   writable: boolean,
   gitignore: boolean,
+  treeView: TreeViewState | null,
   options: FilePageOptions,
 ): FileChrome {
   const name = basename(file);
@@ -706,6 +716,7 @@ function fileChrome(
       writable,
       entryKind: entry.kind,
       gitignore,
+      treeView,
     });
   return { tree, bar, note: browserEditNote(edit) };
 }
@@ -760,6 +771,7 @@ function serveDirectoryTarget(
       return serveDirectoryListing(req, headers, state, entry, dir, dirRel, filter, writable);
     }
     const readmeRel = servedRel(entry, readme);
+    const treeView = requestTreeView(req);
     const tree = browserTree({
       entryId: entry.id,
       root: entry.root,
@@ -769,6 +781,7 @@ function serveDirectoryTarget(
       entryKind: entry.kind,
       gitignore: state.gitignore,
       directoryTarget: dirRel,
+      treeView,
     });
     const inside = relative(dir, readme).split(sep).join("/");
     const insideBase = inside.includes("/") ? inside.slice(0, inside.lastIndexOf("/") + 1) : "";
@@ -782,7 +795,6 @@ function serveDirectoryTarget(
       streamPath: encodePath(dirRel),
       streamIndex: true,
       linkBase,
-      bodyClass: entry.kind === "dir" ? "browser tree-pinned" : "browser",
     });
   }
   return serveDirectoryListing(req, headers, state, entry, dir, dirRel, filter, writable);
@@ -799,6 +811,8 @@ function serveDirectoryListing(
   writable: boolean,
 ): Response {
   const nonce = crypto.randomUUID();
+  const treeView = requestTreeView(req);
+  const view = treeView ?? defaultTreeView(entry.kind);
   const tree = browserTree({
     entryId: entry.id,
     root: entry.root,
@@ -809,6 +823,7 @@ function serveDirectoryListing(
     entryKind: entry.kind,
     gitignore: state.gitignore,
     directoryTarget: dirRel,
+    treeView,
   });
   const folder = basename(dir) || dir;
   const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
@@ -837,7 +852,7 @@ function serveDirectoryListing(
     nonce,
     script,
     assets: ["directory.js"],
-    bodyClass: entry.kind === "dir" ? "browser tree-pinned" : "browser",
+    bodyClass: browserBodyClass(entry, view),
     theme: state.theme,
     tree,
     bar,
@@ -866,10 +881,12 @@ function serveFileTarget(
   const reported = Bun.file(file).type || "";
   const servedType = mediaType(reported);
   const sessions = sessionsFor(state, entry.id);
-  const pageClass = options.bodyClass ?? "browser";
+  const treeView = requestTreeView(req);
+  const view = treeView ?? defaultTreeView(entry.kind);
+  const pageClass = browserBodyClass(entry, view);
 
   if (isMarkdownPath(file) && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -911,7 +928,7 @@ function serveFileTarget(
       : { inline: !wantsDownload, type: servedType || "application/octet-stream" };
 
   if (navigation && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -976,7 +993,7 @@ function serveFileTarget(
     if (nativeKind !== null) {
       const src = lastSegment(encodePath(rel));
       return renderStatic(nativeView(nativeKind, src, name), {
-        bodyClass: nativeKind === "frame" ? "browser native frame" : "browser native",
+        bodyClass: `${pageClass} ${nativeKind === "frame" ? "native frame" : "native"}`,
         frame: nativeKind === "frame",
       });
     }

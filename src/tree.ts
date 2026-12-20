@@ -53,6 +53,16 @@ function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolea
 }
 
 /** A stat only for entries the directory listing cannot classify itself. */
+function entryIsDirectory(dir: string, entry: Dirent): boolean {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
+  try {
+    return statSync(join(dir, entry.name)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function readLevel(dir: string): { name: string; dir: boolean }[] {
   let entries: Dirent[];
   try {
@@ -61,15 +71,7 @@ function readLevel(dir: string): { name: string; dir: boolean }[] {
     return [];
   }
   return entries
-    .map((entry) => {
-      if (entry.isDirectory()) return { name: entry.name, dir: true };
-      if (!entry.isSymbolicLink()) return { name: entry.name, dir: false };
-      try {
-        return { name: entry.name, dir: statSync(join(dir, entry.name)).isDirectory() };
-      } catch {
-        return { name: entry.name, dir: false };
-      }
-    })
+    .map((entry) => ({ name: entry.name, dir: entryIsDirectory(dir, entry) }))
     .sort(order);
 }
 
@@ -81,24 +83,122 @@ export function ancestors(rel: string): string[] {
   return chain;
 }
 
-/** One level under `prefix`, as the tree names it. */
+interface VisibleEntry {
+  name: string;
+  dir: boolean;
+  rel: string;
+}
+
+function visibleChildren(
+  dir: string,
+  prefix: string,
+  base: string,
+  rules: GitIgnore | null,
+  keep?: (path: string) => boolean,
+): VisibleEntry[] {
+  const children: VisibleEntry[] = [];
+  for (const entry of readLevel(dir)) {
+    const rel = prefix + entry.name + (entry.dir ? "/" : "");
+    if (rules !== null && rules.ignores(base + entry.name, entry.dir) && keep?.(rel) !== true) continue;
+    children.push({ name: entry.name, dir: entry.dir, rel });
+  }
+  return children;
+}
+
+/**
+ * The one visible child of `dir` when it is a directory, or null. Stops at a
+ * second visible entry: only a folder whose sole visible child is another
+ * folder is part of a compact chain.
+ */
+function singleDirectoryChild(
+  dir: string,
+  prefix: string,
+  base: string,
+  rules: GitIgnore | null,
+  keep?: (path: string) => boolean,
+): { name: string; rel: string } | null {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  let only: VisibleEntry | null = null;
+  for (const entry of entries) {
+    const childDir = entryIsDirectory(dir, entry);
+    const rel = prefix + entry.name + (childDir ? "/" : "");
+    if (rules !== null && rules.ignores(base + entry.name, childDir) && keep?.(rel) !== true) continue;
+    if (only !== null) return null;
+    only = { name: entry.name, dir: childDir, rel };
+  }
+  return only !== null && only.dir ? { name: only.name, rel: only.rel } : null;
+}
+
+/**
+ * One level under `prefix`, as the tree names it, plus the chains of folders
+ * below each folder that holds only one folder itself. Those chain paths let
+ * the tree compact a/, a/b/, a/b/c/ into one `a/b/c` row instead of making the
+ * reader open every level; only the chain's last folder lacks its children.
+ */
 export function childListing(
   dir: string,
   prefix: string,
   options: TreeListOptions & { keep?: (path: string) => boolean } = {},
 ): { paths: string[]; unloaded: string[] } {
   const paths: string[] = [];
-  const unloaded: string[] = [];
+  const unloaded = new Set<string>();
   const root = options.root ?? dir;
   const rules = options.gitignore === true ? new GitIgnore(root) : null;
   const base = rules === null ? "" : (options.base ?? ignoreBase(root, dir));
-  for (const entry of readLevel(dir)) {
-    const rel = prefix + entry.name + (entry.dir ? "/" : "");
-    if (rules !== null && rules.ignores(base + entry.name, entry.dir) && options.keep?.(rel) !== true) continue;
-    paths.push(rel);
-    if (entry.dir) unloaded.push(rel);
+  let rootReal = root;
+  try {
+    rootReal = realpathSync(root);
+  } catch {
+    // an unreadable root simply prevents descent below it
   }
-  return { paths, unloaded };
+  const insideRoot = (real: string): boolean =>
+    real === rootReal || real.startsWith(rootReal + sep);
+  const followChain = (startAbs: string, startRel: string, startBase: string): void => {
+    let abs = startAbs;
+    let rel = startRel;
+    let levelBase = startBase;
+    const visited = new Set<string>();
+    while (true) {
+      let real: string;
+      try {
+        real = realpathSync(abs);
+      } catch {
+        return;
+      }
+      if (!insideRoot(real) || visited.has(real)) return;
+      visited.add(real);
+      const next = singleDirectoryChild(abs, rel, levelBase, rules, options.keep);
+      if (next === null) return;
+      const childAbs = join(abs, next.name);
+      let childReal: string;
+      try {
+        childReal = realpathSync(childAbs);
+      } catch {
+        return;
+      }
+      if (!insideRoot(childReal) || visited.has(childReal)) return;
+      // The current folder's only child is now listed, so it is loaded; the
+      // child takes its place as the terminal folder whose children are not.
+      unloaded.delete(rel);
+      paths.push(next.rel);
+      unloaded.add(next.rel);
+      abs = childAbs;
+      rel = next.rel;
+      levelBase += next.name + "/";
+    }
+  };
+  for (const child of visibleChildren(dir, prefix, base, rules, options.keep)) {
+    paths.push(child.rel);
+    if (!child.dir) continue;
+    unloaded.add(child.rel);
+    followChain(join(dir, child.name), child.rel, base + child.name + "/");
+  }
+  return { paths, unloaded: [...unloaded] };
 }
 
 /**
@@ -116,7 +216,8 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
     // an unreadable directory simply lists nothing
   }
   const paths: string[] = [];
-  const unloaded: string[] = [];
+  const seen = new Set<string>();
+  const unloaded = new Set<string>();
   const expanded: string[] = [];
   const loaded = new Set<string>();
   const root = options.root ?? dir;
@@ -132,8 +233,13 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
       base: prefix,
       keep: (path) => keep.has(path),
     });
-    paths.push(...level.paths);
-    unloaded.push(...level.unloaded);
+    // A chain listing can already carry a level an ancestor listing repeats.
+    for (const path of level.paths) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      paths.push(path);
+    }
+    for (const path of level.unloaded) unloaded.add(path);
     loaded.add(prefix);
   };
 
@@ -150,7 +256,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
     expanded.push(rel);
     add(absolute, rel);
   }
-  return { paths, unloaded: unloaded.filter((path) => !loaded.has(path)), expanded };
+  return { paths, unloaded: [...unloaded].filter((path) => !loaded.has(path)), expanded };
 }
 
 /** How far and how much a filter sweep may look. */

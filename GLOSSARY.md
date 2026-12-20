@@ -74,11 +74,13 @@ its session from releasing.
 in `<aside>`, the file named by `?file=` rendered in the pane beside it; with no `?file=`
 the page opens the directory's README (looked up in `.github/`, the directory itself, then
 `docs/`) without changing the URL. The tree lists the page's own level plus the levels
-leading to that file; any other folder is fetched from `/__tree/<id>/<dir>` when it is
+leading to that file, and follows a chain of folders that each hold only one folder so it
+reads as one `a/b/c` row; any other folder is fetched from `/__tree/<id>/<dir>` when it is
 opened. Clicking a folder's name follows its link to that folder's own directory page
 (which opens on its README); its icon or the rest of the row expands it in place. Directory
 entries open the tree pinned beside the pane and file entries start with it collapsed;
-only an explicit pin or close is remembered for the tab. The tree hides entries matched by
+only an explicit pin or close is remembered, in a cookie so the server paints the same
+first frame the client hydrates. The tree hides entries matched by
 the root directory's `.gitignore` files unless the footer Settings dialog turns hiding off;
 that choice lives in localStorage, seeded by the config `gitignore` value, and a selected
 ignored target stays visible with the Banner explaining it. It replaced the `ls -al` index (ADR 0004).

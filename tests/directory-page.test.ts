@@ -48,6 +48,7 @@ interface TreeData {
   gitignore: boolean;
   ignoredTarget: boolean;
   ignoredIsDir: boolean;
+  flattenEmptyDirectories?: boolean;
 }
 
 function treeData(html: string): TreeData {
@@ -379,6 +380,84 @@ describe("directoryView", () => {
     expect(file.tree.markup).toContain('data-collapsed=""');
     expect(file.tree.markup).not.toContain('data-pinned=""');
     expect(file.tree.markup).toContain('class="tree-settings-button"');
+  });
+
+  test("a chain of single-folder children is listed through to its deepest folder", () => {
+    put("a/b/c/deep.txt", "x");
+    put("top.txt", "y");
+
+    const { tree, data } = pageTree({ entryId: ID, root, selected: null, query: null });
+
+    expect(data.paths).toEqual(["a/", "a/b/", "a/b/c/", "top.txt"]);
+    expect(data.unloadedDirectories).toEqual(["a/b/c/"]);
+    expect(data.flattenEmptyDirectories).toBe(true);
+    expect(tree.markup).toContain("data-item-flattened-path");
+    expect(tree.markup).toContain('data-item-path="a/b/c/"');
+  });
+
+  test("a single file ends a folder chain without folding the file into the row", () => {
+    put("a/b/only.txt", "x");
+
+    const { data } = pageTree({ entryId: ID, root, selected: null, query: null });
+
+    expect(data.paths).toEqual(["a/", "a/b/"]);
+    expect(data.unloadedDirectories).toEqual(["a/b/"]);
+  });
+
+  test("a folder with a sibling or a single file does not compact into a chain", () => {
+    put("a/b/one.txt", "x");
+    put("a/two.txt", "y");
+
+    const { data } = pageTree({ entryId: ID, root, selected: null, query: null });
+
+    expect(data.paths).toEqual(["a/"]);
+    expect(data.unloadedDirectories).toEqual(["a/"]);
+    put("single/only.txt", "z");
+    const single = pageTree({ entryId: ID, root, selected: null, query: null });
+    expect(single.data.paths).toContain("single/");
+    expect(single.data.paths).not.toContain("single/only.txt");
+    expect(single.data.unloadedDirectories).toContain("single/");
+  });
+
+  test("the gitignore filter decides whether a sibling breaks the chain", () => {
+    put(".gitignore", "*.log\n");
+    put("a/one/b/item.txt", "x");
+    put("a/one/skip.log", "y");
+
+    const filtered = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: true });
+    expect(filtered.data.paths).toEqual(expect.arrayContaining(["a/", "a/one/", "a/one/b/"]));
+    expect(filtered.data.unloadedDirectories).toContain("a/one/b/");
+
+    const shown = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: false });
+    expect(shown.data.paths).toContain("a/one/");
+    expect(shown.data.paths).not.toContain("a/one/b/");
+    expect(shown.data.unloadedDirectories).toContain("a/one/");
+  });
+
+  test("a remembered drawer choice is painted the same way the client will hydrate", () => {
+    put("a.txt");
+    const closed = pageTree({
+      entryId: ID,
+      root,
+      selected: null,
+      query: null,
+      entryKind: "dir",
+      treeView: { open: false, pinned: true },
+    });
+    expect(closed.tree.markup).toContain('data-collapsed=""');
+    expect(closed.tree.script).toContain('"initialView":{"open":false,"pinned":true}');
+    expect(closed.tree.script).toContain('"remembered":true');
+
+    const opened = pageTree({
+      entryId: ID,
+      root,
+      selected: "a.txt",
+      query: null,
+      entryKind: "file",
+      treeView: { open: true, pinned: true },
+    });
+    expect(opened.tree.markup).not.toContain('data-collapsed=""');
+    expect(opened.tree.markup).toContain('data-pinned=""');
   });
 });
 

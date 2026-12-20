@@ -12,6 +12,11 @@ import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
 import { SettingsDialog } from "../client/settings.tsx";
 import type { EntryKind } from "../shared.ts";
+import {
+  defaultTreeView,
+  writeTreeViewCookie,
+  type TreeViewState,
+} from "../tree-prefs.ts";
 
 export interface TreeAsideProps {
   treeHtml: string;
@@ -25,36 +30,13 @@ export interface TreeAsideProps {
   writable?: boolean;
   entryKind?: EntryKind;
   gitignore?: boolean;
+  /** The drawer state the server painted, from the remembered cookie. */
+  initialView?: TreeViewState;
+  /** True when initialView came from a remembered choice rather than the default. */
+  remembered?: boolean;
 }
 
-const TREE_VIEW_KEY = "openx-tree-view";
 const NARROW_QUERY = "(max-width: 900px)";
-
-interface TreeViewState {
-  open: boolean;
-  pinned: boolean;
-}
-
-function readTreeView(): TreeViewState | null {
-  try {
-    const raw = sessionStorage.getItem(TREE_VIEW_KEY);
-    if (raw === null) return null;
-    const value: unknown = JSON.parse(raw);
-    if (value === null || typeof value !== "object") return null;
-    const record = value as Record<string, unknown>;
-    return { open: record.open === true, pinned: record.pinned === true };
-  } catch {
-    return null;
-  }
-}
-
-function rememberTreeView(state: TreeViewState): void {
-  try {
-    sessionStorage.setItem(TREE_VIEW_KEY, JSON.stringify(state));
-  } catch {
-    // storage may be full or disabled; the state simply lives for this page
-  }
-}
 
 function CloseIcon() {
   return (
@@ -96,9 +78,11 @@ export function TreeAside({
   writable = false,
   entryKind = "file",
   gitignore = true,
+  initialView,
+  remembered = false,
 }: TreeAsideProps) {
   const defaultPinned = entryKind === "dir";
-  const [view, setView] = useState<TreeViewState>({ open: defaultPinned, pinned: defaultPinned });
+  const [view, setView] = useState<TreeViewState>(initialView ?? defaultTreeView(entryKind));
   const [narrow, setNarrow] = useState(false);
   const [restored, setRestored] = useState(false);
   const open = view.open;
@@ -106,24 +90,23 @@ export function TreeAside({
   const updateView = (updater: (current: TreeViewState) => TreeViewState): void => {
     setView((current) => {
       const next = updater(current);
-      rememberTreeView(next);
+      writeTreeViewCookie(next);
       return next;
     });
   };
 
-  // Restore this tab's drawer state before the tree boots, and follow the one
-  // breakpoint that turns a pinned column back into an overlay.
+  // The server already painted the remembered choice. On a narrow screen a
+  // directory's default pinned drawer starts folded instead, and the one
+  // breakpoint below turns a pinned column back into an overlay.
   useEffect(() => {
-    const stored = readTreeView();
     const media = window.matchMedia(NARROW_QUERY);
     setNarrow(media.matches);
-    if (stored !== null) setView(stored);
-    else if (media.matches && defaultPinned) setView({ open: false, pinned: defaultPinned });
+    if (!remembered && media.matches && defaultPinned) setView({ open: false, pinned: defaultPinned });
     const sync = () => setNarrow(media.matches);
     media.addEventListener("change", sync);
     setRestored(true);
     return () => media.removeEventListener("change", sync);
-  }, [defaultPinned]);
+  }, [defaultPinned, remembered]);
   useEffect(() => {
     if (!restored) return;
     document.body.classList.toggle("tree-pinned", pinned && open);

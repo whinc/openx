@@ -749,9 +749,10 @@ grep -q 'Mermaid render failed' "$tmp/diagram.out" \
   && pass "a broken diagram has a failure notice" || bad "a broken diagram has a failure notice"
 
 # --- directory index ------------------------------------------------------
-mkdir -p "$tmp/work/tree/sub"
+mkdir -p "$tmp/work/tree/sub" "$tmp/work/tree/chain/one/two"
 printf 'a\n' >"$tmp/work/tree/a.txt"
 printf 'inner\n' >"$tmp/work/tree/sub/inner.txt"
+printf 'deep\n' >"$tmp/work/tree/chain/one/two/deep.txt"
 printf 'hidden\n' >"$tmp/work/tree/.hidden"
 real_tree=$(cd "$tmp/work/tree" && pwd -P)
 
@@ -773,6 +774,12 @@ grep -q "<a href=\"/$dir_id/a.txt\">a.txt</a>" "$tmp/index.out" && pass "the ind
 grep -q "<a href=\"/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "a directory row links to its directory" || bad "a directory row links to its directory"
 grep -q "<a href=\"/$dir_id/.hidden\">.hidden</a>" "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
 grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
+grep -q 'data-item-flattened-path' "$tmp/index.out" && grep -q 'data-item-path="chain/one/two/"' "$tmp/index.out" \
+  && pass "the tree compacts a single-folder chain into one row" || bad "the tree compacts a single-folder chain into one row"
+chain_tree=$(req -b "$jar" "$origin/__tree/$dir_id/")
+printf '%s' "$chain_tree" | grep -q '"chain/one/two/"' \
+  && pass "the tree API carries the chain down to its last folder" \
+  || bad "the tree API carries the chain down to its last folder" "$(printf '%s' "$chain_tree" | head -c 200)"
 grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
 grep -q 'class="pane-empty"' "$tmp/index.out" && pass "the root index is the directory view" || bad "the root index is the directory view"
 grep -q 'class="browser-bar"' "$tmp/index.out" && grep -q 'data-relative="/"' "$tmp/index.out" && grep -q 'class="bar-more"' "$tmp/index.out" \

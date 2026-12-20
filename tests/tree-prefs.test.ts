@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readGitignore, TREE_GITIGNORE_KEY, writeGitignore } from "../src/tree-prefs.ts";
+import {
+  defaultTreeView,
+  parseTreeView,
+  readGitignore,
+  serializeTreeView,
+  TREE_GITIGNORE_KEY,
+  treeViewFromCookie,
+  writeGitignore,
+} from "../src/tree-prefs.ts";
 
 const original = globalThis.localStorage;
 
@@ -41,5 +49,28 @@ describe("the tree gitignore preference", () => {
     stubStorage(store);
     expect(readGitignore(true)).toBe(true);
     expect(readGitignore(false)).toBe(false);
+  });
+});
+
+describe("the tree drawer preference cookie", () => {
+  test("serializes open and pinned as two digits and reads them back", () => {
+    expect(serializeTreeView({ open: true, pinned: true })).toBe("11");
+    expect(serializeTreeView({ open: true, pinned: false })).toBe("10");
+    expect(parseTreeView("01")).toEqual({ open: false, pinned: true });
+    expect(parseTreeView("00")).toEqual({ open: false, pinned: false });
+  });
+
+  test("an unreadable value is ignored and the default follows the entry kind", () => {
+    expect(parseTreeView("bogus")).toBeNull();
+    expect(parseTreeView(null)).toBeNull();
+    expect(defaultTreeView("dir")).toEqual({ open: true, pinned: true });
+    expect(defaultTreeView("file")).toEqual({ open: false, pinned: false });
+  });
+
+  test("the cookie is found among other cookies in the request header", () => {
+    expect(treeViewFromCookie("a=1; openx-tree-view=10; b=2")).toEqual({ open: true, pinned: false });
+    expect(treeViewFromCookie("openx-tree-view=01")).toEqual({ open: false, pinned: true });
+    expect(treeViewFromCookie("other=11")).toBeNull();
+    expect(treeViewFromCookie(null)).toBeNull();
   });
 });

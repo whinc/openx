@@ -14,6 +14,7 @@ import { GitIgnore } from "../gitignore.ts";
 import type { EntryKind } from "../shared.ts";
 import { treeListing } from "../tree.ts";
 import { treeOptions, treeSurface } from "../tree-options.ts";
+import { defaultTreeView, type TreeViewState } from "../tree-prefs.ts";
 import { TreeAside } from "./tree-aside.tsx";
 
 export interface BrowserTreeShell {
@@ -39,6 +40,8 @@ export interface BrowserTreeInput {
   gitignore?: boolean;
   /** The page directory relative to root for a directory URL, including an in-place README. */
   directoryTarget?: string;
+  /** The drawer choice remembered in the request cookie, or null for the default. */
+  treeView?: TreeViewState | null;
 }
 
 function scriptSafe(value: unknown): string {
@@ -55,6 +58,7 @@ export function browserTree({
   entryKind = "file",
   gitignore = true,
   directoryTarget,
+  treeView = null,
 }: BrowserTreeInput): BrowserTreeShell {
   const target = treeSelected === undefined ? selected : treeSelected;
   const listing = treeListing(root, target, { gitignore });
@@ -88,6 +92,8 @@ export function browserTree({
   const treeHtml = empty
     ? ""
     : serializeFileTreeSsrPayload(preloadFileTree({ ...options, ...treeSurface() }));
+  const remembered = treeView !== null;
+  const initialView = treeView ?? defaultTreeView(entryKind);
   const asideProps = {
     treeHtml,
     empty,
@@ -97,6 +103,8 @@ export function browserTree({
     writable,
     entryKind,
     gitignore,
+    initialView,
+    remembered,
   };
   const asideHtml = renderToString(<TreeAside {...asideProps} />);
   const data = {
@@ -118,6 +126,8 @@ export function browserTree({
       paneName: asideProps.paneName,
       entryKind,
       gitignore,
+      initialView,
+      remembered,
       ...(writable ? { writable: true } : {}),
     },
     ...(writable ? { writable: true, editable: editable ?? [] } : {}),

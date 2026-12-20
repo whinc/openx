@@ -53,6 +53,9 @@ export function treeOptions(
     // The filter lives in the address too, so opening a file keeps the list
     // the reader had narrowed it to.
     initialSearchQuery: query ?? undefined,
+    // A chain of folders holding only one child folder each (a/, a/b/, a/b/c/)
+    // reads as one row, the way VS Code compacts single-child folders.
+    flattenEmptyDirectories: true,
   };
 }
 
@@ -96,7 +99,9 @@ export function treeSurface(folderLinks = true): {
       // until hovered or focused, then takes the accent colour and underline.
       (folderLinks
         ? '[data-item-type="folder"] [data-item-section="content"] [data-truncate-container]:hover,' +
-          '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-truncate-container] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }'
+          '[data-item-type="folder"] [data-item-section="content"] [data-item-flattened-path]:hover,' +
+          '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-truncate-container],' +
+          '[data-item-type="folder"]:focus-visible [data-item-section="content"] [data-item-flattened-path] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }'
         : "") +
       // the library's placeholder is #9b9b9e, 2.6:1 on the field's own grey:
       // the one hint the filter has was nearly invisible, and it must follow the theme

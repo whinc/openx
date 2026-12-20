@@ -1889,22 +1889,36 @@ function boot(data: TreeData): void {
       const editable = new Set<string>();
       const wantDirs = new Set<string>(anchorDirs);
       for (const path of expanded) wantDirs.add(path);
-      const dirs = [...wantDirs]
-        .filter((path) => treeAncestors(path).every((ancestor) => wantDirs.has(ancestor)))
-        .sort((left, right) => left.split("/").length - right.split("/").length);
-      const root = await fetchTreeChildren("", settings);
-      if (ticket !== refreshSequence) return;
-      for (const path of root.paths) visible.add(path);
-      for (const path of root.editable) editable.add(path);
       const loaded = new Set<string>([""]);
+      const addPage = (
+        prefix: string,
+        page: { paths: string[]; unloaded: string[]; editable: string[] },
+      ): void => {
+        loaded.add(prefix);
+        const unloadedHere = new Set(page.unloaded);
+        for (const path of page.paths) {
+          const full = prefix + path;
+          visible.add(full);
+          // A folder not marked unloaded already carries its children in this
+          // page, which is how compacted chains arrive as loaded intermediates.
+          if (full.endsWith("/") && !unloadedHere.has(path)) loaded.add(full);
+        }
+        for (const path of page.unloaded) visible.add(prefix + path);
+        for (const path of page.editable) editable.add(prefix + path);
+      };
+      const rootPage = await fetchTreeChildren("", settings);
+      if (ticket !== refreshSequence) return;
+      addPage("", rootPage);
+      const dirs = [...wantDirs].sort(
+        (left, right) => treeAncestors(left).length - treeAncestors(right).length,
+      );
       for (const dir of dirs) {
-        if (!visible.has(dir)) continue;
+        if (!visible.has(dir) || loaded.has(dir)) continue;
+        const parent = treeAncestors(dir).at(-1) ?? "";
+        if (!loaded.has(parent)) continue;
         const page = await fetchTreeChildren(dir, settings);
         if (ticket !== refreshSequence) return;
-        loaded.add(dir);
-        for (const path of page.paths) visible.add(dir + path);
-        for (const path of page.unloaded) visible.add(dir + path);
-        for (const path of page.editable) editable.add(dir + path);
+        addPage(dir, page);
       }
       if (ticket !== refreshSequence) return;
       for (const path of kept) visible.add(path);
@@ -2108,7 +2122,7 @@ function boot(data: TreeData): void {
       const source = event.composedPath()[0] as Element | undefined;
       const folder = rowPath(event);
       if (folder === null || !folder.endsWith("/")) return;
-      if (source?.closest?.("[data-truncate-container]") == null) return;
+      if (source?.closest?.("[data-truncate-container], [data-item-flattened-path]") == null) return;
       event.preventDefault();
       event.stopPropagation();
       const target = directoryUrlFor(window.location.href, data.entry, folder);
