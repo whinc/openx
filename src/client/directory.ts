@@ -13,6 +13,7 @@ import {
 import { setLanguage, t, type Language } from "../i18n.ts";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
 import { readGitignore, TREE_GITIGNORE_EVENT } from "../tree-prefs.ts";
+import type { EntryKind } from "../shared.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
 import {
@@ -52,7 +53,7 @@ interface TreeData {
   /** Tree-relative file paths the server found editable; absent on read-only pages. */
   editable?: string[];
   /** The entry kind, and the config default for hiding .gitignore matches. */
-  entryKind: "file" | "dir";
+  entryKind: EntryKind;
   gitignore: boolean;
   /** Whether the current page target is itself ignored by .gitignore. */
   ignoredTarget: boolean;
@@ -1874,7 +1875,9 @@ function boot(data: TreeData): void {
     const settings = hideIgnored ? "1" : "0";
     const kept = new Set<string>();
     const anchorDirs = new Set<string>();
-    for (const selected of data.initialSelectedPaths) {
+    const selectedPaths = model.getSelectedPaths();
+    const anchors = selectedPaths.length > 0 ? selectedPaths : data.selected === null ? [] : [data.selected];
+    for (const selected of anchors) {
       kept.add(selected);
       for (const ancestor of treeAncestors(selected)) {
         kept.add(ancestor);

@@ -19,6 +19,7 @@ class FakeClassList {
 
 class FakeNode {
   id = "";
+  className = "";
   textContent = "";
   type = "";
   style: Record<string, string> = {};
@@ -26,6 +27,9 @@ class FakeNode {
   children: FakeNode[] = [];
   private attrs = new Map<string, string>();
   private listeners = new Map<string, Listener[]>();
+  emit(type: string, event: any = {}) {
+    for (const fn of this.listeners.get(type) ?? []) fn({ target: this, preventDefault() {}, ...event });
+  }
   get firstChild() {
     return this.children[0] ?? null;
   }
@@ -69,13 +73,23 @@ class FakeEventSource {
   }
 }
 
-function bootPageScript() {
+interface BootOptions {
+  tree?: Record<string, unknown> | null;
+  stored?: Map<string, string>;
+}
+
+function bootPageScript(options: BootOptions = {}) {
   const body = new FakeNode();
   const documentStub = {
     readyState: "complete",
     visibilityState: "visible",
     body,
     createElement: (_tag: string) => new FakeNode(),
+    createTextNode: (text: string) => {
+      const node = new FakeNode();
+      node.textContent = text;
+      return node;
+    },
     querySelector: (_selector: string) => null,
     addEventListener: (_type: string, _fn: Listener) => {},
   };
@@ -95,10 +109,32 @@ function bootPageScript() {
       storage.delete(key);
     },
   };
-  const windowStub = {
+  const stored = options.stored ?? new Map<string, string>();
+  const localStorageStub = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      stored.set(key, value);
+    },
+    removeItem: (key: string) => {
+      stored.delete(key);
+    },
+  };
+  const windowListeners = new Map<string, Listener[]>();
+  const events: string[] = [];
+  const windowStub: Record<string, any> = {
     scrollY: 0,
     scrollTo: (_x: number, _y: number) => {},
-    addEventListener: (_type: string, _fn: Listener) => {},
+    addEventListener: (type: string, fn: Listener) => {
+      const list = windowListeners.get(type) ?? [];
+      list.push(fn);
+      windowListeners.set(type, list);
+    },
+    dispatchEvent: (event: { type: string }) => {
+      events.push(event.type);
+      for (const fn of windowListeners.get(event.type) ?? []) fn(event);
+      return true;
+    },
+    __openxTree: options.tree ?? null,
   };
   let now = 0;
   let nextTimer = 1;
@@ -136,6 +172,7 @@ function bootPageScript() {
     "document",
     "location",
     "sessionStorage",
+    "localStorage",
     "EventSource",
     "fetch",
     "setTimeout",
@@ -146,6 +183,7 @@ function bootPageScript() {
     documentStub,
     locationStub,
     sessionStorageStub,
+    localStorageStub,
     FakeEventSource,
     fetchStub,
     setTimeoutStub,
@@ -154,7 +192,7 @@ function bootPageScript() {
 
   const bar = body.firstChild!;
   const message = bar.children[0]!;
-  return { bar, message, fetchCalls, advance, FakeEventSource };
+  return { bar, message, fetchCalls, advance, FakeEventSource, window: windowStub, events, stored };
 }
 
 describe("the change-stream probe", () => {
@@ -183,5 +221,35 @@ describe("the change-stream probe", () => {
     expect(page.bar.children[1]!.style.display).toBe("none");
     expect(page.FakeEventSource.instances).toHaveLength(1);
     expect(page.fetchCalls).toHaveLength(1);
+  });
+
+  test("an ignored target raises the notice, its Settings link opens the dialog, and Dismiss hides it", () => {
+    const page = bootPageScript({
+      tree: { ignoredTarget: true, ignoredIsDir: false, gitignore: true },
+    });
+    expect(page.bar.classList.contains("show")).toBe(true);
+    const link = page.message.children.find((child) => child.className === "banner-link")!;
+    expect(link.textContent).toBe("Settings");
+    link.emit("click");
+    expect(page.events).toContain("openx-open-settings");
+    const dismiss = page.bar.children[2]!;
+    dismiss.emit("click");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    page.window.dispatchEvent(new Event("openx-gitignore-change"));
+    expect(page.bar.classList.contains("show")).toBe(false);
+  });
+
+  test("the stored gitignore choice hides the notice when off, and directory targets use folder copy", () => {
+    const off = bootPageScript({
+      tree: { ignoredTarget: true, ignoredIsDir: false, gitignore: true },
+      stored: new Map([["openx-tree-gitignore", "false"]]),
+    });
+    expect(off.bar.classList.contains("show")).toBe(false);
+    const dir = bootPageScript({
+      tree: { ignoredTarget: true, ignoredIsDir: true, gitignore: true },
+    });
+    expect(dir.bar.classList.contains("show")).toBe(true);
+    const text = dir.message.children.map((child) => child.textContent).join("");
+    expect(text).toContain("folder");
   });
 });

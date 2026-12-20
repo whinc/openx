@@ -5,7 +5,7 @@ export const TREE_GITIGNORE_KEY = "openx-tree-gitignore";
 export const TREE_GITIGNORE_EVENT = "openx-gitignore-change";
 export const TREE_SETTINGS_EVENT = "openx-open-settings";
 
-export function storedGitignore(): boolean | null {
+export function readGitignore(initial: boolean): boolean {
   try {
     const raw = localStorage.getItem(TREE_GITIGNORE_KEY);
     if (raw === "true") return true;
@@ -13,11 +13,7 @@ export function storedGitignore(): boolean | null {
   } catch {
     // storage may be full or disabled; the initial value stands
   }
-  return null;
-}
-
-export function readGitignore(initial: boolean): boolean {
-  return storedGitignore() ?? initial;
+  return initial;
 }
 
 export function writeGitignore(value: boolean): void {

@@ -37,6 +37,8 @@ export interface BrowserTreeInput {
   entryKind?: EntryKind;
   /** Hide entries matched by .gitignore rules; the server renders this config default. */
   gitignore?: boolean;
+  /** The page directory relative to root for a directory URL, including an in-place README. */
+  directoryTarget?: string;
 }
 
 function scriptSafe(value: unknown): string {
@@ -52,6 +54,7 @@ export function browserTree({
   writable = false,
   entryKind = "file",
   gitignore = true,
+  directoryTarget,
 }: BrowserTreeInput): BrowserTreeShell {
   const target = treeSelected === undefined ? selected : treeSelected;
   const listing = treeListing(root, target, { gitignore });
@@ -62,7 +65,13 @@ export function browserTree({
   const rules = new GitIgnore(root);
   let ignoredTarget = false;
   let ignoredIsDir = false;
-  if (selected !== null) {
+  if (directoryTarget !== undefined) {
+    const bare = directoryTarget.replace(/\/+$/, "");
+    const dirIgnored = bare !== "" && rules.ignores(bare, true);
+    const readmeIgnored = selected !== null && rules.ignores(selected.replace(/\/+$/, ""), false);
+    ignoredTarget = dirIgnored || readmeIgnored;
+    ignoredIsDir = selected === null || dirIgnored;
+  } else if (selected !== null) {
     ignoredTarget = rules.ignores(selected.replace(/\/+$/, ""), false);
   } else if (target !== null && target !== undefined) {
     const bare = target.replace(/\/+$/, "");

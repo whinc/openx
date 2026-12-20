@@ -49,7 +49,7 @@ export const en = {
   "settings.title": "Settings",
   "settings.ignoreGitignored": "Hide files ignored by .gitignore",
   "settings.ignoreGitignoredDescription":
-    "Hide files and folders matching each .gitignore (including .git). Turn off to show everything in the tree.",
+    "Hide files and folders matching each .gitignore (.git is always hidden). Turn off to show everything in the tree.",
 
   "pane.filteredLead": "The tree is filtered to “",
   "pane.filteredTail": "”.",

@@ -197,9 +197,10 @@ export function findListing(dir: string, query: string, options: TreeListOptions
     for (const entry of readLevel(absolute)) {
       if (hits.length >= FIND_LIMIT || visited > FIND_VISIT) break;
       visited++;
-      // Two directories nobody wants in a name filter: one is history, the
-      // other is thousands of packages that bury the reader's own file.
-      if (entry.dir && (entry.name === ".git" || entry.name === "node_modules")) continue;
+      // With filtering on, .git is already ignored by the rule set and
+      // node_modules is skipped even without a rule because thousands of
+      // packages bury the reader's own file. Turning filtering off shows all.
+      if (rules !== null && entry.dir && (entry.name === ".git" || entry.name === "node_modules")) continue;
       if (rules !== null && rules.ignores(ignoredBase + prefix + entry.name, entry.dir)) continue;
       const rel = prefix + entry.name + (entry.dir ? "/" : "");
       if (entry.name.toLowerCase().includes(needle)) hits.push(rel);

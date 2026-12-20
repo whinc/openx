@@ -3,13 +3,14 @@
 import { createElement } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { TreeAside } from "../ui/tree-aside.tsx";
+import type { EntryKind } from "../shared.ts";
 
 export interface AsideData {
   empty: boolean;
   label: string;
   paneName: string | null;
   writable?: boolean;
-  entryKind?: "file" | "dir";
+  entryKind?: EntryKind;
   gitignore?: boolean;
 }
 

@@ -388,8 +388,9 @@ aside.tree .tree-panel[hidden] { display: none; }
 .settings-dialog [data-slot="field-label"] { display: block; margin: 0 0 4px; font-weight: 600; }
 .settings-dialog [data-slot="field-description"] { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .settings-dialog .info-actions { margin: 0; text-align: right; }
-.settings-dialog button:not([data-slot="switch"]) { font: inherit; padding: 4px 12px; border: 1px solid var(--btn-border);
-  border-radius: 6px; background: var(--btn-bg); color: var(--text); cursor: pointer; }
+.settings-dialog button:not([data-slot="switch"]) { min-height: 32px; padding: 0 12px; border: 1px solid var(--btn-border);
+  border-radius: 6px; background: var(--btn-bg); color: var(--text);
+  font: 500 13px/1.4 ${PAGE_FONT}; cursor: pointer; }
 .settings-dialog button:not([data-slot="switch"]):hover { background: var(--btn-hover); }
 .info-dialog [data-slot="dialog-title"] { margin: 0 0 10px; padding: 0; border: 0; font-size: 15px; }
 .info-dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px;
@@ -672,7 +673,8 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
   section.pane div.pane-empty p.hint a,
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
   .help-sheet button,
-  .info-dialog button {
+  .info-dialog button,
+  .settings-dialog button:not([data-slot="switch"]) {
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 44px; min-width: 44px;
   }
@@ -722,8 +724,9 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
   border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
 #openx-banner button:hover { background: var(--notice-hover); }
 #openx-banner button.banner-link { padding: 0; border: 0; background: none; color: var(--accent);
-  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-#openx-banner button.banner-link:hover { background: none; }
+  text-decoration: none; cursor: pointer; }
+#openx-banner button.banner-link:hover, #openx-banner button.banner-link:focus-visible {
+  background: none; text-decoration: underline; }
 /* svg wrapper: the file is referenced as an image, so it is centred and fits
    the viewport instead of scrolling the page */
 figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
@@ -822,6 +825,14 @@ aside.tree[data-drawer] p.tree-empty { margin: 12px 16px; color: var(--muted); f
   aside.tree[data-drawer] .tree-handle { width: 44px; height: 44px; }
   aside.tree[data-drawer] .file-tree-close { width: 44px; height: 44px; }
   aside.tree[data-drawer] .file-tree-pin { display: none; }
+}
+/* Before hydration a directory page paints the drawer pinned; a narrow screen
+   starts folded, so the server-side pinned drawer stays hidden until then. */
+@media (max-width: 900px) {
+  body.tree-pinned main, body.frame.tree-pinned main { margin-left: 0; }
+  body.tree-pinned .browser-bar { left: 0; }
+  aside.tree[data-drawer][data-pinned]:not([data-collapsed]) .tree-panel { display: none; }
+  aside.tree[data-drawer][data-pinned]:not([data-collapsed]) .tree-handle { display: inline-flex; }
 }
 /* open-sessions corner entry: one quiet button opening a right-hand sheet */
 details.sessions-drawer { position: fixed; top: 12px; right: 12px; z-index: 46; }

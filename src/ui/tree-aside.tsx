@@ -11,6 +11,7 @@ import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
 import { SettingsDialog } from "../client/settings.tsx";
+import type { EntryKind } from "../shared.ts";
 
 export interface TreeAsideProps {
   treeHtml: string;
@@ -22,7 +23,7 @@ export interface TreeAsideProps {
   paths: string[];
   /** True only for a writable directory entry; controls render only then. */
   writable?: boolean;
-  entryKind?: "file" | "dir";
+  entryKind?: EntryKind;
   gitignore?: boolean;
 }
 
@@ -135,7 +136,8 @@ export function TreeAside({
   }, [restored]);
   useEffect(() => {
     const onSession = () => {
-      if (!pinned) updateView((current) => (current.open ? { ...current, open: false } : current));
+      // Another sheet opening folds the tree without counting as a pin choice.
+      if (!pinned) setView((current) => (current.open ? { ...current, open: false } : current));
     };
     window.addEventListener("openx-session-open", onSession);
     return () => window.removeEventListener("openx-session-open", onSession);

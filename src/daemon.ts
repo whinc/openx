@@ -661,6 +661,8 @@ interface FilePageOptions {
   linkBase?: string;
   /** The inline disposition name; omitted when a README keeps the directory URL. */
   dispositionName?: string;
+  /** Body classes for a page whose target is a directory (defaults to browser). */
+  bodyClass?: string;
 }
 
 interface FileChrome {
@@ -766,6 +768,7 @@ function serveDirectoryTarget(
       writable,
       entryKind: entry.kind,
       gitignore: state.gitignore,
+      directoryTarget: dirRel,
     });
     const inside = relative(dir, readme).split(sep).join("/");
     const insideBase = inside.includes("/") ? inside.slice(0, inside.lastIndexOf("/") + 1) : "";
@@ -779,6 +782,7 @@ function serveDirectoryTarget(
       streamPath: encodePath(dirRel),
       streamIndex: true,
       linkBase,
+      bodyClass: entry.kind === "dir" ? "browser tree-pinned" : "browser",
     });
   }
   return serveDirectoryListing(req, headers, state, entry, dir, dirRel, filter, writable);
@@ -804,6 +808,7 @@ function serveDirectoryListing(
     writable,
     entryKind: entry.kind,
     gitignore: state.gitignore,
+    directoryTarget: dirRel,
   });
   const folder = basename(dir) || dir;
   const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
@@ -832,7 +837,7 @@ function serveDirectoryListing(
     nonce,
     script,
     assets: ["directory.js"],
-    bodyClass: "browser",
+    bodyClass: entry.kind === "dir" ? "browser tree-pinned" : "browser",
     theme: state.theme,
     tree,
     bar,
@@ -861,6 +866,7 @@ function serveFileTarget(
   const reported = Bun.file(file).type || "";
   const servedType = mediaType(reported);
   const sessions = sessionsFor(state, entry.id);
+  const pageClass = options.bodyClass ?? "browser";
 
   if (isMarkdownPath(file) && !wantsDownload) {
     const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, options);
@@ -881,7 +887,7 @@ function serveFileTarget(
         nonce,
         script,
         assets: ["directory.js", "pele.js"],
-        bodyClass: "browser",
+        bodyClass: pageClass,
         theme,
         tree: chrome.tree,
         bar: chrome.bar,
@@ -923,7 +929,7 @@ function serveFileTarget(
         nonce,
         script: pageScript,
         assets: ["directory.js"],
-        bodyClass: pageOptions.bodyClass ?? "browser",
+        bodyClass: pageOptions.bodyClass ?? pageClass,
         theme,
         tree: chrome.tree,
         bar: chrome.bar,
@@ -937,7 +943,7 @@ function serveFileTarget(
         nonce,
         script: pageScript,
         assets: ["directory.js", ...assets],
-        bodyClass: "browser",
+        bodyClass: pageClass,
         theme,
         tree: chrome.tree,
         bar: chrome.bar,

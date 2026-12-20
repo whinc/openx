@@ -15,9 +15,12 @@ while it follows the daemon log on stderr. A held attach connection keeps every 
 from releasing; Ctrl-C ends the follower and leaves the daemon and its links running.
 "Attach" never means attaching to a page or a browser.
 
-**Banner** — The fixed bar a generated page shows when its file changes, with a Reload and
-a Dismiss button. It is deliberately not an automatic reload: the page stays where it is,
-scroll position included, until the reader acts.
+**Banner** — The fixed bar a generated page shows at the top. For a file change it offers
+Reload and Dismiss and is deliberately not an automatic reload: the page stays where it is,
+scroll position included, until the reader acts. On a directory page whose open target is
+ignored by `.gitignore` while hiding is on, the same slot explains the notice and its
+Settings action opens the tree's Settings dialog; a file-change prompt wins the slot when
+both apply, and Dismiss keeps the notice down for the rest of the page.
 
 **Bind address** — What the HTTP listener bound to, such as `127.0.0.1` or `0.0.0.0`. It
 belongs to the daemon, not to an invocation: whoever starts the daemon decides it, and
@@ -73,7 +76,12 @@ the page opens the directory's README (looked up in `.github/`, the directory it
 `docs/`) without changing the URL. The tree lists the page's own level plus the levels
 leading to that file; any other folder is fetched from `/__tree/<id>/<dir>` when it is
 opened. Clicking a folder's name follows its link to that folder's own directory page
-(which opens on its README); its icon or the rest of the row expands it in place. It replaced the `ls -al` index (ADR 0004).
+(which opens on its README); its icon or the rest of the row expands it in place. Directory
+entries open the tree pinned beside the pane and file entries start with it collapsed;
+only an explicit pin or close is remembered for the tab. The tree hides entries matched by
+the root directory's `.gitignore` files unless the footer Settings dialog turns hiding off;
+that choice lives in localStorage, seeded by the config `gitignore` value, and a selected
+ignored target stays visible with the Banner explaining it. It replaced the `ls -al` index (ADR 0004).
 
 **Idle window** — The period with no activity after which an entry is released, 600 s by
 default, tracked per entry. Activity is an open event stream on that entry, a held attach

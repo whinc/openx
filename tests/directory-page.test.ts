@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { generatedPage } from "../src/page.ts";
 import { setLanguage } from "../src/i18n.ts";
+import { findListing } from "../src/tree.ts";
 import { comparePaths } from "../src/tree-options.ts";
 import {
   browserEditNote,
@@ -332,6 +333,40 @@ describe("directoryView", () => {
     expect(dir.data.ignoredIsDir).toBe(true);
     const clean = pageTree({ entryId: ID, root, selected: "keep.txt", query: null });
     expect(clean.data.ignoredTarget).toBe(false);
+  });
+
+  test("a directory page flags its ignored README or directory with the directory wording", () => {
+    put(".gitignore", "dist/\n*.tmp\n");
+    put("dist/README.md", "# dist");
+    put("notes.tmp", "draft");
+    const inIgnoredDir = pageTree({
+      entryId: ID,
+      root,
+      selected: "dist/README.md",
+      query: null,
+      directoryTarget: "dist",
+      entryKind: "dir",
+    });
+    expect(inIgnoredDir.data.ignoredTarget).toBe(true);
+    expect(inIgnoredDir.data.ignoredIsDir).toBe(true);
+    const ignoredReadme = pageTree({
+      entryId: ID,
+      root,
+      selected: "notes.tmp",
+      query: null,
+      directoryTarget: "",
+      entryKind: "dir",
+    });
+    expect(ignoredReadme.data.ignoredTarget).toBe(true);
+    expect(ignoredReadme.data.ignoredIsDir).toBe(false);
+  });
+
+  test("name search honours the gitignore filter, and turning it off finds ignored paths", () => {
+    put(".gitignore", "*.log\n");
+    put("app.log", "hello");
+    put(".git/foo.log", "ref");
+    expect(findListing(root, "foo", { gitignore: true }).paths).toEqual([]);
+    expect(findListing(root, "foo", { gitignore: false }).paths).toEqual([".git/", ".git/foo.log"]);
   });
 
   test("directory entries default the drawer pinned open and file entries stay folded", () => {

@@ -2213,6 +2213,9 @@ printf '%s' "$gi_page" | grep -q '"dist/"' && ! printf '%s' "$gi_page" | grep -q
 printf '%s' "$gi_page" | grep -q 'data-pinned=""' && ! printf '%s' "$gi_page" | grep -q 'data-collapsed=""' \
   && pass "a directory entry opens its tree pinned" \
   || bad "a directory entry opens its tree pinned"
+printf '%s' "$gi_page" | grep -q '<body class="browser tree-pinned">' \
+  && pass "a directory entry renders its first paint pinned" \
+  || bad "a directory entry renders its first paint pinned"
 printf '%s' "$gi_page" | grep -q 'class="tree-settings-button"' \
   && pass "the tree footer carries the settings entry" \
   || bad "the tree footer carries the settings entry"
