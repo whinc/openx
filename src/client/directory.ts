@@ -218,6 +218,9 @@ function boot(data: TreeData): void {
   // the rest of the state: the selection listener below runs during hydration
   // too, and a later `let` would leave it in the temporal dead zone.
   let secondTab = { path: "", at: 0 };
+  // The chosen row is revealed once on arrival; later folder loads must not
+  // scroll the reader back to it while they are browsing elsewhere in the tree.
+  let selectedRevealed = false;
   // Whether a row is on screen. A filtered-out row keeps its model entry and
   // its selection, so visibility — not the query string — is what decides
   // whether opening it is the reader's doing.
@@ -1932,7 +1935,7 @@ function boot(data: TreeData): void {
         unloadedDirectories: [...visible].filter((path) => path.endsWith("/") && !loaded.has(path)),
       });
       if (activeQuery !== "") applySearch(activeQuery);
-      if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
+      revealSelectedOnce();
     } catch {
       // A failed refresh keeps the tree the reader already has.
     }
@@ -1962,9 +1965,10 @@ function boot(data: TreeData): void {
       const missingUnloaded = page.unloadedDirectories
         .map((path) => directory + path)
         .filter((path) => missing.has(path));
-      // Restored folders arrive after the first paint; the chosen row only
-      // exists once they are in, so the reveal runs again after each load.
-      if (data.selected !== null) requestAnimationFrame(() => reveal(data.selected!, false, 6));
+      // Restored folders can arrive after the first paint, so a selected row
+      // that has not been found yet gets another chance; once it is on screen,
+      // opening other folders must not pull the scroll position back to it.
+      if (!selectedRevealed) revealSelectedOnce();
       failedDirectory = null;
       folderRetry.hidden = true;
       return {
@@ -2371,6 +2375,7 @@ function boot(data: TreeData): void {
       requestAnimationFrame(() => reveal(path, focus, tries - 1));
       return;
     }
+    if (row !== null && path === data.selected) selectedRevealed = true;
     model.scrollToPath(path, { focus: false, offset: focus ? "center" : "nearest" });
     requestAnimationFrame(() => {
       const chosen = host.shadowRoot?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null;
@@ -2390,6 +2395,11 @@ function boot(data: TreeData): void {
         });
       }
     });
+  };
+  /** Retry the initial reveal while restored folders are still arriving. */
+  const revealSelectedOnce = (): void => {
+    if (data.selected === null || selectedRevealed) return;
+    requestAnimationFrame(() => reveal(data.selected!, false, 6));
   };
 
   // A reveal at the first paint, and again whenever the column changes shape:
