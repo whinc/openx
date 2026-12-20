@@ -81,7 +81,7 @@ openx --disable-write docs/ # 登记为只读条目，即使开启写模式也�
 openx examples/            # 仓库自带的样例，每种支持的类型各一个文件
 ```
 
-stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到 stderr。页面 URL 加 `?shell=0` 去掉 openx 外壳（顶栏、目录树、会话菜单），只留内容；HTML 预览的 iframe 里点到的 Markdown 自动按这种无壳页渲染。
+stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到 stderr。找不到打开浏览器的工具或打开失败时，stderr 会多一行原因，URL 照常打印、退出码仍为 0。页面 URL 加 `?shell=0` 去掉 openx 外壳（顶栏、目录树、会话菜单），只留内容；HTML 预览的 iframe 里点到的 Markdown 自动按这种无壳页渲染。
 
 | 命令 | 作用 |
 | --- | --- |
