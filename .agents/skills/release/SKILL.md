@@ -14,6 +14,10 @@ and an npm publish when the repository holds an `NPM_TOKEN` secret.
 Run every command from the repository root, with Bun 1.5.0 (the version CI pins), `npm`,
 `git`, `gh` (authenticated) and `curl` on `PATH`. Step 3 installs the dev dependencies.
 
+This machine bumps the version, writes the bilingual changelog and pushes the tag; the
+workflow does the rest. Do not compile release artifacts or publish a Release locally — CI
+builds the four binaries and creates the Release from the pushed tag.
+
 Before tagging, tick every item in [checklist.md](checklist.md); each line states what must
 be true and what you can observe.
 
@@ -59,13 +63,9 @@ set +e
   bun run typecheck
   bun test
   sh tests/e2e.sh
-  bun run test:package
-  bun run test:channels
-  bun build --compile --aot --trim --outfile "/tmp/openx-aot" src/main.ts || exit 1
 ) >> "$log" 2>&1
 code=$?
 set -e
-rm -f /tmp/openx-aot
 if [ "$code" -ne 0 ]; then
   printf 'gate failed (exit %s); last lines of %s:\n' "$code" "$log" >&2
   tail -n 120 "$log" >&2
@@ -74,17 +74,17 @@ fi
 echo GATE_OK
 ```
 
-The tests install the npm tarball and run the whole e2e suite against each published
-artifact. The loop compiles this host's binary with AOT and trim, matching the release build.
-AOT cannot cross-compile, so the other three targets are built only by the release workflow on
-native runners; keep the matrix runners valid when changing the workflow.
+The gate stays source-level: `test:package` and `test:channels` compile artifacts and the
+four-platform build runs only in CI (`verify` runs packaging and channels before `build`
+compiles all four targets). Do not compile binaries locally; fix a red `verify` on `main`
+before moving a tag, and keep the matrix runners valid when changing the workflow.
 
 `verify` also checks that the tag names the version in `package.json`; that one cannot run
 before the tag exists, so step 5 runs it.
 
 **Done when** every command exits 0.
 
-## 4. Write the changelog
+## 4. Write the bilingual changelog
 
 The release body is the tag message: `publish` reads it off the annotated tag and writes no
 notes of its own, so this text is what the Releases page shows and what `git tag -n` prints.
@@ -101,11 +101,31 @@ git diff --stat "$prev" HEAD
 
 Shape, in `/tmp/openx-changelog.md`:
 
-- First line `openx X.Y.Z`, blank line, then the changelog.
-- Breaking changes first and named as such; then features; then fixes.
+- First line `openx X.Y.Z`, blank line, then the changelog in two language blocks.
+- Chinese first under `## 中文`, then English directly after under `## English`; the
+  English block mirrors the Chinese one line for line.
+- Within each block: breaking changes first and named as such (`### 破坏性变更` /
+  `### Breaking changes`); then features (`### 新增` / `### Added`); then fixes
+  (`### 修复` / `### Fixed`).
 - One line per change the user can see, in terms of what they get now, not the commit title.
 - Leave out refactors, tests, docs and dependency bumps: the body answers "does this release
   cost me work?", and README carries the install instructions.
+
+```md
+openx X.Y.Z
+
+## 中文
+
+### 新增
+
+- ...
+
+## English
+
+### Added
+
+- ...
+```
 
 **Done when** the file's body (the part after the version line) is non-empty and every commit
 in the range is either represented or deliberately left out.

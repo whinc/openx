@@ -61,10 +61,13 @@ commands and recovery steps; this file is the consolidated release gate.
       was run.
 - [ ] Changelog coverage is complete in `/tmp/openx-changelog.md` (first line
       `openx X.Y.Z`, blank line, then a non-empty body) and written with
-      `changelog-writing`: each commit in the range is either represented by a
-      user-visible line or deliberately left out as internal; breaking changes
-      lead, then features, then fixes; phrased as user-visible outcomes, not
-      commit titles; no install instructions or internal-only entries.
+      `changelog-writing`: bilingual, Chinese first under `## 中文` and English
+      directly after under `## English`, the English block mirroring the
+      Chinese one line for line; each commit in the range is either represented
+      by a user-visible line or deliberately left out as internal; breaking
+      changes lead, then features, then fixes, in both blocks; phrased as
+      user-visible outcomes, not commit titles; no install instructions or
+      internal-only entries.
 - [ ] Version `X.Y.Z` is unused: `git ls-remote --tags origin "refs/tags/vX.Y.Z"`
       prints nothing; `gh release view vX.Y.Z` and
       `npm view @whinc/openx@X.Y.Z version` fail with not found.
@@ -73,8 +76,8 @@ commands and recovery steps; this file is the consolidated release gate.
 
 - [ ] The full local gate in [SKILL.md](SKILL.md) step 3 passed in one run with
       Bun 1.5.0 (`bun --version`): frozen install, vendored-assets check,
-      `install.sh` syntax, typecheck, unit tests, e2e, packaging, channels, and
-      a native `--aot --trim` compile.
+      `install.sh` syntax, typecheck, unit tests and e2e. Artifact builds and
+      publishing run only in CI; nothing was compiled or published locally.
 - [ ] The release commit was made without `--no-verify`, letting the global
       pre-commit hook pass (it rejects internal domains and identity leaks);
       `git log -1 --format='%an <%ae>%n%cn <%ce>' HEAD` shows the public identity.
