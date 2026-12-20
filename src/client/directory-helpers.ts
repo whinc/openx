@@ -86,6 +86,47 @@ export function isFolderLinkClick(source: { closest?: (selector: string) => unkn
   return source.closest("[data-truncate-container], [data-item-flattened-path]") != null;
 }
 
+export interface ChildLoadPartition {
+  /** Direct children the tree's lazy loader accepts. */
+  paths: string[];
+  /** Unloaded direct children that travel back in the loader's page. */
+  unloadedDirectories: string[];
+  /** Terminal folders of compacted chains for the model to add itself. */
+  chained: { path: string; unloaded: boolean }[];
+}
+
+/**
+ * The tree's lazy loader accepts only direct children of the folder being
+ * opened, while a compacted chain arrives nested (a/, a/b/). Keep direct
+ * children for the loader return and hand back terminal chain folders so the
+ * model can add them and still compact the chain into one row.
+ */
+export function partitionChildLoad(
+  directory: string,
+  paths: string[],
+  unloadedDirectories: string[],
+  missing: Set<string>,
+): ChildLoadPartition {
+  const full = paths.map((path) => directory + path);
+  const unloaded = new Set(unloadedDirectories.map((path) => directory + path));
+  const intermediate = new Set(
+    full.filter((path) => path.endsWith("/") && full.some((other) => other !== path && other.startsWith(path))),
+  );
+  const direct: string[] = [];
+  const directUnloaded: string[] = [];
+  const chained: { path: string; unloaded: boolean }[] = [];
+  for (const path of full) {
+    if (!missing.has(path) || intermediate.has(path)) continue;
+    const bare = path.slice(directory.length).replace(/\/$/, "");
+    if (bare.includes("/")) chained.push({ path, unloaded: unloaded.has(path) });
+    else {
+      direct.push(path);
+      if (unloaded.has(path)) directUnloaded.push(path);
+    }
+  }
+  return { paths: direct, unloadedDirectories: directUnloaded, chained };
+}
+
 export interface SelectedReveal {
   /** True while the selected row still needs its one reveal on arrival. */
   needed(): boolean;

@@ -5,6 +5,7 @@ import {
   isFolderLinkClick,
   joinRel,
   movePathProblem,
+  partitionChildLoad,
   relativeToPage,
   remapEditableForDuplicate,
   remapSelectedPath,
@@ -81,6 +82,28 @@ describe("directory client helpers", () => {
     reveal.mark("docs/readme.md");
     expect(reveal.needed()).toBe(false);
     expect(createSelectedReveal(null).needed()).toBe(false);
+  });
+
+  test("lazy folder loads keep direct children and lift terminal chain folders", () => {
+    const missing = new Set(["projects/ucalc/", "projects/ucalc/promo/", "projects/uson/", "projects/readme.md"]);
+    expect(
+      partitionChildLoad(
+        "projects/",
+        ["ucalc/", "ucalc/promo/", "uson/", "readme.md"],
+        ["ucalc/promo/", "uson/"],
+        missing,
+      ),
+    ).toEqual({
+      paths: ["projects/uson/", "projects/readme.md"],
+      unloadedDirectories: ["projects/uson/"],
+      chained: [{ path: "projects/ucalc/promo/", unloaded: true }],
+    });
+    const deep = new Set(["a/", "a/b/", "a/b/c/"]);
+    expect(partitionChildLoad("", ["a/", "a/b/", "a/b/c/"], ["a/b/c/"], deep)).toEqual({
+      paths: [],
+      unloadedDirectories: [],
+      chained: [{ path: "a/b/c/", unloaded: true }],
+    });
   });
 
   test("the shared stream script explicitly ignores atomic-save temp names", () => {

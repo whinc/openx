@@ -21,6 +21,7 @@ import {
   directoryUrlFor,
   isFolderLinkClick,
   joinRel,
+  partitionChildLoad,
   remapEditableForDuplicate,
   remapSelectedPath,
   remapTreePath,
@@ -1964,9 +1965,28 @@ function boot(data: TreeData): void {
       const missing = new Set(missingPaths);
       for (const path of fullPaths) knownTreePaths.add(path);
       for (const path of page.editable ?? []) editablePaths.add(directory + path);
-      const missingUnloaded = page.unloadedDirectories
-        .map((path) => directory + path)
-        .filter((path) => missing.has(path));
+      const partition = partitionChildLoad(
+        directory,
+        page.paths,
+        page.unloadedDirectories,
+        missing,
+      );
+      // A compacted chain reaches here nested below the direct folder, which
+      // the loader's page rejects; add its terminal folder through the model.
+      for (const item of partition.chained) {
+        try {
+          model.add(item.path);
+        } catch {
+          // a path the model already holds is simply kept
+        }
+        if (item.unloaded) {
+          try {
+            model.markDirectoryUnloaded(item.path);
+          } catch {
+            // older tree model: the folder still loads on expand
+          }
+        }
+      }
       // Restored folders can arrive after the first paint, so a selected row
       // that has not been found yet gets another chance; once it is on screen,
       // opening other folders must not pull the scroll position back to it.
@@ -1974,8 +1994,8 @@ function boot(data: TreeData): void {
       failedDirectory = null;
       folderRetry.hidden = true;
       return {
-        paths: missingPaths,
-        unloadedDirectories: missingUnloaded,
+        paths: partition.paths,
+        unloadedDirectories: partition.unloadedDirectories,
       };
     } catch (error) {
       if (!signal.aborted) {
