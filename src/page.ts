@@ -312,7 +312,7 @@ tr:nth-child(2n) { background: var(--surface); }
 blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--line); }
 img { max-width: 100%; }
 /* a wide table scrolls inside its own box instead of pressing on the pane's edge */
-main > table, section.pane > div:not(.table) > table { display: block; width: fit-content;
+main > table, section.pane > table, section.pane > div:not(.table) > table { display: block; width: fit-content;
   max-width: 100%; margin-inline: 0; overflow-x: auto; }
 hr { height: 4px; padding: 0; margin: 24px 0; background: var(--line); border: 0; }
 /* Prism class names, GitHub light tokens and their dark counterparts */
