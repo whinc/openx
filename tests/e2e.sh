@@ -770,7 +770,7 @@ case $got in
 esac
 grep -q "<title>$(basename "$real_tree")</title>" "$tmp/index.out" && pass "the index title names the folder, not the path" || bad "the index title names the folder, not the path" "$(head -c 300 "$tmp/index.out")"
 grep -q "<a href=\"/$dir_id/a.txt\">a.txt</a>" "$tmp/index.out" && pass "the index lists files" || bad "the index lists files"
-grep -q '<span class="folder">sub/</span>' "$tmp/index.out" && pass "a directory row renders as a folder" || bad "a directory row renders as a folder"
+grep -q "<a href=\"/$dir_id/sub/\">sub/</a>" "$tmp/index.out" && pass "a directory row links to its directory" || bad "a directory row links to its directory"
 grep -q "<a href=\"/$dir_id/.hidden\">.hidden</a>" "$tmp/index.out" && pass "hidden entries are listed too" || bad "hidden entries are listed too"
 grep -q "/__assets/[0-9a-f]*/directory.js" "$tmp/index.out" && pass "the directory index ships its tree bundle" || bad "the directory index ships its tree bundle"
 grep -q 'pele.js' "$tmp/index.out" && bad "the directory index ships no diagram renderer" || pass "the directory index ships no diagram renderer"
@@ -2210,7 +2210,7 @@ gi_page=$(req -L -c "$tmp/gi.jar" -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document'
 printf '%s' "$gi_page" | grep -q '"dist/"' && printf '%s' "$gi_page" | grep -q '"app.log"' \
   && pass "gitignore: the tree still lists ignored entries" \
   || bad "gitignore: the tree still lists ignored entries"
-printf '%s' "$gi_page" | grep -q '<span class="folder">dist/</span>' \
+printf '%s' "$gi_page" | grep -q "<a href=\"/$gi_id/dist/\">dist/</a>" \
   && printf '%s' "$gi_page" | grep -q "<a href=\"/$gi_id/app.log\">app.log</a>" \
   && pass "gitignore: the opening listing still lists ignored entries" \
   || bad "gitignore: the opening listing still lists ignored entries"
@@ -2657,8 +2657,8 @@ done
 printf '%s' "$p_list" | grep -qF 'data-item-path="sub/"' && pass "listing has sub/" || bad "listing has sub/"
 printf '%s' "$p_list" | grep -q '<table class="listing">' && pass "the opening listing is an ls-style table" || bad "the opening listing is an ls-style table"
 printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing has name, type, size and modified columns" || bad "the opening listing has name, type, size and modified columns"
-printf '%s' "$p_list" | grep -q '<span class="folder">sub/</span>' && pass "folders in the opening listing are unlinked" || bad "folders in the opening listing are unlinked"
 p_id=$(id_of "$p_dir_path")
+printf '%s' "$p_list" | grep -q "<a href=\"/$p_id/sub/\">sub/</a>" && pass "folders in the opening listing link into their directory" || bad "folders in the opening listing link into their directory" "$(printf '%s' "$p_list" | grep -o '<a href="[^"]*sub[^"]*"[^>]*>[^<]*' | head -n 1)"
 p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
 printf '%s' "$p_pane" | grep -q 'class="native-frame" src="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<iframe[^>]*>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")

@@ -405,11 +405,9 @@ export function directoryView({ id, dir, dirRel, folder, query }: DirectoryViewI
                 {entries.slice(0, LISTING_LIMIT).map((entry) => (
                   <tr key={entry.path}>
                     <td className="name">
-                      {entry.dir ? (
-                        <span className="folder">{entry.name}/</span>
-                      ) : (
-                        <a href={`/${id}/${base}${linkPath(entry.path)}`}>{entry.name}</a>
-                      )}
+                      <a href={`/${id}/${base}${linkPath(entry.path)}${entry.dir ? "/" : ""}`}>
+                        {entry.dir ? `${entry.name}/` : entry.name}
+                      </a>
                     </td>
                     <td className="type">{entry.type}</td>
                     <td className="size">{entry.size}</td>

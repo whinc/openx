@@ -251,7 +251,7 @@ describe("directoryView", () => {
     expect(html).toContain('<table class="listing">');
     expect(html).toContain("<th>Name</th>");
     expect(html).toContain("<th>Modified</th>");
-    expect(html).toContain('<span class="folder">sub/</span>');
+    expect(html).toContain(`<a href="/${ID}/sub/">sub/</a>`);
     expect(html).toContain(`<a href="/${ID}/notes.txt">notes.txt</a>`);
     expect(html).toContain('<td class="type">txt</td>');
     expect(html).toContain('<td class="size">5 B</td>');
@@ -294,7 +294,7 @@ describe("directoryView", () => {
     mkdirSync(join(root, "dist"));
     put("app.log", "hello");
     const html = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
-    expect(html).toContain('<span class="folder">dist/</span>');
+    expect(html).toContain(`<a href="/${ID}/dist/">dist/</a>`);
     expect(html).toContain(`<a href="/${ID}/app.log">app.log</a>`);
     const { data } = pageTree({ entryId: ID, root, selected: null, query: null });
     expect(data.paths).toContain("dist/");

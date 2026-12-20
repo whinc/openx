@@ -543,7 +543,7 @@ section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
 section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 /* the opening screen sits on the same left edge as the documents it leads to;
    centring it in a wide empty pane pulled the eye off the tree */
-section.pane div.pane-empty { max-width: 460px; margin: 0; display: flex; flex-direction: column;
+section.pane div.pane-empty { max-width: 56rem; width: 100%; margin: 0; display: flex; flex-direction: column;
   align-items: flex-start; padding-top: 0; }
 /* the directory listing names itself for assistive tech, in the top bar's place */
 section.pane div.pane-empty:not(.pane-deleted) h1 { position: absolute; width: 1px; height: 1px; padding: 0;
@@ -553,6 +553,7 @@ section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-
 /* the only way out of an empty filter: a plain link is 15px tall */
 section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
 /* the opening screen lists this level like ls -l: name, type, size, modified */
+section.pane div.pane-empty .pane-listing { width: 100%; }
 section.pane table.listing { margin: 0; width: 100%; max-width: 56rem;
   border-collapse: collapse; font: 14px/1.4 ${PAGE_FONT}; }
 section.pane table.listing th, section.pane table.listing td
@@ -564,7 +565,6 @@ section.pane table.listing tr, section.pane table.listing tr:nth-child(2n) { bac
 section.pane table.listing td.name { overflow-wrap: anywhere; min-width: 0; }
 section.pane table.listing td.name a { font-weight: 500; text-decoration: none; }
 section.pane table.listing td.name a:hover { text-decoration: underline; }
-section.pane table.listing td.name .folder { font-weight: 500; }
 section.pane table.listing td.type, section.pane table.listing td.size,
 section.pane table.listing td.modified { color: var(--muted); font: 12px/1.5 ${PAGE_MONO};
   white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -642,7 +642,6 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
   .bar-more > summary,
   aside.tree .tree-handle,
   section.pane table.listing td.name a,
-  section.pane table.listing td.name .folder,
   section.pane div.pane-empty p.hint a,
   aside.tree p.tree-nomatch button, aside.tree p.tree-retry button,
   .help-sheet button,
