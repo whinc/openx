@@ -885,7 +885,10 @@ function serveFileTarget(
   const view = treeView ?? defaultTreeView(entry.kind);
   const pageClass = browserBodyClass(view);
 
-  if (isMarkdownPath(file) && !wantsDownload) {
+  // Markdown is recognised before the navigation test so a HEAD still answers
+  // the generated page, but a non-navigation GET (an iframe, curl) keeps the
+  // file's bytes: a framed page linking a sibling .md must not nest a viewer.
+  if (isMarkdownPath(file) && !wantsDownload && (navigation || isHead(req))) {
     const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
     const stream = streamScript({
       id: entry.id,

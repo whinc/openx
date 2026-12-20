@@ -604,6 +604,19 @@ case $got in
 esac
 grep -q '<h1>Heading One</h1>' "$tmp/md.out" && pass "markdown heading is rendered" || bad "markdown heading is rendered"
 grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from the first heading" || bad "the title comes from the first heading"
+got=$(req -o "$tmp/md-raw.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$md_path")
+case $got in
+  "200 text/markdown"* | "200 text/plain"*)
+    cmp -s "$tmp/work/readme.md" "$tmp/md-raw.out" \
+      && pass "a framed markdown link keeps the file's bytes" \
+      || bad "a framed markdown link keeps the file's bytes" ;;
+  *) bad "a framed markdown link keeps the file's bytes" "$got" ;;
+esac
+if grep -q 'class="browser-bar"' "$tmp/md-raw.out"; then
+  bad "a framed markdown link does not nest the viewer shell"
+else
+  pass "a framed markdown link does not nest the viewer shell"
+fi
 req -D "$tmp/md-dl.headers" -o "$tmp/md-dl.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path?download=1"
 grep -qi '^content-disposition: attachment' "$tmp/md-dl.headers" && cmp -s "$tmp/work/readme.md" "$tmp/md-dl.out" \
   && pass "markdown downloads with the query" || bad "markdown downloads with the query"
