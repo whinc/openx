@@ -2182,8 +2182,8 @@ got=$(code "$live_origin/$live_id/?token=$live_tok")
 fi
 if want gitignore; then
 # --- .gitignore filtering --------------------------------------------------
-# A directory's .gitignore silences change events for the paths it ignores,
-# while the tree and the opening listing still show them.
+# A directory's .gitignore silences change events for the paths it ignores;
+# hiding ignored entries in the tree and listing is opt-in.
 mkdir -p "$tmp/gi/proj/sub" "$tmp/gi/proj/src" "$tmp/gi/proj/.git" "$tmp/gi/other" "$tmp/rt-gi"
 chmod 700 "$tmp/rt-gi"
 cat >"$tmp/gi/proj/.gitignore" <<'GI'
@@ -2271,9 +2271,9 @@ wait_changes "$sse_gi" $((gi_mark + 1)) 30 && grep -q '"path":"dist/a.js"' "$sse
   || bad "gitignore: unignoring a directory reports its writes again" "$(cat "$sse_gi")"
 
 gi_page=$(req -L -c "$tmp/gi.jar" -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' "$gi_url")
-printf '%s' "$gi_page" | grep -q '"dist/"' && ! printf '%s' "$gi_page" | grep -q '"app.log"' \
-  && pass "gitignore: the tree hides ignored entries and keeps unignored ones" \
-  || bad "gitignore: the tree hides ignored entries and keeps unignored ones"
+printf '%s' "$gi_page" | grep -q '"dist/"' && printf '%s' "$gi_page" | grep -q '"app.log"' \
+  && pass "gitignore: the tree shows ignored entries by default" \
+  || bad "gitignore: the tree shows ignored entries by default"
 printf '%s' "$gi_page" | grep -q 'data-pinned=""' && ! printf '%s' "$gi_page" | grep -q 'data-collapsed=""' \
   && pass "a directory entry opens its tree pinned" \
   || bad "a directory entry opens its tree pinned"
@@ -2285,12 +2285,34 @@ printf '%s' "$gi_page" | grep -q 'class="tree-settings-button"' \
   || bad "the tree footer carries the settings entry"
 gi_tree_show=$(req -H 'Sec-Fetch-Dest: json' -b "$tmp/gi.jar" "$gi_origin/__tree/$gi_id/?gitignore=0")
 printf '%s' "$gi_tree_show" | grep -q '"app.log"' \
-  && pass "gitignore: the tree API honors the browser setting" \
-  || bad "gitignore: the tree API honors the browser setting" "$(printf '%s' "$gi_tree_show" | head -c 200)"
+  && pass "gitignore: the tree API shows ignored entries by default" \
+  || bad "gitignore: the tree API shows ignored entries by default" "$(printf '%s' "$gi_tree_show" | head -c 200)"
+gi_tree_hide=$(req -H 'Sec-Fetch-Dest: json' -b "$tmp/gi.jar" "$gi_origin/__tree/$gi_id/?gitignore=1&hidden=0")
+printf '%s' "$gi_tree_hide" | grep -q '"dist/"' && ! printf '%s' "$gi_tree_hide" | grep -q '"app.log"' \
+  && printf '%s' "$gi_tree_hide" | grep -q '"hidden":2' \
+  && pass "gitignore: the tree API honors hiding and counts hidden entries" \
+  || bad "gitignore: the tree API honors hiding and counts hidden entries" "$(printf '%s' "$gi_tree_hide" | head -c 200)"
 printf '%s' "$gi_page" | grep -q "<a href=\"/$gi_id/dist/\">dist/</a>" \
   && printf '%s' "$gi_page" | grep -q "<a href=\"/$gi_id/app.log\">app.log</a>" \
-  && pass "gitignore: the opening listing still lists ignored entries" \
-  || bad "gitignore: the opening listing still lists ignored entries"
+  && pass "gitignore: the opening listing shows ignored entries by default" \
+  || bad "gitignore: the opening listing shows ignored entries by default"
+gi_hidden_cookie="openx_$portG=$gi_tok; openx-tree-gitignore=1; openx-tree-hide-hidden=0"
+gi_page_hidden=$(req -H "Cookie: $gi_hidden_cookie" "$gi_origin/$gi_id/")
+printf '%s' "$gi_page_hidden" | grep -q '"dist/"' && ! printf '%s' "$gi_page_hidden" | grep -q '"app.log"' \
+  && printf '%s' "$gi_page_hidden" | grep -q 'pane-hidden-note' \
+  && ! printf '%s' "$gi_page_hidden" | grep -q "<a href=\"/$gi_id/app.log\">app.log</a>" \
+  && pass "gitignore: hiding applies to both the tree and listing from the cookie" \
+  || bad "gitignore: hiding applies to both the tree and listing from the cookie" "$(printf '%s' "$gi_page_hidden" | grep -o 'pane-hidden-note\|app.log\|dist/' | head -5)"
+printf '%s' "$gi_page_hidden" | grep -q "pane-settings-link" \
+  && pass "gitignore: the hidden-entries notice links to settings" \
+  || bad "gitignore: the hidden-entries notice links to settings"
+gi_page_dot=$(req -H "Cookie: openx_$portG=$gi_tok; openx-tree-gitignore=0; openx-tree-hide-hidden=1" "$gi_origin/$gi_id/")
+printf '%s' "$gi_page_dot" | grep -q '"app.log"' \
+  && ! printf '%s' "$gi_page_dot" | grep -Fq 'data-item-path=".gitignore"' \
+  && ! printf '%s' "$gi_page_dot" | grep -Fq "href=\"/$gi_id/.gitignore\"" \
+  && printf '%s' "$gi_page_dot" | grep -q 'pane-hidden-note' \
+  && pass "hide_hidden: dotfiles are hidden without hiding ignored files" \
+  || bad "hide_hidden: dotfiles are hidden without hiding ignored files" "$(printf '%s' "$gi_page_dot" | grep -o 'gitignore\|app.log\|pane-hidden-note' | head -5)"
 gi_code=$(code -b "$tmp/gi.jar" -H 'Sec-Fetch-Dest: document' -H 'Accept: text/html' "$gi_origin/$gi_id/app.log")
 [ "$gi_code" = "200" ] && pass "gitignore: an ignored file still opens directly" || bad "gitignore: an ignored file still opens directly" "got $gi_code"
 
@@ -2997,7 +3019,8 @@ if want write; then
 help_out=$("$cli_bin" --help 2>/dev/null)
 printf '%s' "$help_out" | grep -Fq -- '--disable-write' && pass "help: documents --disable-write" || bad "help: documents --disable-write"
 printf '%s' "$help_out" | grep -Fq 'write = false' && pass "help: documents the write config key" || bad "help: documents the write config key"
-printf '%s' "$help_out" | grep -Fq 'gitignore = true' && pass "help: documents the gitignore config key" || bad "help: documents the gitignore config key"
+printf '%s' "$help_out" | grep -Fq 'gitignore = false' && pass "help: documents the gitignore config key" || bad "help: documents the gitignore config key"
+printf '%s' "$help_out" | grep -Fq 'hide_hidden = false' && pass "help: documents the hide_hidden config key" || bad "help: documents the hide_hidden config key"
 printf '%s' "$help_out" | grep -Fq 'Write mode is off by default' && pass "help: documents the write boundary" || bad "help: documents the write boundary"
 
 mkdir -p "$tmp/w-ro-home" "$tmp/rt-w-ro" "$tmp/rt-w" "$tmp/w-home/.openx" "$tmp/rt-w-lan" "$tmp/wlan-home/.openx"

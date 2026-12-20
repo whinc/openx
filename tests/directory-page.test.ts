@@ -46,6 +46,8 @@ interface TreeData {
   editable?: string[];
   entryKind: "file" | "dir";
   gitignore: boolean;
+  hideHidden: boolean;
+  hiddenByDirectory: Record<string, number>;
   ignoredTarget: boolean;
   ignoredIsDir: boolean;
   flattenEmptyDirectories?: boolean;
@@ -295,7 +297,7 @@ describe("directoryView", () => {
     expect(html).toContain('class="pane-listing" hidden');
   });
 
-  test("the tree hides entries ignored by .gitignore while the opening listing still shows them", () => {
+  test("the gitignore filter hides ignored entries in both the tree and folder listing when enabled", () => {
     put(".gitignore", "dist/\n*.log\n");
     mkdirSync(join(root, "dist"));
     put("dist/app.js", "x");
@@ -303,16 +305,58 @@ describe("directoryView", () => {
     put("keep.txt", "ok");
     mkdirSync(join(root, ".git"));
     put(".git/HEAD", "ref: refs/heads/main\n");
-    const html = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
-    expect(html).toContain(`<a href="/${ID}/dist/">dist/</a>`);
-    expect(html).toContain(`<a href="/${ID}/app.log">app.log</a>`);
-    const { data } = pageTree({ entryId: ID, root, selected: null, query: null });
-    expect([...data.paths].sort()).toEqual([".gitignore", "keep.txt"]);
-    expect(data.gitignore).toBe(true);
-    const all = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: false });
-    expect(all.data.paths).toContain("dist/");
-    expect(all.data.paths).toContain("app.log");
-    expect(all.data.paths).toContain(".git/");
+    const all = pageTree({ entryId: ID, root, selected: null, query: null });
+    expect(all.data.gitignore).toBe(false);
+    expect([...all.data.paths].sort()).toEqual([".gitignore", "app.log", "dist/", "keep.txt"]);
+    const allHtml = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
+    expect(allHtml).toContain(`<a href="/${ID}/dist/">dist/</a>`);
+    expect(allHtml).toContain(`<a href="/${ID}/app.log">app.log</a>`);
+    expect(allHtml).not.toContain(`<a href="/${ID}/.git/">`);
+
+    const filtered = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: true });
+    expect([...filtered.data.paths].sort()).toEqual([".gitignore", "keep.txt"]);
+    expect(filtered.data.hiddenByDirectory[""]).toBe(2);
+    const html = directoryView({
+      id: ID,
+      dir: root,
+      dirRel: "",
+      folder: basename(root),
+      query: null,
+      gitignore: true,
+    });
+    expect(html).not.toContain(`<a href="/${ID}/dist/">dist/</a>`);
+    expect(html).not.toContain(`<a href="/${ID}/app.log">app.log</a>`);
+    expect(html).toContain("pane-hidden-note");
+    expect(html).toContain("2 items are hidden");
+    expect(html).toContain("pane-settings-link");
+  });
+
+  test("hide_hidden hides dotfiles independently while VCS and OS metadata stay hidden", () => {
+    put(".env", "A=1");
+    put(".gitignore", "*.log\n");
+    mkdirSync(join(root, ".github"));
+    put(".github/ci.yml", "x");
+    put("keep.txt", "ok");
+    put(".DS_Store", "");
+    mkdirSync(join(root, ".git"));
+    put(".git/HEAD", "ref: refs/heads/main\n");
+    const all = pageTree({ entryId: ID, root, selected: null, query: null });
+    expect(all.data.hideHidden).toBe(false);
+    expect([...all.data.paths].sort()).toEqual([".env", ".github/", ".gitignore", "keep.txt"]);
+    const hidden = pageTree({ entryId: ID, root, selected: null, query: null, hideHidden: true });
+    expect([...hidden.data.paths].sort()).toEqual(["keep.txt"]);
+    expect(hidden.data.hiddenByDirectory[""]).toBe(3);
+    const html = directoryView({
+      id: ID,
+      dir: root,
+      dirRel: "",
+      folder: basename(root),
+      query: null,
+      hideHidden: true,
+    });
+    expect(html).not.toContain(".env");
+    expect(html).not.toContain(".github/");
+    expect(html).toContain("3 items are hidden");
   });
 
   test("the selected ignored file stays in the tree and flags the ignored notice", () => {
@@ -320,19 +364,32 @@ describe("directoryView", () => {
     mkdirSync(join(root, "dist"));
     put("app.log", "hello");
     put("dist/out.md", "# out");
-    const file = pageTree({ entryId: ID, root, selected: "app.log", query: null });
+    const file = pageTree({ entryId: ID, root, selected: "app.log", query: null, gitignore: true });
     expect(file.data.paths).toContain("app.log");
     expect(file.data.ignoredTarget).toBe(true);
     expect(file.data.ignoredIsDir).toBe(false);
-    const nested = pageTree({ entryId: ID, root, selected: "dist/out.md", query: null });
+    const nested = pageTree({
+      entryId: ID,
+      root,
+      selected: "dist/out.md",
+      query: null,
+      gitignore: true,
+    });
     expect(nested.data.paths).toContain("dist/");
     expect(nested.data.paths).toContain("dist/out.md");
     expect(nested.data.ignoredTarget).toBe(true);
-    const dir = pageTree({ entryId: ID, root, selected: null, treeSelected: "dist/", query: null });
+    const dir = pageTree({
+      entryId: ID,
+      root,
+      selected: null,
+      treeSelected: "dist/",
+      query: null,
+      gitignore: true,
+    });
     expect(dir.data.paths).toContain("dist/");
     expect(dir.data.ignoredTarget).toBe(true);
     expect(dir.data.ignoredIsDir).toBe(true);
-    const clean = pageTree({ entryId: ID, root, selected: "keep.txt", query: null });
+    const clean = pageTree({ entryId: ID, root, selected: "keep.txt", query: null, gitignore: true });
     expect(clean.data.ignoredTarget).toBe(false);
   });
 
@@ -362,12 +419,17 @@ describe("directoryView", () => {
     expect(ignoredReadme.data.ignoredIsDir).toBe(false);
   });
 
-  test("name search honours the gitignore filter, and turning it off finds ignored paths", () => {
+  test("name search honours the gitignore and hidden-file filters, while .git stays hidden", () => {
     put(".gitignore", "*.log\n");
     put("app.log", "hello");
+    put(".hidden.log", "hello");
+    mkdirSync(join(root, ".git"));
     put(".git/foo.log", "ref");
-    expect(findListing(root, "foo", { gitignore: true }).paths).toEqual([]);
-    expect(findListing(root, "foo", { gitignore: false }).paths).toEqual([".git/", ".git/foo.log"]);
+    expect(findListing(root, "app", { gitignore: true }).paths).toEqual([]);
+    expect(findListing(root, "app", { gitignore: false }).paths).toEqual(["app.log"]);
+    expect(findListing(root, "foo", { gitignore: false }).paths).toEqual([]);
+    expect(findListing(root, "hidden", { hideHidden: true }).paths).toEqual([]);
+    expect(findListing(root, "hidden", { hideHidden: false }).paths).toEqual([".hidden.log"]);
   });
 
   test("directory entries default the drawer pinned open and file entries stay folded", () => {

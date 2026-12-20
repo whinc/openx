@@ -51,7 +51,13 @@ import {
   type EditBaseline,
 } from "./fs-ops.ts";
 import { childListing, findListing, readmePath } from "./tree.ts";
-import { defaultTreeView, treeViewFromCookie, type TreeViewState } from "./tree-prefs.ts";
+import {
+  defaultTreeView,
+  treeFiltersFromCookie,
+  treeViewFromCookie,
+  type TreeFilterPrefs,
+  type TreeViewState,
+} from "./tree-prefs.ts";
 import {
   browserEditNote,
   browserHeader,
@@ -129,6 +135,7 @@ export interface DaemonOptions {
   language: Language;
   write: boolean;
   gitignore: boolean;
+  hideHidden: boolean;
 }
 
 interface RegistryEntry extends Entry {
@@ -177,6 +184,7 @@ interface State {
   theme: Theme;
   write: boolean;
   gitignore: boolean;
+  hideHidden: boolean;
   server: ReturnType<typeof Bun.serve> | null;
   listener: ReturnType<typeof Bun.listen> | null;
   log: RotatingLog;
@@ -227,6 +235,7 @@ export async function runDaemon(options: DaemonOptions): Promise<never> {
     theme: options.theme,
     write: options.write,
     gitignore: options.gitignore,
+    hideHidden: options.hideHidden,
     server: null,
     listener: null,
     log: logFile,
@@ -675,6 +684,14 @@ function requestTreeView(req: Request): TreeViewState | null {
   return treeViewFromCookie(req.headers.get("cookie"));
 }
 
+/** The filter choices in force for a page request: the browser's cookies over config defaults. */
+function requestFilters(req: Request, state: State): TreeFilterPrefs {
+  return treeFiltersFromCookie(req.headers.get("cookie"), {
+    gitignore: state.gitignore,
+    hideHidden: state.hideHidden,
+  });
+}
+
 /** The first-paint page class: a pinned open drawer owns the left column. */
 function browserBodyClass(view: TreeViewState): string {
   return view.open && view.pinned ? "browser tree-pinned" : "browser";
@@ -687,7 +704,7 @@ function fileChrome(
   rel: string,
   filter: string | null,
   writable: boolean,
-  gitignore: boolean,
+  filters: TreeFilterPrefs,
   treeView: TreeViewState | null,
   options: FilePageOptions,
 ): FileChrome {
@@ -715,7 +732,8 @@ function fileChrome(
       query: filter,
       writable,
       entryKind: entry.kind,
-      gitignore,
+      gitignore: filters.gitignore,
+      hideHidden: filters.hideHidden,
       treeView,
     });
   return { tree, bar, note: browserEditNote(edit) };
@@ -772,6 +790,7 @@ function serveDirectoryTarget(
     }
     const readmeRel = servedRel(entry, readme);
     const treeView = requestTreeView(req);
+    const filters = requestFilters(req, state);
     const tree = browserTree({
       entryId: entry.id,
       root: entry.root,
@@ -779,7 +798,8 @@ function serveDirectoryTarget(
       query: filter,
       writable,
       entryKind: entry.kind,
-      gitignore: state.gitignore,
+      gitignore: filters.gitignore,
+      hideHidden: filters.hideHidden,
       directoryTarget: dirRel,
       treeView,
     });
@@ -813,6 +833,7 @@ function serveDirectoryListing(
   const nonce = crypto.randomUUID();
   const treeView = requestTreeView(req);
   const view = treeView ?? defaultTreeView(entry.kind);
+  const filters = requestFilters(req, state);
   const tree = browserTree({
     entryId: entry.id,
     root: entry.root,
@@ -821,7 +842,8 @@ function serveDirectoryListing(
     query: filter,
     writable,
     entryKind: entry.kind,
-    gitignore: state.gitignore,
+    gitignore: filters.gitignore,
+    hideHidden: filters.hideHidden,
     directoryTarget: dirRel,
     treeView,
   });
@@ -838,9 +860,12 @@ function serveDirectoryListing(
   const body = "<section class=\"pane\">" + directoryView({
     id: entry.id,
     dir,
+    root: entry.root,
     dirRel,
     folder,
     query: filter,
+    gitignore: filters.gitignore,
+    hideHidden: filters.hideHidden,
   }) + "</section>";
   const script = [
     copyScript(),
@@ -883,6 +908,7 @@ function serveFileTarget(
   const sessions = sessionsFor(state, entry.id);
   const treeView = requestTreeView(req);
   const view = treeView ?? defaultTreeView(entry.kind);
+  const filters = requestFilters(req, state);
   const pageClass = browserBodyClass(view);
 
   // Markdown is recognised before the navigation test so a HEAD still answers
@@ -890,7 +916,7 @@ function serveFileTarget(
   // file's bytes: a framed page linking a sibling .md must not nest a viewer.
   const markdown = isMarkdownPath(file) && !wantsDownload;
   if (markdown && (navigation || isHead(req))) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -935,7 +961,7 @@ function serveFileTarget(
         };
 
   if (navigation && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
+    const chrome = fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -1054,17 +1080,20 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   // daemon answers with the config default it rendered the page from.
   const gitignoreParam = params.get("gitignore");
   const gitignore = gitignoreParam === "1" ? true : gitignoreParam === "0" ? false : state.gitignore;
+  const hiddenParam = params.get("hidden");
+  const hideHidden = hiddenParam === "1" ? true : hiddenParam === "0" ? false : state.hideHidden;
   if (query !== null) {
-    const found = findListing(dir, query, { root: entry.root, gitignore });
+    const found = findListing(dir, query, { root: entry.root, gitignore, hideHidden });
     return json({
       ...found,
       ...(writable ? { editable: editabilityForListing(entry.root, dir, found.paths).editable } : {}),
     });
   }
-  const listing = childListing(dir, "", { root: entry.root, gitignore });
+  const listing = childListing(dir, "", { root: entry.root, gitignore, hideHidden });
   return json({
     paths: listing.paths,
     unloadedDirectories: listing.unloaded,
+    hidden: listing.hidden,
     ...(writable ? { editable: editabilityForListing(entry.root, dir, listing.paths).editable } : {}),
   });
 }

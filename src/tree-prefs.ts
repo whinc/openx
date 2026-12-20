@@ -2,12 +2,19 @@
 // choice made in the Settings dialog lives in localStorage from then on.
 
 export const TREE_GITIGNORE_KEY = "openx-tree-gitignore";
+export const TREE_HIDDEN_KEY = "openx-tree-hide-hidden";
 export const TREE_GITIGNORE_EVENT = "openx-gitignore-change";
+export const TREE_HIDDEN_EVENT = "openx-hidden-change";
 export const TREE_SETTINGS_EVENT = "openx-open-settings";
 
-export function readGitignore(initial: boolean): boolean {
+export interface TreeFilterPrefs {
+  gitignore: boolean;
+  hideHidden: boolean;
+}
+
+function readBool(key: string, initial: boolean): boolean {
   try {
-    const raw = localStorage.getItem(TREE_GITIGNORE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw === "true") return true;
     if (raw === "false") return false;
   } catch {
@@ -16,12 +23,60 @@ export function readGitignore(initial: boolean): boolean {
   return initial;
 }
 
-export function writeGitignore(value: boolean): void {
+function writeBool(key: string, value: boolean): void {
   try {
-    localStorage.setItem(TREE_GITIGNORE_KEY, String(value));
+    localStorage.setItem(key, String(value));
   } catch {
     // storage may be full or disabled; the choice still applies to this page
   }
+  // The server paints the tree and folder listing on refresh, so mirror the
+  // browser choice in a cookie instead of making the first paint guess.
+  try {
+    document.cookie = `${key}=${value ? "1" : "0"}; Path=/; SameSite=Lax`;
+  } catch {
+    // no document (tests/server) or cookies disabled; localStorage still holds it
+  }
+}
+
+export function readGitignore(initial: boolean): boolean {
+  return readBool(TREE_GITIGNORE_KEY, initial);
+}
+
+export function writeGitignore(value: boolean): void {
+  writeBool(TREE_GITIGNORE_KEY, value);
+}
+
+export function readHidden(initial: boolean): boolean {
+  return readBool(TREE_HIDDEN_KEY, initial);
+}
+
+export function writeHidden(value: boolean): void {
+  writeBool(TREE_HIDDEN_KEY, value);
+}
+
+function cookieValue(header: string | null | undefined, name: string): string | null {
+  if (header === null || header === undefined) return null;
+  for (const part of header.split(";")) {
+    const equals = part.indexOf("=");
+    if (equals === -1) continue;
+    if (part.slice(0, equals).trim() === name) return part.slice(equals + 1).trim();
+  }
+  return null;
+}
+
+/** The filter choices the browser mirrored into cookies, else the config defaults. */
+export function treeFiltersFromCookie(
+  header: string | null | undefined,
+  fallback: TreeFilterPrefs,
+): TreeFilterPrefs {
+  const parse = (name: string, value: boolean): boolean => {
+    const raw = cookieValue(header, name);
+    return raw === "1" ? true : raw === "0" ? false : value;
+  };
+  return {
+    gitignore: parse(TREE_GITIGNORE_KEY, fallback.gitignore),
+    hideHidden: parse(TREE_HIDDEN_KEY, fallback.hideHidden),
+  };
 }
 
 // The tree drawer's open/pinned choice lives in a cookie, not sessionStorage:
@@ -54,14 +109,7 @@ export function parseTreeView(raw: string | null | undefined): TreeViewState | n
 
 /** Read the drawer preference from a request's Cookie header. */
 export function treeViewFromCookie(header: string | null | undefined): TreeViewState | null {
-  if (header === null || header === undefined) return null;
-  for (const part of header.split(";")) {
-    const equals = part.indexOf("=");
-    if (equals === -1) continue;
-    if (part.slice(0, equals).trim() !== TREE_VIEW_COOKIE) continue;
-    return parseTreeView(part.slice(equals + 1));
-  }
-  return null;
+  return parseTreeView(cookieValue(header, TREE_VIEW_COOKIE));
 }
 
 export function writeTreeViewCookie(state: TreeViewState): void {

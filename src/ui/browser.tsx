@@ -38,6 +38,8 @@ export interface BrowserTreeInput {
   entryKind?: EntryKind;
   /** Hide entries matched by .gitignore rules; the server renders this config default. */
   gitignore?: boolean;
+  /** Hide dotfiles and dotfolders in addition to the fixed VCS/OS excludes. */
+  hideHidden?: boolean;
   /** The page directory relative to root for a directory URL, including an in-place README. */
   directoryTarget?: string;
   /** The drawer choice remembered in the request cookie, or null for the default. */
@@ -56,12 +58,13 @@ export function browserTree({
   query,
   writable = false,
   entryKind = "file",
-  gitignore = true,
+  gitignore = false,
+  hideHidden = false,
   directoryTarget,
   treeView = null,
 }: BrowserTreeInput): BrowserTreeShell {
   const target = treeSelected === undefined ? selected : treeSelected;
-  const listing = treeListing(root, target, { gitignore });
+  const listing = treeListing(root, target, { gitignore, hideHidden });
   const editable = writable ? editabilityForListing(root, root, listing.paths).editable : undefined;
   const label = basename(root) || root;
   const paneName = selected === null ? null : basename(selected);
@@ -103,6 +106,7 @@ export function browserTree({
     writable,
     entryKind,
     gitignore,
+    hideHidden,
     initialView,
     remembered,
   };
@@ -118,6 +122,8 @@ export function browserTree({
     query,
     entryKind,
     gitignore,
+    hideHidden,
+    hiddenByDirectory: listing.hiddenByDirectory,
     ignoredTarget,
     ignoredIsDir,
     aside: {
@@ -126,6 +132,7 @@ export function browserTree({
       paneName: asideProps.paneName,
       entryKind,
       gitignore,
+      hideHidden,
       initialView,
       remembered,
       ...(writable ? { writable: true } : {}),
@@ -396,21 +403,42 @@ export interface DirectoryViewInput {
   id: string;
   /** Absolute directory being listed. */
   dir: string;
+  /** The entry root a .gitignore rule set belongs to; defaults to the listed dir. */
+  root?: string;
   /** The directory relative to the served root, decoded; "" is the root. */
   dirRel: string;
   /** The folder's own name, the subject of the page. */
   folder: string;
   query: string | null;
+  /** Hide entries matched by .gitignore rules; on by default for filters passed explicitly. */
+  gitignore?: boolean;
+  /** Hide dotfiles and dotfolders in addition to the fixed VCS/OS excludes. */
+  hideHidden?: boolean;
 }
 
 /** The directory's own screen: the opening ls listing, empty and filter states. */
-export function directoryView({ id, dir, dirRel, folder, query }: DirectoryViewInput): string {
+export function directoryView({
+  id,
+  dir,
+  root = dir,
+  dirRel,
+  folder,
+  query,
+  gitignore = false,
+  hideHidden = false,
+}: DirectoryViewInput): string {
   let paths: string[] = [];
+  let allPaths: string[] = [];
   try {
-    paths = treeListing(dir, null, { compactChains: false }).paths;
+    const options = { root, compactChains: false };
+    paths = treeListing(dir, null, { ...options, gitignore, hideHidden }).paths;
+    allPaths = treeListing(dir, null, options).paths;
   } catch {
     paths = [];
+    allPaths = [];
   }
+  const hiddenCount = Math.max(0, allPaths.length - paths.length);
+  const [hiddenBefore, hiddenAfter = ""] = t("pane.hiddenEntries", { count: hiddenCount }).split("{{settings}}");
   const entries = rootListing(dir, paths);
   const files = paths.filter((path) => !path.endsWith("/"));
   const empty = paths.length === 0;
@@ -436,6 +464,15 @@ export function directoryView({ id, dir, dirRel, folder, query }: DirectoryViewI
             ? t("pane.emptyHint")
             : `${t("pane.fileCount", { count: files.length })} · ${t("pane.folderCount", { count: paths.length - files.length })}`}
         </p>
+        {hiddenCount > 0 ? (
+          <p className="hint pane-hidden-note">
+            {hiddenBefore}
+            <button type="button" className="pane-settings-link">
+              {t("settings.entry")}
+            </button>
+            {hiddenAfter}
+          </p>
+        ) : null}
         {entries.length === 0 ? null : (
           <>
             <table className="listing">

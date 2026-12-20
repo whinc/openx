@@ -37,10 +37,19 @@ describe("config", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("idle, theme, language and write are read from the TOML file", () => {
-    writeConfig('idle = 120\ntheme = "dark"\nlanguage = "zh-CN"\nwrite = true\n');
+  test("idle, theme, language, write, gitignore and hide_hidden are read from the TOML file", () => {
+    writeConfig(
+      'idle = 120\ntheme = "dark"\nlanguage = "zh-CN"\nwrite = true\ngitignore = true\nhide_hidden = true\n',
+    );
     const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
-    expect(config).toEqual({ idle: 120, theme: "dark", language: "zh-CN", write: true, gitignore: true });
+    expect(config).toEqual({
+      idle: 120,
+      theme: "dark",
+      language: "zh-CN",
+      write: true,
+      gitignore: true,
+      hideHidden: true,
+    });
     expect(warnings).toEqual([]);
   });
 
@@ -67,21 +76,34 @@ describe("config", () => {
     }
   });
 
-  test("gitignore is on by default and reads true or false", () => {
-    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(true);
-    writeConfig("gitignore = false\n");
-    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(false);
-    writeConfig("gitignore = true\n");
-    expect(loadConfig({ HOME: home } as NodeJS.ProcessEnv).config.gitignore).toBe(true);
+  test("gitignore and hide_hidden are off by default and read true or false", () => {
+    const defaults = loadConfig({ HOME: home } as NodeJS.ProcessEnv).config;
+    expect(defaults.gitignore).toBe(false);
+    expect(defaults.hideHidden).toBe(false);
+    writeConfig("gitignore = true\nhide_hidden = true\n");
+    const on = loadConfig({ HOME: home } as NodeJS.ProcessEnv).config;
+    expect(on.gitignore).toBe(true);
+    expect(on.hideHidden).toBe(true);
+    writeConfig("gitignore = false\nhide_hidden = false\n");
+    const off = loadConfig({ HOME: home } as NodeJS.ProcessEnv).config;
+    expect(off.gitignore).toBe(false);
+    expect(off.hideHidden).toBe(false);
   });
 
-  test("a non-boolean gitignore value is ignored with a warning and stays on", () => {
+  test("a non-boolean gitignore or hide_hidden value is ignored with a warning and stays off", () => {
     for (const raw of ['gitignore = "false"', "gitignore = 0", "gitignore = [true]"]) {
       writeConfig(raw + "\n");
       const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
-      expect(config.gitignore).toBe(true);
+      expect(config.gitignore).toBe(false);
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("gitignore");
+    }
+    for (const raw of ['hide_hidden = "true"', "hide_hidden = 1", "hide_hidden = [true]"]) {
+      writeConfig(raw + "\n");
+      const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+      expect(config.hideHidden).toBe(false);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("hide_hidden");
     }
   });
 

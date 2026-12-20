@@ -80,10 +80,14 @@ opened. Clicking a folder's name follows its link to that folder's own directory
 (which opens on its README); its icon or the rest of the row expands it in place. Directory
 entries open the tree pinned beside the pane and file entries start with it collapsed;
 only an explicit pin or close is remembered, in a cookie so the server paints the same
-first frame the client hydrates. The tree hides entries matched by
-the root directory's `.gitignore` files unless the footer Settings dialog turns hiding off;
-that choice lives in localStorage, seeded by the config `gitignore` value, and a selected
-ignored target stays visible with the Banner explaining it. It replaced the `ls -al` index (ADR 0004).
+first frame the client hydrates. Version-control and OS metadata (such as `.git`, `.svn`,
+`.hg`, `.DS_Store` and `Thumbs.db`) is always hidden. The footer Settings dialog has two
+independent switches, seeded by the config values and saved to localStorage with a cookie
+mirror so the server paints the same first frame: `gitignore` hides entries matched by
+the root directory's `.gitignore` files in both the tree and folder listing, and
+`hide_hidden` hides dotfiles and dotfolders. A selected filtered target stays visible with
+the Banner explaining it, and both views show how many entries the filters hid. It replaced
+the `ls -al` index (ADR 0004).
 
 **Idle window** — The period with no activity after which an entry is released, 600 s by
 default, tracked per entry. Activity is an open event stream on that entry, a held attach

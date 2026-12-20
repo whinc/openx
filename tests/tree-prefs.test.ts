@@ -3,10 +3,14 @@ import {
   defaultTreeView,
   parseTreeView,
   readGitignore,
+  readHidden,
   serializeTreeView,
   TREE_GITIGNORE_KEY,
+  TREE_HIDDEN_KEY,
+  treeFiltersFromCookie,
   treeViewFromCookie,
   writeGitignore,
+  writeHidden,
 } from "../src/tree-prefs.ts";
 
 const original = globalThis.localStorage;
@@ -49,6 +53,33 @@ describe("the tree gitignore preference", () => {
     stubStorage(store);
     expect(readGitignore(true)).toBe(true);
     expect(readGitignore(false)).toBe(false);
+  });
+
+  test("the hidden-files preference is stored independently", () => {
+    const store = new Map<string, string>();
+    stubStorage(store);
+    expect(readHidden(false)).toBe(false);
+    expect(readHidden(true)).toBe(true);
+    writeHidden(true);
+    expect(store.get(TREE_HIDDEN_KEY)).toBe("true");
+    expect(readHidden(false)).toBe(true);
+    writeHidden(false);
+    expect(store.get(TREE_HIDDEN_KEY)).toBe("false");
+    expect(readGitignore(true)).toBe(true);
+  });
+
+  test("the server reads both filter choices from cookies over the config defaults", () => {
+    const fallback = { gitignore: false, hideHidden: false };
+    expect(treeFiltersFromCookie(null, fallback)).toEqual(fallback);
+    expect(
+      treeFiltersFromCookie("openx-tree-gitignore=1; openx-tree-hide-hidden=1", fallback),
+    ).toEqual({ gitignore: true, hideHidden: true });
+    expect(
+      treeFiltersFromCookie("openx-tree-gitignore=0; openx-tree-hide-hidden=bogus", {
+        gitignore: true,
+        hideHidden: true,
+      }),
+    ).toEqual({ gitignore: false, hideHidden: true });
   });
 });
 

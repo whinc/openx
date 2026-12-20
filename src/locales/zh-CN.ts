@@ -42,12 +42,17 @@ export const zhCN: Messages = {
   "tree.action.delete": "删除",
   "tree.ignoredNoticeFile": "当前打开的文件被 .gitignore 忽略，仍按原样显示。可在目录树底部的「{{settings}}」中修改。",
   "tree.ignoredNoticeDir": "当前打开的目录被 .gitignore 忽略，仍按原样显示。可在目录树底部的「{{settings}}」中修改。",
+  "tree.hiddenCount_one": "已隐藏 {{count}} 项",
+  "tree.hiddenCount_other": "已隐藏 {{count}} 项",
 
   "settings.entry": "设置",
   "settings.title": "设置",
   "settings.ignoreGitignored": "隐藏被 .gitignore 忽略的文件",
   "settings.ignoreGitignoredDescription":
-    "按各目录 .gitignore 的规则隐藏文件和文件夹（.git 始终隐藏）。关闭后目录树显示全部文件和文件夹。",
+    "按各目录 .gitignore 的规则在目录树和文件夹列表中隐藏文件和文件夹（.git 等版本库元数据始终隐藏）。",
+  "settings.hideHidden": "隐藏隐藏文件",
+  "settings.hideHiddenDescription":
+    "隐藏以 . 开头的文件和文件夹（如 .env、.github）。.git 等版本库元数据始终隐藏。",
 
   "pane.filteredLead": "文件树已筛选为“",
   "pane.filteredTail": "”。",
@@ -67,6 +72,8 @@ export const zhCN: Messages = {
   "pane.folderCount_one": "{{count}} 个文件夹",
   "pane.folderCount_other": "{{count}} 个文件夹",
   "pane.listing.showing": "显示 {{shown}} / {{total}} 项",
+  "pane.hiddenEntries_one": "已隐藏 {{count}} 项。可在目录树底部的「{{settings}}」中修改。",
+  "pane.hiddenEntries_other": "已隐藏 {{count}} 项。可在目录树底部的「{{settings}}」中修改。",
   "pane.edit": "编辑",
   "pane.editNotEditable": "无法编辑此文件。",
   "pane.pathCopy": "复制路径",

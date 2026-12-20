@@ -30,6 +30,7 @@ export interface TreeAsideProps {
   writable?: boolean;
   entryKind?: EntryKind;
   gitignore?: boolean;
+  hideHidden?: boolean;
   /** The drawer state the server painted, from the remembered cookie. */
   initialView?: TreeViewState;
   /** True when initialView came from a remembered choice rather than the default. */
@@ -77,7 +78,8 @@ export function TreeAside({
   paths,
   writable = false,
   entryKind = "file",
-  gitignore = true,
+  gitignore = false,
+  hideHidden = false,
   initialView,
   remembered = false,
 }: TreeAsideProps) {
@@ -267,7 +269,7 @@ export function TreeAside({
       ) : null}
       <HelpSheet />
       <FileInfoDialog />
-      <SettingsDialog initialGitignore={gitignore} />
+      <SettingsDialog initialGitignore={gitignore} initialHideHidden={hideHidden} />
     </>
   );
 }

@@ -112,7 +112,8 @@ idle = 600
 theme = "auto"
 language = "en"
 write = false
-gitignore = true
+gitignore = false
+hide_hidden = false
 ```
 
 | Key | Description | Default |
@@ -121,7 +122,8 @@ gitignore = true
 | `theme` | Default page theme: `light`, `dark`, or `auto` to follow the system | `auto` |
 | `language` | Page interface language: `en` English or `zh-CN` Simplified Chinese | `en` |
 | `write` | Allow file-tree writes on directory pages (rename, move, delete, create, duplicate, edit); off by default — read the write risks below before enabling | `false` |
-| `gitignore` | Hide directory-tree files and folders matched by `.gitignore` rules (`.git` is always hidden); the switch in the tree's Settings dialog saves to localStorage and takes precedence when present, otherwise this value is the initial setting | `true` |
+| `gitignore` | Hide files and folders matched by `.gitignore` rules in both the tree and folder listing (version-control and OS metadata such as `.git`, `.svn`, `.hg`, `.DS_Store` and `Thumbs.db` is always hidden); the switch in the tree's Settings dialog saves to the browser and takes precedence when present, otherwise this value is the initial setting | `false` |
+| `hide_hidden` | Hide dotfiles and dotfolders such as `.env` and `.github`; independent of `gitignore` and toggled separately in the Settings dialog | `false` |
 
 `--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config file at start-up, so run `openx restart` after editing it.
 

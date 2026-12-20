@@ -21,6 +21,7 @@ if (process.env.OPENX_DAEMON === "1") {
     language: preferences.config.language,
     write: preferences.config.write,
     gitignore: preferences.config.gitignore,
+    hideHidden: preferences.config.hideHidden,
   });
 } else {
   process.exit(await main(argv));

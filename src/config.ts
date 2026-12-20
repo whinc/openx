@@ -19,11 +19,20 @@ export interface Config {
   language: Language;
   /** Allow file-tree writes on directory entries; off unless opted into. */
   write: boolean;
-  /** Hide directory-tree entries matched by .gitignore; this is the initial value when localStorage has none. */
+  /** Hide files matched by .gitignore in the tree and folder listing; off unless opted into. */
   gitignore: boolean;
+  /** Hide dotfiles and dotfolders in the tree and folder listing; off unless opted into. */
+  hideHidden: boolean;
 }
 
-export const DEFAULT_CONFIG: Config = { idle: DEFAULT_IDLE, theme: "auto", language: DEFAULT_LANGUAGE, write: false, gitignore: true };
+export const DEFAULT_CONFIG: Config = {
+  idle: DEFAULT_IDLE,
+  theme: "auto",
+  language: DEFAULT_LANGUAGE,
+  write: false,
+  gitignore: false,
+  hideHidden: false,
+};
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.HOME?.trim() || homedir();
@@ -118,5 +127,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
-  return { config: { idle, theme, language, write, gitignore }, warnings };
+  let hideHidden = DEFAULT_CONFIG.hideHidden;
+  if ("hide_hidden" in raw) {
+    const value = raw.hide_hidden;
+    if (typeof value === "boolean") {
+      hideHidden = value;
+    } else {
+      warnings.push(`openx: ignoring hide_hidden in ${file}: expected true or false`);
+    }
+  }
+
+  return { config: { idle, theme, language, write, gitignore, hideHidden }, warnings };
 }

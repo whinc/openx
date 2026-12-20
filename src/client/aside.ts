@@ -13,6 +13,7 @@ export interface AsideData {
   writable?: boolean;
   entryKind?: EntryKind;
   gitignore?: boolean;
+  hideHidden?: boolean;
   initialView?: TreeViewState;
   remembered?: boolean;
 }
@@ -33,7 +34,8 @@ export function mountAside(data: AsideData, paths: string[]): void {
       paths,
       writable: data.writable === true,
       entryKind: data.entryKind ?? "file",
-      gitignore: data.gitignore ?? true,
+      gitignore: data.gitignore ?? false,
+      hideHidden: data.hideHidden ?? false,
       initialView: data.initialView,
       remembered: data.remembered === true,
     }),

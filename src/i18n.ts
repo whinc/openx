@@ -15,7 +15,13 @@ import { zhCN } from "./locales/zh-CN.ts";
 export { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, isLanguage, type Language };
 
 /** Base keys whose `_one` / `_other` variants i18next resolves from `count`. */
-export const PLURAL_BASE_KEYS = ["pane.fileCount", "pane.folderCount", "viewer.outputSummary"] as const;
+export const PLURAL_BASE_KEYS = [
+  "pane.fileCount",
+  "pane.folderCount",
+  "pane.hiddenEntries",
+  "tree.hiddenCount",
+  "viewer.outputSummary",
+] as const;
 
 /** Every catalog key plus the plural base keys i18next resolves to _one/_other. */
 export type MessageKey =

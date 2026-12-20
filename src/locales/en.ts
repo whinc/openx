@@ -44,12 +44,17 @@ export const en = {
     "This file is ignored by .gitignore and is still shown. Change this in {{settings}} at the bottom of the tree.",
   "tree.ignoredNoticeDir":
     "This folder is ignored by .gitignore and is still shown. Change this in {{settings}} at the bottom of the tree.",
+  "tree.hiddenCount_one": "{{count}} hidden item",
+  "tree.hiddenCount_other": "{{count}} hidden items",
 
   "settings.entry": "Settings",
   "settings.title": "Settings",
   "settings.ignoreGitignored": "Hide files ignored by .gitignore",
   "settings.ignoreGitignoredDescription":
-    "Hide files and folders matching each .gitignore (.git is always hidden). Turn off to show everything in the tree.",
+    "Hide files and folders matching each .gitignore in the tree and folder listing. Version-control metadata such as .git is always hidden.",
+  "settings.hideHidden": "Hide hidden files",
+  "settings.hideHiddenDescription":
+    "Hide dotfiles and dotfolders such as .env and .github. Version-control metadata such as .git is always hidden.",
 
   "pane.filteredLead": "The tree is filtered to “",
   "pane.filteredTail": "”.",
@@ -69,6 +74,8 @@ export const en = {
   "pane.folderCount_one": "{{count}} folder",
   "pane.folderCount_other": "{{count}} folders",
   "pane.listing.showing": "Showing {{shown}} of {{total}} entries",
+  "pane.hiddenEntries_one": "{{count}} item is hidden. Change this in {{settings}} at the bottom of the tree.",
+  "pane.hiddenEntries_other": "{{count}} items are hidden. Change this in {{settings}} at the bottom of the tree.",
   "pane.edit": "Edit",
   "pane.editNotEditable": "This file cannot be edited.",
   "pane.pathCopy": "Copy path",

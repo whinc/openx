@@ -522,6 +522,9 @@ aside.tree p.tree-retry { margin: 0; padding: 8px 12px; display: flex; gap: 8px;
   justify-content: space-between; color: var(--notice-text); background: var(--notice-bg);
   border-bottom: 1px solid var(--line); font: 12px/1.5 ${PAGE_FONT}; }
 aside.tree p.tree-retry[hidden] { display: none; }
+aside.tree p.tree-hidden-note { margin: 0; padding: 8px 12px; color: var(--muted);
+  border-bottom: 1px solid var(--line); font: 12px/1.5 ${PAGE_FONT}; }
+aside.tree p.tree-hidden-note[hidden] { display: none; }
 aside.tree p.tree-nomatch, aside.tree p.tree-retry { flex-wrap: wrap; }
 aside.tree p.tree-nomatch button, aside.tree p.tree-retry button {
   font: inherit; padding: 2px 10px; border: 1px solid var(--notice-line); border-radius: 6px;
@@ -579,7 +582,11 @@ section.pane div.pane-empty:not(.pane-deleted) h1 { position: absolute; width: 1
 section.pane div.pane-empty p { margin: 0; font-size: 15px; }
 section.pane div.pane-empty p.hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 /* the only way out of an empty filter: a plain link is 15px tall */
-section.pane div.pane-empty p.hint a { display: inline-block; padding-block: 5px; }
+section.pane div.pane-empty p.hint a,
+section.pane div.pane-empty p.hint button.pane-settings-link { display: inline-block; padding-block: 5px; }
+section.pane div.pane-empty p.hint button.pane-settings-link { padding-inline: 0; border: 0;
+  background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px; }
 /* the opening screen lists this level like ls -l: name, type, size, modified */
 section.pane div.pane-empty .pane-listing { width: 100%; }
 section.pane table.listing { margin: 0; width: 100%; max-width: 56rem;
