@@ -206,14 +206,12 @@ export async function main(argv: string[]): Promise<number> {
   // A URL is not a path to register: hand it straight to the browser and skip
   // the daemon entirely, so nothing is served or stored for it.
   const targets = parsed.paths.filter(isBrowsableUrl);
-  if (targets.length > 0) {
-    for (const target of targets) {
-      console.log(target);
-      if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) handoff(target);
-    }
-    parsed.paths = parsed.paths.filter((path) => !isBrowsableUrl(path));
-    if (parsed.paths.length === 0) return 0;
+  const localPaths = parsed.paths.filter((path) => !isBrowsableUrl(path));
+  if (targets.length > 0 && localPaths.length === 0) {
+    openTargets(targets, parsed);
+    return 0;
   }
+  parsed.paths = localPaths;
   if (parsed.paths.length === 0) {
     // An empty daemon is a listener with no purpose, so neither of these starts
     // one: they either apply to a daemon that exists or they fail.
@@ -264,6 +262,10 @@ export async function main(argv: string[]): Promise<number> {
     }
     absolute.push(real);
   }
+
+  // Mixed targets open only after every local path validated, so one bad path
+  // still aborts without any side effect.
+  if (targets.length > 0) openTargets(targets, parsed);
 
   const deadline = new Deadline(START_BUDGET_MS);
   const wanted: Wanted = { port, host, idle, write: preferences.config.write, explicit };
@@ -455,13 +457,14 @@ function parseArguments(argv: string[]): Parsed {
   if (parsed.subcommand === "close" && !parsed.all && parsed.ids.length === 0) {
     usageError("close needs at least one entry id, or --all");
   }
-  if (parsed.paths.length === 0 && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
+  const registersPaths = parsed.paths.some((path) => !isBrowsableUrl(path));
+  if (!registersPaths && parsed.subcommand === undefined && (parsed.lan || parsed.port !== undefined || parsed.host !== undefined)) {
     usageError("--lan, --host and --port need at least one path to register");
   }
   if (parsed.disableWrite && parsed.subcommand !== undefined) {
     usageError("--disable-write only applies to registering paths");
   }
-  if (parsed.disableWrite && parsed.paths.length === 0) {
+  if (parsed.disableWrite && !registersPaths) {
     usageError("--disable-write needs at least one path to register");
   }
   if (parsed.paths.length === 0 && (parsed.noOpen || parsed.open)) {
@@ -876,6 +879,13 @@ function logTail(logPath: string, lines: number): string[] {
     return readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines);
   } catch {
     return [];
+  }
+}
+
+function openTargets(targets: string[], parsed: Parsed): void {
+  for (const target of targets) {
+    console.log(target);
+    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) handoff(target);
   }
 }
 

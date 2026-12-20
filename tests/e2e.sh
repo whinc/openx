@@ -1550,6 +1550,25 @@ sleep 0.5
 [ "$rc" -eq 0 ] && [ "$out" = "file://$tmp/notes.txt" ] && [ ! -f "$tmp/opened" ] \
   && pass "a --no-open file URL prints without opening" || bad "a --no-open file URL prints without opening" "rc=$rc out=$out opened=$(cat "$tmp/opened" 2>/dev/null)"
 
+# A bad local path aborts before any URL is printed or handed off.
+rm -f "$tmp/opened"
+out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-url" \
+  "$cli_bin" "https://example.com/mixed" "$tmp/does-not-exist" 2>"$tmp/url-mixed.err")
+rc=$?
+sleep 0.5
+[ "$rc" -eq 1 ] && [ -z "$out" ] && [ ! -f "$tmp/opened" ] \
+  && pass "an invalid local path stops URL handoff" || bad "an invalid local path stops URL handoff" "rc=$rc out=$out opened=$(cat "$tmp/opened" 2>/dev/null)"
+# A scheme outside http/https/file is still a path, not something to open.
+out=$(OPENX_RUNTIME_DIR="$tmp/rt-ftp" "$cli_bin" --no-open "ftp://example.com/x" 2>"$tmp/url-ftp.err")
+rc=$?
+[ "$rc" -eq 1 ] && [ -z "$out" ] && grep -q "no such file or directory: ftp://example.com/x" "$tmp/url-ftp.err" \
+  && pass "an unsupported scheme stays a path" || bad "an unsupported scheme stays a path" "rc=$rc out=$out err=$(cat "$tmp/url-ftp.err")"
+# Daemon flags have no path to register when every argument is a URL.
+out=$(OPENX_RUNTIME_DIR="$tmp/rt-url" "$cli_bin" --port 9 "https://example.com/x" 2>"$tmp/url-flag.err")
+rc=$?
+[ "$rc" -eq 2 ] && grep -q -- "--lan, --host and --port need at least one path to register" "$tmp/url-flag.err" \
+  && pass "a URL-only --port is a usage error" || bad "a URL-only --port is a usage error" "rc=$rc err=$(cat "$tmp/url-flag.err")"
+
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
 exit 1
