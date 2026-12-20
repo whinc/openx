@@ -12,6 +12,9 @@ export interface TreeFilterPrefs {
   hideHidden: boolean;
 }
 
+/** Built-in filter defaults; config.toml and server/client markup all seed from these. */
+export const DEFAULT_TREE_FILTERS: TreeFilterPrefs = { gitignore: false, hideHidden: false };
+
 function readBool(key: string, initial: boolean): boolean {
   try {
     const raw = localStorage.getItem(key);

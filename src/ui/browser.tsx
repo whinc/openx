@@ -14,7 +14,7 @@ import { GitIgnore } from "../gitignore.ts";
 import type { EntryKind } from "../shared.ts";
 import { treeListing } from "../tree.ts";
 import { treeOptions, treeSurface } from "../tree-options.ts";
-import { defaultTreeView, type TreeViewState } from "../tree-prefs.ts";
+import { DEFAULT_TREE_FILTERS, defaultTreeView, type TreeViewState } from "../tree-prefs.ts";
 import { TreeAside } from "./tree-aside.tsx";
 
 export interface BrowserTreeShell {
@@ -58,8 +58,8 @@ export function browserTree({
   query,
   writable = false,
   entryKind = "file",
-  gitignore = false,
-  hideHidden = false,
+  gitignore = DEFAULT_TREE_FILTERS.gitignore,
+  hideHidden = DEFAULT_TREE_FILTERS.hideHidden,
   directoryTarget,
   treeView = null,
 }: BrowserTreeInput): BrowserTreeShell {
@@ -424,8 +424,8 @@ export function directoryView({
   dirRel,
   folder,
   query,
-  gitignore = false,
-  hideHidden = false,
+  gitignore = DEFAULT_TREE_FILTERS.gitignore,
+  hideHidden = DEFAULT_TREE_FILTERS.hideHidden,
 }: DirectoryViewInput): string {
   let paths: string[] = [];
   let allPaths: string[] = [];

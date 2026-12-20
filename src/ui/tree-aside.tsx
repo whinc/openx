@@ -13,6 +13,7 @@ import { MoveHost } from "../client/move.tsx";
 import { SettingsDialog } from "../client/settings.tsx";
 import type { EntryKind } from "../shared.ts";
 import {
+  DEFAULT_TREE_FILTERS,
   defaultTreeView,
   writeTreeViewCookie,
   type TreeViewState,
@@ -78,8 +79,8 @@ export function TreeAside({
   paths,
   writable = false,
   entryKind = "file",
-  gitignore = false,
-  hideHidden = false,
+  gitignore = DEFAULT_TREE_FILTERS.gitignore,
+  hideHidden = DEFAULT_TREE_FILTERS.hideHidden,
   initialView,
   remembered = false,
 }: TreeAsideProps) {

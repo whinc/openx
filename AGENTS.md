@@ -20,6 +20,14 @@ Exception: a complex file tree stays on `@pierre/trees` (the directory page's le
 
 How it looks follows `DESIGN.md` (GitHub product UI observed on `github.com/whinc/openx`): Mona Sans VF named first with GitHub's system UI fallback, Primer light/dark canvas and border palette (`#ffffff` / `#0d1117`, `#1f2328` / `#f0f6fc`, `#d1d9e0` / `#3d444d`), blue links and focus rings, green primary buttons, GitHub Markdown hierarchy, one 4px rhythm, radius 6 for controls and 12 for overlays.
 
+### Verification
+
+User-visible changes are verified in a real browser against the real local daemon. See `docs/agents/verify.md`.
+
+## Preferences
+
+A preference that affects the server-painted page mirrors the client choice in a cookie keyed by the same name as its localStorage key, and server and client share one default constant (`DEFAULT_TREE_FILTERS` in `src/tree-prefs.ts`, `DEFAULT_CONFIG` in `src/config.ts`). When changing a default, update that constant and check `?? true` / `?? false` fallbacks across `src/`.
+
 ## Bun
 
 Default to Bun instead of Node.js:

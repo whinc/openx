@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from "./language.ts";
 import { DEFAULT_IDLE } from "./shared.ts";
+import { DEFAULT_TREE_FILTERS } from "./tree-prefs.ts";
 
 export type Theme = "light" | "dark" | "auto";
 export type { Language };
@@ -30,8 +31,7 @@ export const DEFAULT_CONFIG: Config = {
   theme: "auto",
   language: DEFAULT_LANGUAGE,
   write: false,
-  gitignore: false,
-  hideHidden: false,
+  ...DEFAULT_TREE_FILTERS,
 };
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
