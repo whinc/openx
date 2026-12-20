@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createSelectedReveal,
   directoryUrlFor,
+  isFolderLinkClick,
   joinRel,
   movePathProblem,
   relativeToPage,
@@ -57,6 +59,28 @@ describe("directory client helpers", () => {
     expect(movePathProblem("../b", ask)).toBe("Paths must not contain . or .. segments.");
     expect(movePathProblem("dir/sub", ask)).toBe("A folder cannot be moved into itself.");
     expect(movePathProblem("dir", { source: "file.txt", isFolder: false })).toBe("");
+  });
+
+  test("a folder name click in a compacted row ignores the inline rename field", () => {
+    const flattened = { name: "flattened" };
+    const label = { closest: (selector: string) => (selector.startsWith("input") ? null : flattened) };
+    const renameInput = { closest: (selector: string) => (selector.startsWith("input") ? renameInput : flattened) };
+    const chevron = { closest: () => null };
+    expect(isFolderLinkClick(label)).toBe(true);
+    expect(isFolderLinkClick(renameInput)).toBe(false);
+    expect(isFolderLinkClick(chevron)).toBe(false);
+    expect(isFolderLinkClick(null)).toBe(false);
+  });
+
+  test("the selected row is revealed once; later folder loads do not scroll back to it", () => {
+    const reveal = createSelectedReveal("docs/readme.md");
+    expect(reveal.needed()).toBe(true);
+    reveal.mark(null);
+    reveal.mark("other.md");
+    expect(reveal.needed()).toBe(true);
+    reveal.mark("docs/readme.md");
+    expect(reveal.needed()).toBe(false);
+    expect(createSelectedReveal(null).needed()).toBe(false);
   });
 
   test("the shared stream script explicitly ignores atomic-save temp names", () => {

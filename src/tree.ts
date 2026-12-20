@@ -2,7 +2,7 @@
 // expanded folder asks for. Paths are relative to the page's directory and a
 // directory ends in "/", which is the shape the tree model takes.
 
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { GitIgnore } from "./gitignore.ts";
@@ -14,6 +14,8 @@ export interface TreeListOptions {
   gitignore?: boolean;
   /** The listed directory's path relative to root, when the caller already knows it. */
   base?: string;
+  /** Follow single-folder chains so the tree can compact them into one row; off for plain listings. */
+  compactChains?: boolean;
 }
 
 function ignoreBase(root: string, dir: string): string {
@@ -117,19 +119,27 @@ function singleDirectoryChild(
   rules: GitIgnore | null,
   keep?: (path: string) => boolean,
 ): { name: string; rel: string } | null {
-  let entries: Dirent[];
+  let handle: ReturnType<typeof opendirSync> | null = null;
+  let only: VisibleEntry | null = null;
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    handle = opendirSync(dir);
+    // Stop at the first entry that rules out a chain: reading a large folder
+    // to the end just to learn it has a sibling would scan it on every open.
+    for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
+      const childDir = entryIsDirectory(dir, entry);
+      const rel = prefix + entry.name + (childDir ? "/" : "");
+      if (rules !== null && rules.ignores(base + entry.name, childDir) && keep?.(rel) !== true) continue;
+      if (!childDir || only !== null) return null;
+      only = { name: entry.name, dir: childDir, rel };
+    }
   } catch {
     return null;
-  }
-  let only: VisibleEntry | null = null;
-  for (const entry of entries) {
-    const childDir = entryIsDirectory(dir, entry);
-    const rel = prefix + entry.name + (childDir ? "/" : "");
-    if (rules !== null && rules.ignores(base + entry.name, childDir) && keep?.(rel) !== true) continue;
-    if (only !== null) return null;
-    only = { name: entry.name, dir: childDir, rel };
+  } finally {
+    try {
+      handle?.closeSync();
+    } catch {
+      // a failed close must not mask the listing result
+    }
   }
   return only !== null && only.dir ? { name: only.name, rel: only.rel } : null;
 }
@@ -196,7 +206,7 @@ export function childListing(
     paths.push(child.rel);
     if (!child.dir) continue;
     unloaded.add(child.rel);
-    followChain(join(dir, child.name), child.rel, base + child.name + "/");
+    if (options.compactChains !== false) followChain(join(dir, child.name), child.rel, base + child.name + "/");
   }
   return { paths, unloaded: [...unloaded] };
 }

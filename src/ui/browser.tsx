@@ -407,7 +407,7 @@ export interface DirectoryViewInput {
 export function directoryView({ id, dir, dirRel, folder, query }: DirectoryViewInput): string {
   let paths: string[] = [];
   try {
-    paths = treeListing(dir, null).paths;
+    paths = treeListing(dir, null, { compactChains: false }).paths;
   } catch {
     paths = [];
   }

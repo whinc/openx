@@ -79,6 +79,34 @@ export function remapEditableForDuplicate(
   return additions;
 }
 
+/** Whether a click in a tree row belongs to the folder name link rather than a row control. */
+export function isFolderLinkClick(source: { closest?: (selector: string) => unknown } | null | undefined): boolean {
+  if (source?.closest == null) return false;
+  if (source.closest("input, textarea, [contenteditable]") != null) return false;
+  return source.closest("[data-truncate-container], [data-item-flattened-path]") != null;
+}
+
+export interface SelectedReveal {
+  /** True while the selected row still needs its one reveal on arrival. */
+  needed(): boolean;
+  /** Records that a reveal found the selected row on screen. */
+  mark(path: string | null): void;
+}
+
+/**
+ * The chosen row is revealed once on arrival; later folder loads must not
+ * scroll the reader back to it while they are browsing elsewhere in the tree.
+ */
+export function createSelectedReveal(selected: string | null): SelectedReveal {
+  let revealed = false;
+  return {
+    needed: () => selected !== null && !revealed,
+    mark: (path) => {
+      if (path !== null && path === selected) revealed = true;
+    },
+  };
+}
+
 export function movePathProblem(raw: string, ask: { source: string; isFolder: boolean }): string {
   if (raw === "") return "";
   if (raw.startsWith("/") || raw.includes("\\") || raw.includes("\u0000")) {

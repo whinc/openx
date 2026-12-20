@@ -676,7 +676,7 @@ function requestTreeView(req: Request): TreeViewState | null {
 }
 
 /** The first-paint page class: a pinned open drawer owns the left column. */
-function browserBodyClass(entry: Entry, view: TreeViewState): string {
+function browserBodyClass(view: TreeViewState): string {
   return view.open && view.pinned ? "browser tree-pinned" : "browser";
 }
 
@@ -852,7 +852,7 @@ function serveDirectoryListing(
     nonce,
     script,
     assets: ["directory.js"],
-    bodyClass: browserBodyClass(entry, view),
+    bodyClass: browserBodyClass(view),
     theme: state.theme,
     tree,
     bar,
@@ -883,7 +883,7 @@ function serveFileTarget(
   const sessions = sessionsFor(state, entry.id);
   const treeView = requestTreeView(req);
   const view = treeView ?? defaultTreeView(entry.kind);
-  const pageClass = browserBodyClass(entry, view);
+  const pageClass = browserBodyClass(view);
 
   if (isMarkdownPath(file) && !wantsDownload) {
     const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
