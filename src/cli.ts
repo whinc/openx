@@ -86,6 +86,7 @@ const USAGE = `Usage: openx [options] <path...>
        openx status | ls | url <id> | close <id...|--all> | stop | restart | upgrade
 
 Turn a local file or directory into a temporary local URL and print it.
+An http:, https: or file: URL skips the daemon and opens directly in the browser.
 One daemon serves every path; a session is released after --idle seconds without
 activity and its link stays on a release page with a restore button.
 
@@ -202,6 +203,17 @@ export async function main(argv: string[]): Promise<number> {
   if (parsed.subcommand === "close") return closeCommand(parsed.ids, parsed.all);
   if (parsed.subcommand === "restart") return restartCommand();
   if (parsed.subcommand === "upgrade") return upgradeCommand();
+  // A URL is not a path to register: hand it straight to the browser and skip
+  // the daemon entirely, so nothing is served or stored for it.
+  const targets = parsed.paths.filter(isBrowsableUrl);
+  if (targets.length > 0) {
+    for (const target of targets) {
+      console.log(target);
+      if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) handoff(target);
+    }
+    parsed.paths = parsed.paths.filter((path) => !isBrowsableUrl(path));
+    if (parsed.paths.length === 0) return 0;
+  }
   if (parsed.paths.length === 0) {
     // An empty daemon is a listener with no purpose, so neither of these starts
     // one: they either apply to a daemon that exists or they fail.
@@ -864,6 +876,15 @@ function logTail(logPath: string, lines: number): string[] {
     return readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines);
   } catch {
     return [];
+  }
+}
+
+function isBrowsableUrl(arg: string): boolean {
+  try {
+    const { protocol } = new URL(arg);
+    return protocol === "http:" || protocol === "https:" || protocol === "file:";
+  } catch {
+    return false;
   }
 }
 

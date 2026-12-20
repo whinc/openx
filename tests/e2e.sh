@@ -1530,6 +1530,26 @@ sleep 0.5
 opened=$(cat "$tmp/opened" 2>/dev/null)
 [ "$opened" = "$url" ] && pass "the opener receives the printed URL" || bad "the opener receives the printed URL" "got=$opened want=$url tmp=$tmp"
 
+# A URL argument goes straight to the browser: printed as given, opened as is,
+# and no daemon or runtime directory is started for it.
+rm -f "$tmp/opened"
+url_target="https://example.com/a?b=1"
+out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-url" \
+  "$cli_bin" "$url_target" 2>"$tmp/url.err")
+rc=$?
+sleep 0.5
+[ "$rc" -eq 0 ] && pass "a URL argument exits 0" || bad "a URL argument exits 0" "rc=$rc $(cat "$tmp/url.err")"
+[ "$out" = "$url_target" ] && pass "a URL argument prints itself" || bad "a URL argument prints itself" "got=$out"
+[ "$(cat "$tmp/opened" 2>/dev/null)" = "$url_target" ] && pass "the opener receives the URL argument" || bad "the opener receives the URL argument" "got=$(cat "$tmp/opened" 2>/dev/null)"
+[ ! -e "$tmp/rt-url/server.json" ] && pass "a URL argument starts no daemon" || bad "a URL argument starts no daemon" "$(ls "$tmp/rt-url" 2>/dev/null)"
+rm -f "$tmp/opened"
+out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt-url" \
+  "$cli_bin" --no-open "file://$tmp/notes.txt" 2>"$tmp/url-file.err")
+rc=$?
+sleep 0.5
+[ "$rc" -eq 0 ] && [ "$out" = "file://$tmp/notes.txt" ] && [ ! -f "$tmp/opened" ] \
+  && pass "a --no-open file URL prints without opening" || bad "a --no-open file URL prints without opening" "rc=$rc out=$out opened=$(cat "$tmp/opened" 2>/dev/null)"
+
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
 exit 1
