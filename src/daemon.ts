@@ -888,7 +888,8 @@ function serveFileTarget(
   // Markdown is recognised before the navigation test so a HEAD still answers
   // the generated page, but a non-navigation GET (an iframe, curl) keeps the
   // file's bytes: a framed page linking a sibling .md must not nest a viewer.
-  if (isMarkdownPath(file) && !wantsDownload && (navigation || isHead(req))) {
+  const markdown = isMarkdownPath(file) && !wantsDownload;
+  if (markdown && (navigation || isHead(req))) {
     const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);
     const stream = streamScript({
       id: entry.id,
@@ -928,7 +929,10 @@ function serveFileTarget(
           path: file,
           sample: needsSample(reported) ? readSample(file) : undefined,
         })
-      : { inline: !wantsDownload, type: servedType || "application/octet-stream" };
+      : {
+          inline: !wantsDownload,
+          type: markdown ? "text/markdown; charset=utf-8" : servedType || "application/octet-stream",
+        };
 
   if (navigation && !wantsDownload) {
     const chrome = fileChrome(entry, file, stat, rel, filter, writable, state.gitignore, treeView, options);

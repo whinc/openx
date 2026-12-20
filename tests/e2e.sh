@@ -606,7 +606,7 @@ grep -q '<h1>Heading One</h1>' "$tmp/md.out" && pass "markdown heading is render
 grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from the first heading" || bad "the title comes from the first heading"
 got=$(req -o "$tmp/md-raw.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$md_path")
 case $got in
-  "200 text/markdown"* | "200 text/plain"*)
+  "200 text/markdown"*)
     cmp -s "$tmp/work/readme.md" "$tmp/md-raw.out" \
       && pass "a framed markdown link keeps the file's bytes" \
       || bad "a framed markdown link keeps the file's bytes" ;;
@@ -651,6 +651,11 @@ head_len=$(req -I -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" -H 'S
 case $head_len in
   "200 text/html"*) pass "head on markdown answers the page headers" ;;
   *) bad "head on markdown answers the page headers" "$head_len" ;;
+esac
+head_plain=$(req -I -o /dev/null -w '%{http_code} %{content_type}' -b "$jar" "$md_path")
+case $head_plain in
+  "200 text/html"*) pass "head on markdown without fetch metadata answers the page" ;;
+  *) bad "head on markdown without fetch metadata answers the page" "$head_plain" ;;
 esac
 head_headers=$(req -I -D - -o /dev/null -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path" | tr -d '\r')
 if printf '%s' "$head_headers" | grep -qi '^content-length: '; then
