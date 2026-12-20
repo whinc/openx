@@ -405,6 +405,19 @@ if printf '%s' "$code_head_headers" | grep -qi '^content-length: '; then
 else
   pass "HEAD on a streamed code page omits the length"
 fi
+got=$(req -o "$tmp/ts-bare.html" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$ts_path?shell=0")
+case $got in
+  "200 text/html"*) pass "shell=0 on code renders the code page" ;;
+  *) bad "shell=0 on code renders the code page" "$got" ;;
+esac
+grep -q '<span class="token keyword">const</span>' "$tmp/ts-bare.html" \
+  && pass "shell=0 keeps the highlighted code" \
+  || bad "shell=0 keeps the highlighted code"
+if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"' "$tmp/ts-bare.html"; then
+  bad "shell=0 drops the code page shell"
+else
+  pass "shell=0 drops the code page shell"
+fi
 
 # an extension nothing claims is escaped text with numbers and no grammar
 printf 'plain <b>text</b>\n' >"$tmp/work/sample.zzz"
@@ -643,6 +656,14 @@ if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-contain
 else
   pass "shell=0 drops the viewer shell"
 fi
+got=$(req -o "$tmp/md-fetch.out" -w '%{http_code} %{content_type}' -b "$jar" "$md_path")
+case $got in
+  "200 text/markdown"*)
+    cmp -s "$tmp/work/readme.md" "$tmp/md-fetch.out" \
+      && pass "a plain fetch of markdown keeps the file's bytes" \
+      || bad "a plain fetch of markdown keeps the file's bytes" ;;
+  *) bad "a plain fetch of markdown keeps the file's bytes" "$got" ;;
+esac
 req -D "$tmp/md-dl.headers" -o "$tmp/md-dl.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path?download=1"
 grep -qi '^content-disposition: attachment' "$tmp/md-dl.headers" && cmp -s "$tmp/work/readme.md" "$tmp/md-dl.out" \
   && pass "markdown downloads with the query" || bad "markdown downloads with the query"
@@ -2713,6 +2734,11 @@ p_png_page=$(req -D - -o "$tmp/p-png.html" -H 'Sec-Fetch-Dest: document' -b "$p_
 printf '%s' "$p_png_page" | grep -qi '^content-type: text/html' \
   && grep -q '<img src="pic.png"' "$tmp/p-png.html" \
   && pass "png gets the native image page" || bad "png gets the native image page"
+p_pdf_bare=$(req -D - -o "$tmp/p-pdf-bare.out" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf?shell=0" | tr -d '\r')
+printf '%s' "$p_pdf_bare" | grep -qi '^content-type: application/pdf' && printf '%s' "$p_pdf_bare" | grep -qi '^content-disposition: inline' \
+  && cmp -s "$tmp/parity/doc.pdf" "$tmp/p-pdf-bare.out" \
+  && pass "shell=0 on pdf serves the raw inline bytes" \
+  || bad "shell=0 on pdf serves the raw inline bytes" "$(printf '%s' "$p_pdf_bare" | grep -iE '^(content-type|content-disposition):')"
 p_png_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
 printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png content-type" || bad "png content-type"
 printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
@@ -2726,6 +2752,16 @@ printf '%s' "$p_svg_headers" | grep -qi '^content-type: text/html' \
   && pass "svg is a page" || bad "svg is a page" "$(printf '%s' "$p_svg_headers" | grep -iE '^(content-type|content-disposition):')"
 grep -q '<img src="icon.svg"' "$tmp/p-svg.html" \
   && pass "svg page references the file as an image" || bad "svg page references the file as an image" "$(grep -o '<img[^>]*>' "$tmp/p-svg.html")"
+p_svg_bare=$(req -D - -o "$tmp/p-svg-bare.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg?shell=0" | tr -d '\r')
+printf '%s' "$p_svg_bare" | grep -qi '^content-type: text/html' \
+  && grep -q '<img src="icon.svg"' "$tmp/p-svg-bare.html" \
+  && pass "shell=0 on svg keeps the wrapper image" \
+  || bad "shell=0 on svg keeps the wrapper image" "$(printf '%s' "$p_svg_bare" | grep -iE '^(content-type|content-disposition):')"
+if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"' "$tmp/p-svg-bare.html"; then
+  bad "shell=0 svg carries no viewer shell"
+else
+  pass "shell=0 svg carries no viewer shell"
+fi
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
   && pass "the svg image request keeps its type" || bad "the svg image request keeps its type"
 # the wrapper's own banner is the page's only script; the file's is left in the file
@@ -2850,6 +2886,13 @@ printf '%s' "$r_page" | grep -q 'class="pane-title" id="pane-title" title="READM
 printf '%s' "$r_page" | grep -q '<h1>Read me first</h1>' && pass "the default README is rendered" || bad "the default README is rendered"
 r_filtered=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?q=notes")
 printf '%s' "$r_filtered" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "a filter does not suppress the default README" || bad "a filter does not suppress the default README"
+r_bare=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?shell=0")
+printf '%s' "$r_bare" | grep -q '<h1>Read me first</h1>' && pass "shell=0 renders the default README" || bad "shell=0 renders the default README"
+if printf '%s' "$r_bare" | grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"'; then
+  bad "shell=0 drops the README page shell"
+else
+  pass "shell=0 drops the README page shell"
+fi
 r_headers=$(req -D - -o /dev/null -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_path" | tr -d '\r')
 printf '%s' "$r_headers" | grep -qi '^location:' && bad "the default README keeps the directory URL" "$(printf '%s' "$r_headers" | grep -i '^location:')" || pass "the default README keeps the directory URL"
 r_chosen=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}notes.md")
