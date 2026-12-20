@@ -327,6 +327,19 @@ grep -q '<body class="browser native frame">' "$tmp/html.out" \
   || bad "the html frame page fills the viewport" "$(grep -o '<body[^>]*>' "$tmp/html.out")"
 req -o "$tmp/html.raw" -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$html_path"
 grep -q '<h1>inline html</h1>' "$tmp/html.raw" && pass "html is served as written" || bad "html is served as written"
+got=$(req -o "$tmp/html-bare.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$html_path?shell=0")
+case $got in
+  "200 text/html"*) pass "shell=0 on html serves the file itself" ;;
+  *) bad "shell=0 on html serves the file itself" "$got" ;;
+esac
+grep -q '<h1>inline html</h1>' "$tmp/html-bare.out" \
+  && pass "shell=0 html is the file's own markup" \
+  || bad "shell=0 html is the file's own markup"
+if grep -q '<header class="browser-bar"\|<iframe class="native-frame"' "$tmp/html-bare.out"; then
+  bad "shell=0 html carries no viewer shell"
+else
+  pass "shell=0 html carries no viewer shell"
+fi
 # A remote script is admitted by the served-file policy and nothing else moves:
 # the frame loads the file itself, which keeps its own bytes and policy.
 cdn_url=$(OPENX_RUNTIME_DIR="$tmp/rt" "$cli_bin" --no-open --port "$port" report-cdn.html 2>/dev/null | head -n 1)
@@ -604,18 +617,31 @@ case $got in
 esac
 grep -q '<h1>Heading One</h1>' "$tmp/md.out" && pass "markdown heading is rendered" || bad "markdown heading is rendered"
 grep -q '<title>Heading One</title>' "$tmp/md.out" && pass "the title comes from the first heading" || bad "the title comes from the first heading"
-got=$(req -o "$tmp/md-raw.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$md_path")
+got=$(req -o "$tmp/md-iframe.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: iframe' "$md_path")
 case $got in
-  "200 text/markdown"*)
-    cmp -s "$tmp/work/readme.md" "$tmp/md-raw.out" \
-      && pass "a framed markdown link keeps the file's bytes" \
-      || bad "a framed markdown link keeps the file's bytes" ;;
-  *) bad "a framed markdown link keeps the file's bytes" "$got" ;;
+  "200 text/html"*) pass "a framed markdown link renders a page" ;;
+  *) bad "a framed markdown link renders a page" "$got" ;;
 esac
-if grep -q 'class="browser-bar"' "$tmp/md-raw.out"; then
+grep -q '<h1>Heading One</h1>' "$tmp/md-iframe.out" \
+  && pass "a framed markdown link renders the markdown" \
+  || bad "a framed markdown link renders the markdown"
+if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"' "$tmp/md-iframe.out"; then
   bad "a framed markdown link does not nest the viewer shell"
 else
   pass "a framed markdown link does not nest the viewer shell"
+fi
+got=$(req -o "$tmp/md-bare.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path?shell=0")
+case $got in
+  "200 text/html"*) pass "shell=0 on markdown renders a page" ;;
+  *) bad "shell=0 on markdown renders a page" "$got" ;;
+esac
+grep -q '<h1>Heading One</h1>' "$tmp/md-bare.out" \
+  && pass "shell=0 keeps the rendered markdown" \
+  || bad "shell=0 keeps the rendered markdown"
+if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"' "$tmp/md-bare.out"; then
+  bad "shell=0 drops the viewer shell"
+else
+  pass "shell=0 drops the viewer shell"
 fi
 req -D "$tmp/md-dl.headers" -o "$tmp/md-dl.out" -b "$jar" -H 'Sec-Fetch-Dest: document' "$md_path?download=1"
 grep -qi '^content-disposition: attachment' "$tmp/md-dl.headers" && cmp -s "$tmp/work/readme.md" "$tmp/md-dl.out" \
@@ -2758,6 +2784,13 @@ printf '%s' "$p_list" | grep -q '<table class="listing">' && pass "the opening l
 printf '%s' "$p_list" | grep -q '<th>Modified</th>' && pass "the opening listing has name, type, size and modified columns" || bad "the opening listing has name, type, size and modified columns"
 p_id=$(id_of "$p_dir_path")
 printf '%s' "$p_list" | grep -q "<a href=\"/$p_id/sub/\">sub/</a>" && pass "folders in the opening listing link into their directory" || bad "folders in the opening listing link into their directory" "$(printf '%s' "$p_list" | grep -o '<a href="[^"]*sub[^"]*"[^>]*>[^<]*' | head -n 1)"
+p_bare=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}?shell=0")
+printf '%s' "$p_bare" | grep -q '<table class="listing">' && pass "shell=0 keeps the directory listing" || bad "shell=0 keeps the directory listing"
+if printf '%s' "$p_bare" | grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"'; then
+  bad "shell=0 drops the directory shell"
+else
+  pass "shell=0 drops the directory shell"
+fi
 p_pane=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf")
 printf '%s' "$p_pane" | grep -q 'class="native-frame" src="%E6%8A%A5%E5%91%8A%20%E6%9C%80%E7%BB%88.pdf"' && pass "non-ascii href encoded" || bad "non-ascii href encoded" "$(printf '%s' "$p_pane" | grep -o '<iframe[^>]*>' | head -c 300)"
 p_empty=$(req -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}empty/")

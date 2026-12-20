@@ -20,7 +20,7 @@ http://127.0.0.1:8087/7p4wq8ze/dashboard.html?token=…
 | Markdown | `.md` | 渲染成页面：标题、表格、代码高亮（服务端完成）、mermaid 图 | [gfm.md](examples/gfm.md) | [![Markdown 渲染页](examples/screenshots/md.png)](examples/screenshots/md.png) |
 |  | `.markdown` |  | [sample.markdown](examples/sample.markdown) | [![Markdown（.markdown）渲染页](examples/screenshots/markdown-ext.png)](examples/screenshots/markdown-ext.png) |
 | 目录 | 任意目录 | 左侧目录树、右侧所选文件：默认打开目录的 README，点文件夹名进入该目录页（默认打开它的 README），点文件夹图标或行其余位置就地展开，点文件换右侧内容，面包屑回到上层 | [tree/](examples/tree/) | [![目录页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
-| 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用；页面里的相对链接也会跳转，点到 Markdown 时在预览里显示原文 | [report.html](examples/report.html) | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
+| 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用；页面里的相对链接也会跳转，点到 Markdown 时在预览里直接渲染（不带外壳） | [report.html](examples/report.html) | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
 | 图片 | `.png` | 就地显示，浏览器自己的图片视图 | [chart.png](examples/chart.png) | [![图片（PNG）](examples/screenshots/png.png)](examples/screenshots/png.png) |
 |  | `.jpg` |  | [sample.jpg](examples/sample.jpg) | [![图片（JPEG）](examples/screenshots/jpg.png)](examples/screenshots/jpg.png) |
 |  | `.gif` |  | [sample.gif](examples/sample.gif) | [![图片（GIF）](examples/screenshots/gif.png)](examples/screenshots/gif.png) |
@@ -81,7 +81,7 @@ openx --disable-write docs/ # 登记为只读条目，即使开启写模式也�
 openx examples/            # 仓库自带的样例，每种支持的类型各一个文件
 ```
 
-stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到 stderr。
+stdout 只有 URL，一行一条，所以可以直接喂给脚本；警告写到 stderr。页面 URL 加 `?shell=0` 去掉 openx 外壳（顶栏、目录树、会话菜单），只留内容；HTML 预览的 iframe 里点到的 Markdown 自动按这种无壳页渲染。
 
 | 命令 | 作用 |
 | --- | --- |

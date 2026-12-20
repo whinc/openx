@@ -24,7 +24,7 @@ single-file HTML it leaves in temp directories are worth a glance, not a reader 
 | Markdown | `.md` | A rendered page: headings, tables, code highlighted on the server, mermaid diagrams | [gfm.md](examples/gfm.md) | [![A rendered Markdown page](examples/screenshots/md.png)](examples/screenshots/md.png) |
 |  | `.markdown` |  | [sample.markdown](examples/sample.markdown) | [![A rendered .markdown page](examples/screenshots/markdown-ext.png)](examples/screenshots/markdown-ext.png) |
 | Directory | any directory | a tree on the left, the chosen file on the right; opens the directory's README by default: a folder's name opens that folder's own page (and its README), its icon or the rest of the row expands it in place, files swap the pane, a breadcrumb walks back up | [tree/](examples/tree/) | [![A directory page](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
-| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work; relative links inside the page also navigate, and a Markdown target shows its source in place | [report.html](examples/report.html) | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
+| Web page | `.html` | Served as HTML, its own styles and scripts run, so single-file reports and charts work; relative links inside the page also navigate, and a Markdown target renders in place without the shell | [report.html](examples/report.html) | [![A single-file HTML report](examples/screenshots/html.png)](examples/screenshots/html.png) |
 | Image | `.png` | Shown in place by the browser's own image view | [chart.png](examples/chart.png) | [![An image (PNG)](examples/screenshots/png.png)](examples/screenshots/png.png) |
 |  | `.jpg` |  | [sample.jpg](examples/sample.jpg) | [![An image (JPEG)](examples/screenshots/jpg.png)](examples/screenshots/jpg.png) |
 |  | `.gif` |  | [sample.gif](examples/sample.gif) | [![An image (GIF)](examples/screenshots/gif.png)](examples/screenshots/gif.png) |
@@ -89,7 +89,7 @@ openx --disable-write docs/ # register the path read-only even when write mode i
 openx examples/            # the repository's samples, one file per supported type
 ```
 
-stdout carries nothing but URLs, one per line, so it feeds a script directly; warnings go to stderr.
+stdout carries nothing but URLs, one per line, so it feeds a script directly; warnings go to stderr. Add `?shell=0` to a page URL to drop openx's shell (top bar, tree, sessions) and keep only the content; Markdown reached from an HTML preview's iframe renders this way automatically.
 
 | Command | What it does |
 | --- | --- |

@@ -632,6 +632,10 @@ function sessionsFor(state: State, currentId: string): string {
   return sessionMenuHtml(items);
 }
 
+/** `?shell=0` drops the top bar, tree and sessions: the rendered content alone. */
+const SHELL_PARAM = "shell";
+const SHELL_VALUE = "0";
+
 /** The page wrapper a native preview gets: image, media or a framed document. */
 function nativeKindFor(type: string): NativeKind | null {
   const bare = normalizeType(type);
@@ -831,32 +835,38 @@ function serveDirectoryListing(
   writable: boolean,
 ): Response {
   const nonce = crypto.randomUUID();
+  const url = new URL(req.url);
+  const bare = url.searchParams.get(SHELL_PARAM) === SHELL_VALUE;
   const treeView = requestTreeView(req);
   const view = treeView ?? defaultTreeView(entry.kind);
   const filters = requestFilters(req, state);
-  const tree = browserTree({
-    entryId: entry.id,
-    root: entry.root,
-    selected: null,
-    treeSelected: dirRel === "" ? null : dirRel + "/",
-    query: filter,
-    writable,
-    entryKind: entry.kind,
-    gitignore: filters.gitignore,
-    hideHidden: filters.hideHidden,
-    directoryTarget: dirRel,
-    treeView,
-  });
+  const tree = bare
+    ? undefined
+    : browserTree({
+        entryId: entry.id,
+        root: entry.root,
+        selected: null,
+        treeSelected: dirRel === "" ? null : dirRel + "/",
+        query: filter,
+        writable,
+        entryKind: entry.kind,
+        gitignore: filters.gitignore,
+        hideHidden: filters.hideHidden,
+        directoryTarget: dirRel,
+        treeView,
+      });
   const folder = basename(dir) || dir;
   const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
-  const bar = browserHeader({
-    relativePath: dirRel === "" ? "/" : `${dirRel}/`,
-    absolutePath: dir,
-    name: folder,
-    meta: "",
-    back: entryDirHref(entry, parent, filter),
-    file: false,
-  });
+  const bar = bare
+    ? ""
+    : browserHeader({
+        relativePath: dirRel === "" ? "/" : `${dirRel}/`,
+        absolutePath: dir,
+        name: folder,
+        meta: "",
+        back: entryDirHref(entry, parent, filter),
+        file: false,
+      });
   const body = "<section class=\"pane\">" + directoryView({
     id: entry.id,
     dir,
@@ -877,11 +887,11 @@ function serveDirectoryListing(
     nonce,
     script,
     assets: ["directory.js"],
-    bodyClass: browserBodyClass(view),
+    bodyClass: bare ? "" : browserBodyClass(view),
     theme: state.theme,
     tree,
     bar,
-    sessions: sessionsFor(state, entry.id),
+    sessions: bare ? undefined : sessionsFor(state, entry.id),
   });
   return serveGenerated(req, headers, { nonce }, html);
 }
@@ -910,13 +920,20 @@ function serveFileTarget(
   const view = treeView ?? defaultTreeView(entry.kind);
   const filters = requestFilters(req, state);
   const pageClass = browserBodyClass(view);
+  const url = new URL(req.url);
+  const bare = url.searchParams.get(SHELL_PARAM) === SHELL_VALUE;
 
   // Markdown is recognised before the navigation test so a HEAD still answers
-  // the generated page, but a non-navigation GET (an iframe, curl) keeps the
-  // file's bytes: a framed page linking a sibling .md must not nest a viewer.
+  // the generated page. A framed GET (an HTML preview iframe linking a sibling
+  // .md) renders the bare content page instead of nesting a second shell, while
+  // any other off-navigation GET (curl, fetch) keeps the file's own bytes.
   const markdown = isMarkdownPath(file) && !wantsDownload;
-  if (markdown && (navigation || isHead(req))) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
+  const framedMarkdown = markdown && !navigation && req.headers.get("sec-fetch-dest") === "iframe";
+  const bareMarkdown = markdown && (bare || framedMarkdown);
+  if (markdown && (navigation || isHead(req) || framedMarkdown)) {
+    const chrome = bareMarkdown
+      ? null
+      : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -934,13 +951,13 @@ function serveFileTarget(
         nonce,
         script,
         assets: ["directory.js", "pele.js"],
-        bodyClass: pageClass,
+        bodyClass: bareMarkdown ? "" : pageClass,
         theme,
-        tree: chrome.tree,
-        bar: chrome.bar,
-        sessions,
+        tree: chrome?.tree,
+        bar: chrome?.bar,
+        sessions: bareMarkdown ? undefined : sessions,
       });
-      yield parts.head + "<section class=\"pane\">" + chrome.note;
+      yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
       yield* markdownChunks(file, transform);
       yield "</section>" + parts.tail;
     })();
@@ -961,7 +978,9 @@ function serveFileTarget(
         };
 
   if (navigation && !wantsDownload) {
-    const chrome = fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
+    const chrome = bare
+      ? null
+      : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
       path: options.streamPath ?? encodePath(rel),
@@ -975,15 +994,15 @@ function serveFileTarget(
     ): Response => {
       const html = generatedPage({
         title: name,
-        body: "<section class=\"pane\">" + chrome.note + content + "</section>",
+        body: "<section class=\"pane\">" + (chrome?.note ?? "") + content + "</section>",
         nonce,
         script: pageScript,
         assets: ["directory.js"],
-        bodyClass: pageOptions.bodyClass ?? pageClass,
+        bodyClass: pageOptions.bodyClass ?? (bare ? "" : pageClass),
         theme,
-        tree: chrome.tree,
-        bar: chrome.bar,
-        sessions,
+        tree: chrome?.tree,
+        bar: chrome?.bar,
+        sessions: bare ? undefined : sessions,
       });
       return serveGenerated(req, headers, { nonce, name: options.dispositionName, frame: pageOptions.frame }, html);
     };
@@ -993,14 +1012,14 @@ function serveFileTarget(
         nonce,
         script: pageScript,
         assets: ["directory.js", ...assets],
-        bodyClass: pageClass,
+        bodyClass: bare ? "" : pageClass,
         theme,
-        tree: chrome.tree,
-        bar: chrome.bar,
-        sessions,
+        tree: chrome?.tree,
+        bar: chrome?.bar,
+        sessions: bare ? undefined : sessions,
       });
       const body = (async function* () {
-        yield parts.head + "<section class=\"pane\">" + chrome.note;
+        yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
         yield* chunks;
         yield "</section>" + parts.tail;
       })();
@@ -1023,7 +1042,7 @@ function serveFileTarget(
       }
     }
     const nativeKind = nativeKindFor(decision.type);
-    if (nativeKind !== null) {
+    if (nativeKind !== null && !bare) {
       const src = lastSegment(encodePath(rel));
       return renderStatic(nativeView(nativeKind, src, name), {
         bodyClass: `${pageClass} ${nativeKind === "frame" ? "native frame" : "native"}`,
