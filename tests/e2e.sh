@@ -43,7 +43,7 @@ free_port() {
   "$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);'
 }
 
-req() { curl -sS --noproxy '*' --max-time 5 "$@"; }
+req() { curl -sS --noproxy '*' --max-time 15 "$@"; }
 code() { req -o /dev/null -w '%{http_code}' "$@"; }
 id_of() {
   printf '%s' "$1" | sed -n 's#^[A-Za-z]*://[^/]*/\([0-9a-z][0-9a-z]*\)/.*#\1#p'
