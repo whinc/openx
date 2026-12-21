@@ -16,7 +16,9 @@ Run every command from the repository root, with Bun 1.5.0 (the version CI pins)
 
 This machine bumps the version, writes the bilingual changelog and pushes the tag; the
 workflow does the rest. Do not compile release artifacts or publish a Release locally — CI
-builds the four binaries and creates the Release from the pushed tag.
+builds the four binaries and creates the Release from the pushed tag. The Homebrew tap
+(`whinc/homebrew-tap`) regenerates `Formula/openx.rb` from `releases/latest` every hour; to bump
+it immediately after the release exists, run `gh workflow run update.yml -R whinc/homebrew-tap`.
 
 Before tagging, tick every item in [checklist.md](checklist.md); each line states what must
 be true and what you can observe.

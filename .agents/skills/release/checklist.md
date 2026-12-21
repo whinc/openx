@@ -115,6 +115,11 @@ commands and recovery steps; this file is the consolidated release gate.
       Download the Release `install.sh`, install with `OPENX_VERSION=X.Y.Z` into
       a temporary `OPENX_INSTALL_DIR`, and assert the first `--version` line is
       `X.Y.Z`; the Release body equals the tag message (`%(contents)`).
+- [ ] The Homebrew tap names `vX.Y.Z`: after the release exists, dispatch
+      `gh workflow run update.yml -R whinc/homebrew-tap` (or wait for its hourly run) and
+      `gh api repos/whinc/homebrew-tap/contents/Formula/openx.rb --jq .content | base64 -d`
+      shows the four `download/vX.Y.Z/` URLs and four sha256 values listed in the release's
+      `SHA256SUMS` for the `.gz` assets.
 - [ ] When npm published, the `Publish to npm` log does not show
       `@whinc/openx@X.Y.Z is already published; skipping` and shows the npm
       publish output (for example `+ @whinc/openx@X.Y.Z`); then

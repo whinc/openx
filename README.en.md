@@ -57,6 +57,12 @@ Examples and screenshots live in `examples/`: run `openx examples/`, open them o
 
 ## Install
 
+With Homebrew on macOS or Linux:
+
+```sh
+brew install whinc/tap/openx
+```
+
 With Bun 1.4 or newer, install from this repository: Bun fetches the source and links one shim,
 with nothing to download or build.
 
@@ -74,8 +80,8 @@ Or download `openx-<os>-<arch>` from Releases (darwin and linux, arm64 and x64) 
 The binary is about 65 MB, compiled ahead of time with unused runtime trimmed; on macOS, clear a
 quarantine attribute with `xattr -d com.apple.quarantine <file>`.
 
-To upgrade, run `openx upgrade` or `bun update -g @whinc/openx`. `github:whinc/openx#v0.12.1` pins a
-release. npm is not published yet.
+To upgrade a Homebrew install, run `brew upgrade openx`; for the other channels, run `openx upgrade` or
+`bun update -g @whinc/openx`. `github:whinc/openx#v0.12.1` pins a release. npm is not published yet.
 
 ## Use
 

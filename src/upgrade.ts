@@ -6,11 +6,16 @@ import { dirname } from "node:path";
 export type InstallChannel =
   | { kind: "bun-global" }
   | { kind: "binary"; dir: string }
+  | { kind: "homebrew" }
   | { kind: "unsupported"; detail: string };
 
 // bun puts a global git install under <BUN_INSTALL>/install/global; BUN_INSTALL
 // can point somewhere other than ~/.bun, so the prefix is not part of the test.
 const BUN_GLOBAL_SUFFIX = "/install/global/node_modules/@whinc/openx";
+
+// Homebrew links <prefix>/bin/openx into its Cellar; the formula owns the
+// upgrade, so openx must not overwrite the binary behind brew's back.
+const HOMEBREW_CELLAR = /(?:^|\/)Cellar\/openx\/[^/]+\/bin\/openx$/;
 
 /**
  * import.meta.dir is the real source tree for a shim install and /$bunfs inside
@@ -19,7 +24,11 @@ const BUN_GLOBAL_SUFFIX = "/install/global/node_modules/@whinc/openx";
 export function installChannel(sourceDir: string, execPath: string): InstallChannel {
   // A compiled binary runs from /$bunfs; releases ship darwin and linux only,
   // so there is no Windows installer to point at.
-  if (sourceDir.startsWith("/$bunfs")) return { kind: "binary", dir: dirname(execPath) };
+  if (sourceDir.startsWith("/$bunfs")) {
+    const exe = execPath.replaceAll("\\", "/");
+    if (HOMEBREW_CELLAR.test(exe)) return { kind: "homebrew" };
+    return { kind: "binary", dir: dirname(execPath) };
+  }
   const root = dirname(sourceDir).replaceAll("\\", "/");
   if (root.endsWith(BUN_GLOBAL_SUFFIX)) return { kind: "bun-global" };
   return {

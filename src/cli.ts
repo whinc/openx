@@ -1324,7 +1324,11 @@ async function restartCommand(): Promise<number> {
 }
 
 async function upgradeCommand(): Promise<number> {
-  const channel = installChannel(import.meta.dir, process.execPath);
+  const channel = installChannel(import.meta.dir, realpathSync(process.execPath));
+  if (channel.kind === "homebrew") {
+    console.error("openx: this copy is managed by Homebrew; upgrade with brew upgrade openx");
+    return 1;
+  }
   if (channel.kind === "unsupported") {
     console.error(`openx: ${channel.detail}`);
     console.error(

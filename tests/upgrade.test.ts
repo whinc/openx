@@ -18,6 +18,15 @@ describe("installChannel", () => {
     ).toEqual({ kind: "bun-global" });
   });
 
+  test("a Homebrew cellar binary is left to brew", () => {
+    expect(installChannel("/$bunfs/root", "/opt/homebrew/Cellar/openx/0.12.1/bin/openx")).toEqual({
+      kind: "homebrew",
+    });
+    expect(
+      installChannel("/$bunfs/root", "/home/linuxbrew/.linuxbrew/Cellar/openx/0.12.1/bin/openx"),
+    ).toEqual({ kind: "homebrew" });
+  });
+
   test("anything else is refused instead of guessing", () => {
     const channel = installChannel("/Users/x/src/openx/src", "/Users/x/.bun/bin/bun");
     expect(channel.kind).toBe("unsupported");

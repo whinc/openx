@@ -53,6 +53,12 @@ http://127.0.0.1:8087/7p4wq8ze/dashboard.html?token=…
 
 ## 安装
 
+macOS 或 Linux 装了 Homebrew 时：
+
+```sh
+brew install whinc/tap/openx
+```
+
 有 Bun 1.4 或更新版本时，从本仓库安装，取源码并链接一个 shim，不下载二进制：
 
 ```sh
@@ -67,7 +73,7 @@ curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | 
 
 也可以从 Releases 下载 `openx-<os>-<arch>`（darwin、linux，arm64、x64），`chmod +x` 后使用。二进制约 65 MB，经 AOT 编译并裁剪了未用运行时；macOS 被隔离属性拦住时执行 `xattr -d com.apple.quarantine <文件>`。
 
-升级：`openx upgrade`，或 `bun update -g @whinc/openx`。`github:whinc/openx#v0.12.1` 固定某个 release。npm 尚未发布。
+升级：Homebrew 安装用 `brew upgrade openx`；其他方式用 `openx upgrade`，或 `bun update -g @whinc/openx`。`github:whinc/openx#v0.12.1` 固定某个 release。npm 尚未发布。
 
 ## 用法
 
