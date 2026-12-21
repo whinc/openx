@@ -115,9 +115,10 @@ commands and recovery steps; this file is the consolidated release gate.
       Download the Release `install.sh`, install with `OPENX_VERSION=X.Y.Z` into
       a temporary `OPENX_INSTALL_DIR`, and assert the first `--version` line is
       `X.Y.Z`; the Release body equals the tag message (`%(contents)`).
-- [ ] The Homebrew tap names `vX.Y.Z`: `publish` dispatches `whinc/homebrew-tap` when
-      `HOMEBREW_TAP_TOKEN` is set; if `gh secret list` lacks it, dispatch
-      `gh workflow run update.yml -R whinc/homebrew-tap` by hand. Then
+- [ ] The Homebrew tap names `vX.Y.Z`: `publish` pushes `Formula/openx.rb` to
+      `whinc/homebrew-tap` with a deploy key when `HOMEBREW_TAP_DEPLOY_KEY` is set; if
+      `gh secret list` lacks it, dispatch `gh workflow run update.yml -R whinc/homebrew-tap` by
+      hand. Then
       `gh api repos/whinc/homebrew-tap/contents/Formula/openx.rb --jq .content | base64 -d`
       shows the four `download/vX.Y.Z/` URLs and four sha256 values listed in the release's
       `SHA256SUMS` for the `.gz` assets.

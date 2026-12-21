@@ -150,9 +150,9 @@ jobs:
       # Skipped until this secret exists, so a release still ships both binary
       # channels; adding the secret turns npm publishing back on, with no edit.
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-      # Fine-grained PAT on whinc/homebrew-tap with Contents: Read and write.
-      # Skipped without it; the tap can still be dispatched by hand.
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      # Write deploy key on whinc/homebrew-tap; skipped without it, and the tap
+      # can still be bumped by hand through its workflow_dispatch.
+      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -224,16 +224,29 @@ jobs:
             --title "openx ${GITHUB_REF_NAME#v}" \
             --notes-file release-notes.md \
             --verify-tag
-      - name: Trigger the Homebrew tap update
-        if: env.HOMEBREW_TAP_TOKEN != ''
+      - name: Update the Homebrew tap
+        if: env.HOMEBREW_TAP_DEPLOY_KEY != ''
         env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          # The tap reads releases/latest, so this runs after the Release exists.
-          gh api repos/whinc/homebrew-tap/dispatches \
-            -f event_type=openx-release \
-            -f "client_payload[tag]=$GITHUB_REF_NAME"
+          # The tap's script reads releases/latest, which is this release after
+          # the assets were attached above.
+          mkdir -p ~/.ssh
+          printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > ~/.ssh/openx-tap
+          chmod 600 ~/.ssh/openx-tap
+          export GIT_SSH_COMMAND='ssh -i ~/.ssh/openx-tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
+          git clone git@github.com:whinc/homebrew-tap.git tap
+          (cd tap && bash scripts/update.sh)
+          if git -C tap diff --quiet -- Formula/openx.rb; then
+            echo "Formula/openx.rb already names $GITHUB_REF_NAME"
+          else
+            git -C tap config user.name "github-actions[bot]"
+            git -C tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C tap add Formula/openx.rb
+            git -C tap commit -m "openx ${GITHUB_REF_NAME#v}"
+            git -C tap push origin HEAD:main
+          fi
       - name: Note the skipped Homebrew tap update
-        if: env.HOMEBREW_TAP_TOKEN == ''
+        if: env.HOMEBREW_TAP_DEPLOY_KEY == ''
         run: |
-          echo 'Homebrew tap not updated: `HOMEBREW_TAP_TOKEN` is not set. Run `gh workflow run update.yml -R whinc/homebrew-tap`.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Homebrew tap not updated: `HOMEBREW_TAP_DEPLOY_KEY` is not set. Run `gh workflow run update.yml -R whinc/homebrew-tap`.' >> "$GITHUB_STEP_SUMMARY"
