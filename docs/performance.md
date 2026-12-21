@@ -103,3 +103,4 @@ it; comparing across machines is not meaningful.
 | 0.11.0 | 2026-12-20 | M4 Pro / macOS 27 / Bun 1.5.0 | 11.5 ms | 72.0 ms | 147.9 ms | 322.0 ms |
 | 0.12.0 | 2026-12-20 | M4 Pro / macOS 27 / Bun 1.5.0 | 11.3 ms | 70.7 ms | 137.3 ms | 313.1 ms |
 | 0.12.1 | 2026-12-20 | M4 Pro / macOS 27 / Bun 1.5.0 | 12.5 ms | 74.2 ms | 167.9 ms | 346.4 ms |
+| 0.13.0 | 2026-12-21 | M4 Pro / macOS 27 / Bun 1.5.0 | 10.8 ms | 70.0 ms | 134.8 ms | 325.0 ms |
