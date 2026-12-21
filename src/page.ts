@@ -1136,14 +1136,19 @@ const CLIENT_CODE = String.raw`(function () {
     } catch (error) {}
   }
 
-  // A document hears about itself and its ancestors; a directory index hears
-  // about everything under the directory it lists. An empty path is the entry
-  // root, which concerns every page in it.
+  // A document hears about its own path; a directory index hears about the
+  // entries it lists (its direct children). Anything else is not this page.
   function concerns(path) {
-    if (path === "" || path === DOC) return true;
-    if (DOC === "") return true;
-    if (path.indexOf(DOC + "/") === 0) return true;
-    return !INDEX && DOC.indexOf(path + "/") === 0;
+    if (path === DOC) return true;
+    if (!INDEX) return false;
+    if (DOC === "") return path !== "" && path.indexOf("/") === -1;
+    return path.indexOf(DOC + "/") === 0 && path.slice(DOC.length + 1).indexOf("/") === -1;
+  }
+
+  // Tells the daemon which paths this page shows, so a reconnect only replays
+  // when one of the changes it missed was among them.
+  function scopeQuery() {
+    return "watch=" + encodeURIComponent(DOC) + "&scope=" + (INDEX ? "index" : "file");
   }
 
   function counted(event) {
@@ -1272,7 +1277,7 @@ __OWN_CHECK__
   function pollOnce() {
     pollTimer = null;
     if (finished || document.visibilityState !== "visible") return;
-    fetch("/__events/" + ID + "?last=" + counter, {
+    fetch("/__events/" + ID + "?last=" + counter + "&" + scopeQuery(), {
       cache: "no-store",
       credentials: "same-origin",
     })
@@ -1326,7 +1331,7 @@ __OWN_CHECK__
     // would raise a banner over content that was just rendered. Every later
     // connection carries the last id it saw, because a fresh EventSource
     // cannot send Last-Event-ID.
-    var query = seen ? "?last=" + counter : "";
+    var query = (seen ? "?last=" + counter + "&" : "?") + scopeQuery();
     stream = new EventSource("/__events/" + ID + query);
     stream.addEventListener("sync", counted);
     stream.addEventListener("change", change);

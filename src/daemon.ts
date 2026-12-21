@@ -145,6 +145,8 @@ interface RegistryEntry extends Entry {
   reused: string[];
   /** Per-entry change counter; every stream frame carries it as its id. */
   counter: number;
+  /** Recent change frames, so a reconnect can tell whether what it missed concerns the page. */
+  recent: { counter: number; path: string }[];
   /** Per-entry read-only marker; file entries are read-only regardless. */
   readOnly: boolean;
   /** True after the idle window released the session; restorable until closed. */
@@ -667,10 +669,6 @@ interface FilePageOptions {
   tree?: BrowserTreeShell;
   /** The folder back-link override, for a README rendered at a directory URL. */
   backHref?: string;
-  /** The stream document path override; a README hears its whole directory. */
-  streamPath?: string;
-  /** A directory README listens to everything below its directory. */
-  streamIndex?: boolean;
   /** Prefix that resolves a Markdown document's relative links under a directory URL. */
   linkBase?: string;
   /** The inline disposition name; omitted when a README keeps the directory URL. */
@@ -816,8 +814,6 @@ function serveDirectoryTarget(
     return serveFileTarget(req, headers, state, entry, readme, readmeStat, filter, writable, true, false, {
       tree,
       backHref: entryDirHref(entry, dirRel, filter),
-      streamPath: encodePath(dirRel),
-      streamIndex: true,
       linkBase,
     });
   }
@@ -936,8 +932,8 @@ function serveFileTarget(
       : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
-      path: options.streamPath ?? encodePath(rel),
-      index: options.streamIndex === true,
+      path: encodePath(rel),
+      index: false,
       writable,
     });
     const script = [copyScript(), markdownBoot() + "\n" + stream].join("\n");
@@ -983,8 +979,8 @@ function serveFileTarget(
       : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
       id: entry.id,
-      path: options.streamPath ?? encodePath(rel),
-      index: options.streamIndex === true,
+      path: encodePath(rel),
+      index: false,
       writable,
     });
     const pageScript = [copyScript(), stream].join("\n");
@@ -1434,20 +1430,51 @@ function serveEvents(req: Request, state: State, entryId: string, url: URL): Res
   if (entry.released) return plain("Released", 410);
   touchEntry(entry);
   const last = requestedCounter(req, url, entry.counter);
+  const watch = requestedWatch(url);
   // EventSource always asks for text/event-stream; a fetch poll does not, which
   // is how a short request is told apart from a held one.
   const wantsStream = (req.headers.get("accept") ?? "").includes("text/event-stream");
 
   if (!wantsStream) {
     let body = eventFrame("sync", entry.counter);
-    if (last !== null && last < entry.counter) body += eventFrame("replay", entry.counter);
+    if (shouldReplay(entry, last, watch)) body += eventFrame("replay", entry.counter);
     return sseOnce(body);
   }
   if (state.streams.size >= MAX_STREAMS) return sseOnce(eventFrame("poll", entry.counter));
-  return openStream(state, entry, last);
+  return openStream(state, entry, last, watch);
 }
 
-function openStream(state: State, entry: RegistryEntry, last: number | null): Response {
+/** What a page is showing: its document path, or a directory index of direct children. */
+interface WatchScope {
+  path: string;
+  index: boolean;
+}
+
+function requestedWatch(url: URL): WatchScope | null {
+  const path = url.searchParams.get("watch");
+  if (path === null) return null;
+  return { path, index: url.searchParams.get("scope") === "index" };
+}
+
+/** Whether a changed path is one the page shows: the document itself, or an index's own entries. */
+function watchConcerns(watch: WatchScope, path: string): boolean {
+  if (path === watch.path) return true;
+  if (!watch.index) return false;
+  if (watch.path === "") return path !== "" && !path.includes("/");
+  const prefix = watch.path + "/";
+  return path.startsWith(prefix) && !path.slice(prefix.length).includes("/");
+}
+
+function shouldReplay(entry: RegistryEntry, last: number | null, watch: WatchScope | null): boolean {
+  if (last === null || last >= entry.counter) return false;
+  // A client without a scope cannot judge relevance, and lost history cannot
+  // prove a miss was unrelated, so both keep the conservative banner.
+  if (watch === null) return true;
+  if (entry.recent.length === 0 || entry.recent[0]!.counter > last + 1) return true;
+  return entry.recent.some((change) => change.counter > last && watchConcerns(watch, change.path));
+}
+
+function openStream(state: State, entry: RegistryEntry, last: number | null, watch: WatchScope | null): Response {
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
   let closed = false;
@@ -1486,7 +1513,7 @@ function openStream(state: State, entry: RegistryEntry, last: number | null): Re
       controller = pipe;
       // A tab that has seen nothing still needs a number to come back with.
       slot.send(eventFrame("sync", entry.counter));
-      if (last !== null && last < entry.counter) slot.send(eventFrame("replay", entry.counter));
+      if (shouldReplay(entry, last, watch)) slot.send(eventFrame("replay", entry.counter));
       // Bun drops an idle connection after 10 s, and a failed write is itself
       // the signal that the peer went away.
       keepalive = setInterval(() => {
@@ -1515,7 +1542,10 @@ function dropStream(state: State, slot: StreamSlot): void {
 function noteChange(state: State, entry: RegistryEntry, paths: string[]): void {
   for (const rel of paths) {
     entry.counter += 1;
-    const frame = eventFrame("change", entry.counter, encodePath(rel));
+    const encoded = encodePath(rel);
+    entry.recent.push({ counter: entry.counter, path: encoded });
+    if (entry.recent.length > RECENT_CHANGES) entry.recent.shift();
+    const frame = eventFrame("change", entry.counter, encoded);
     for (const slot of [...state.streams]) {
       if (slot.entryId !== entry.id) continue;
       if (!slot.send(frame)) dropStream(state, slot);
@@ -1854,6 +1884,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
       registeredAt: persisted.registeredAt,
       reused: [...persisted.reused],
       counter: persisted.counter,
+      recent: [],
       readOnly: persisted.readOnly === true,
       released: persisted.released === true,
       lastActive: Date.now(),
@@ -1964,6 +1995,7 @@ function register(
       registeredAt: new Date().toISOString(),
       reused: [],
       counter: 0,
+      recent: [],
       readOnly: disableWrite && dir,
       released: false,
       lastActive: Date.now(),
@@ -2059,6 +2091,9 @@ export interface WatcherOptions {
   /** Existence check used to drop a temporary name that a rename already replaced. */
   exists?: (rel: string) => boolean;
 }
+
+/** Change frames kept per entry so a reconnect can match missed changes to its page. */
+const RECENT_CHANGES = 512;
 
 const WATCH_DEBOUNCE_MS = 250;
 const WATCH_POLL_MS = 2_000;

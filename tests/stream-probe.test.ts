@@ -76,6 +76,8 @@ class FakeEventSource {
 interface BootOptions {
   tree?: Record<string, unknown> | null;
   stored?: Map<string, string>;
+  path?: string;
+  index?: boolean;
 }
 
 function bootPageScript(options: BootOptions = {}) {
@@ -166,7 +168,11 @@ function bootPageScript(options: BootOptions = {}) {
 
   FakeEventSource.instances = [];
   setLanguage("en");
-  const script = streamScript({ id: "abc12345", path: "a.md", index: false });
+  const script = streamScript({
+    id: "abc12345",
+    path: options.path ?? "a.md",
+    index: options.index ?? false,
+  });
   new Function(
     "window",
     "document",
@@ -199,7 +205,7 @@ describe("the change-stream probe", () => {
   test("a hung probe shows the unreachable state after 3 s and does not retry", () => {
     const page = bootPageScript();
     expect(page.FakeEventSource.instances).toHaveLength(1);
-    expect(page.FakeEventSource.instances[0]!.url).toBe("/__events/abc12345");
+    expect(page.FakeEventSource.instances[0]!.url).toBe("/__events/abc12345?watch=a.md&scope=file");
 
     page.FakeEventSource.instances[0]!.emit("error");
     expect(page.fetchCalls).toEqual([
@@ -221,6 +227,42 @@ describe("the change-stream probe", () => {
     expect(page.bar.children[1]!.style.display).toBe("none");
     expect(page.FakeEventSource.instances).toHaveLength(1);
     expect(page.fetchCalls).toHaveLength(1);
+  });
+
+  test("a file page raises the banner only for its own document, not siblings or ancestors", () => {
+    const page = bootPageScript({ path: "docs/a.md", index: false });
+    const change = (path: string) =>
+      page.FakeEventSource.instances[0]!.emit("change", {
+        data: JSON.stringify({ path }),
+        lastEventId: "1",
+      });
+    change("docs/b.md");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    change("docs");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    change("docs/a.md/child.md");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    change("docs/a.md");
+    expect(page.bar.classList.contains("show")).toBe(true);
+    expect(page.message.textContent).toContain("a.md");
+  });
+
+  test("a directory index raises the banner only for its direct children", () => {
+    const page = bootPageScript({ path: "docs", index: true });
+    expect(page.FakeEventSource.instances[0]!.url).toBe(
+      "/__events/abc12345?watch=docs&scope=index",
+    );
+    const change = (path: string) =>
+      page.FakeEventSource.instances[0]!.emit("change", {
+        data: JSON.stringify({ path }),
+        lastEventId: "1",
+      });
+    change("docs/deep/nested.md");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    change("other.md");
+    expect(page.bar.classList.contains("show")).toBe(false);
+    change("docs/child.md");
+    expect(page.bar.classList.contains("show")).toBe(true);
   });
 
   test("an ignored target raises the notice, its Settings link opens the dialog, and Dismiss hides it", () => {

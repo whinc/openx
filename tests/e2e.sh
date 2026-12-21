@@ -2183,6 +2183,26 @@ printf '%s' "$body" | grep -q '^event: sync' && printf '%s' "$body" | grep -q '^
   && pass "only one replay answers a stale last" \
   || bad "only one replay answers a stale last" "$body"
 
+scoped() {  # watch scope
+  curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token=$live_tok&last=2&watch=$1&scope=$2"
+}
+body=$(scoped doc.md file)
+if printf '%s' "$body" | grep -q '^event: sync' && ! printf '%s' "$body" | grep -q '^event: replay'; then
+  pass "a scoped reconnect ignores missed changes to other files"
+else
+  bad "a scoped reconnect ignores missed changes to other files" "$body"
+fi
+body=$(scoped sub%2Fb.txt file)
+printf '%s' "$body" | grep -q '^event: replay' && pass "a scoped reconnect replays a missed change to its own file" || bad "a scoped reconnect replays a missed change to its own file" "$body"
+body=$(scoped sub index)
+printf '%s' "$body" | grep -q '^event: replay' && pass "a directory index replay hears a missed direct child change" || bad "a directory index replay hears a missed direct child change" "$body"
+body=$(scoped "" index)
+if printf '%s' "$body" | grep -q '^event: sync' && ! printf '%s' "$body" | grep -q '^event: replay'; then
+  pass "a directory index replay ignores a missed nested change"
+else
+  bad "a directory index replay ignores a missed nested change" "$body"
+fi
+
 body=$(curl -sS --noproxy '*' --max-time 3 "$live_origin/__events/$live_id?token=$live_tok")
 if printf '%s' "$body" | grep -q '^event: sync' && ! printf '%s' "$body" | grep -q '^event: replay'; then
   pass "a reconnect without last replays nothing"
@@ -2891,6 +2911,7 @@ r_jar=$tmp/readme.jar
 r_page=$(req -L -c "$r_jar" -b "$r_jar" -H 'Sec-Fetch-Dest: document' "$r_url")
 printf '%s' "$r_page" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "the directory page opens README by default" || bad "the directory page opens README by default" "$(printf '%s' "$r_page" | grep -o 'class="pane-[^"]*"' | head -1)"
 printf '%s' "$r_page" | grep -q '<h1>Read me first</h1>' && pass "the default README is rendered" || bad "the default README is rendered"
+printf '%s' "$r_page" | grep -q 'DOC = "README.md"' && pass "the directory README watches the README file itself" || bad "the directory README watches the README file itself"
 r_filtered=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?q=notes")
 printf '%s' "$r_filtered" | grep -q 'class="pane-title" id="pane-title" title="README.md"' && pass "a filter does not suppress the default README" || bad "a filter does not suppress the default README"
 r_bare=$(req -H 'Sec-Fetch-Dest: document' -b "$r_jar" "${r_path}?shell=0")
