@@ -16,9 +16,10 @@ Run every command from the repository root, with Bun 1.5.0 (the version CI pins)
 
 This machine bumps the version, writes the bilingual changelog and pushes the tag; the
 workflow does the rest. Do not compile release artifacts or publish a Release locally — CI
-builds the four binaries and creates the Release from the pushed tag. The Homebrew tap
-(`whinc/homebrew-tap`) regenerates `Formula/openx.rb` from `releases/latest` every hour; to bump
-it immediately after the release exists, run `gh workflow run update.yml -R whinc/homebrew-tap`.
+builds the four binaries and creates the Release from the pushed tag. After creating the Release, `publish` dispatches the Homebrew tap
+(`whinc/homebrew-tap`), whose `update.yml` regenerates `Formula/openx.rb` from `releases/latest`;
+when the `HOMEBREW_TAP_TOKEN` secret is absent the step is skipped, and
+`gh workflow run update.yml -R whinc/homebrew-tap` bumps it by hand.
 
 Before tagging, tick every item in [checklist.md](checklist.md); each line states what must
 be true and what you can observe.
@@ -280,6 +281,10 @@ still answers 200.
 - **`Publish to npm` skipped**: no `NPM_TOKEN`. The release still ships. Run
   `gh secret set NPM_TOKEN` with a token allowed to publish `@whinc/openx`, and the next tag
   publishes npm as well.
+- **Homebrew tap not updated**: `HOMEBREW_TAP_TOKEN` is unset (the trigger step is skipped and
+  the job summary says so) or the token was rejected on dispatch. Store a fine-grained PAT for
+  `whinc/homebrew-tap` with Contents: Read and write via `gh secret set HOMEBREW_TAP_TOKEN`, then
+  run `gh workflow run update.yml -R whinc/homebrew-tap` for this release.
 - **The run is green and no release appeared**: `changes` saw no file under `src/`, `bin/`,
   `assets/`, `scripts/`, `package.json` or `bun.lock`, so the tag names a commit that never
   went through step 2. Fix that, then move the tag (see "The tag exists, and neither npm nor a

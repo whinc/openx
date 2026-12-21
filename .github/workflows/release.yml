@@ -1,8 +1,8 @@
 name: release
 
-# One tag, two channels: four compiled binaries on the GitHub Release and the
-# same source published as @whinc/openx. Nothing here downloads binaries at
-# install time.
+# One tag, three channels: four compiled binaries on the GitHub Release, the
+# same source published as @whinc/openx, and the Homebrew tap bumped from that
+# Release. Nothing here downloads binaries at install time.
 on:
   push:
     tags:
@@ -150,6 +150,9 @@ jobs:
       # Skipped until this secret exists, so a release still ships both binary
       # channels; adding the secret turns npm publishing back on, with no edit.
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Fine-grained PAT on whinc/homebrew-tap with Contents: Read and write.
+      # Skipped without it; the tap can still be dispatched by hand.
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -221,3 +224,16 @@ jobs:
             --title "openx ${GITHUB_REF_NAME#v}" \
             --notes-file release-notes.md \
             --verify-tag
+      - name: Trigger the Homebrew tap update
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          # The tap reads releases/latest, so this runs after the Release exists.
+          gh api repos/whinc/homebrew-tap/dispatches \
+            -f event_type=openx-release \
+            -f "client_payload[tag]=$GITHUB_REF_NAME"
+      - name: Note the skipped Homebrew tap update
+        if: env.HOMEBREW_TAP_TOKEN == ''
+        run: |
+          echo 'Homebrew tap not updated: `HOMEBREW_TAP_TOKEN` is not set. Run `gh workflow run update.yml -R whinc/homebrew-tap`.' >> "$GITHUB_STEP_SUMMARY"
