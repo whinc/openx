@@ -128,7 +128,7 @@ hide_hidden = false
 | `theme` | Default page theme: `light`, `dark`, or `auto` (follow the system) | `auto` |
 | `language` | Page interface language: `en` or `zh-CN` | `en` |
 | `write` | Allow modifying files on directory pages; off by default, read the write risks below before enabling | `false` |
-| `gitignore` | Hide files matched by `.gitignore` rules in the tree and listing; version-control and OS metadata (`.git`, `.DS_Store`, and similar) are always hidden. The switch in the tree Settings dialog saves to the browser and takes precedence | `false` |
+| `gitignore` | Hide files matched by `.gitignore` rules in the tree and listing; when hiding is off, ignored entries stay listed but render muted to stand apart from ordinary entries. Version-control and OS metadata (`.git`, `.DS_Store`, and similar) are always hidden. The switch in the tree Settings dialog saves to the browser and takes precedence | `false` |
 | `hide_hidden` | Hide dotfiles and dotfolders; independent of `gitignore`, toggled separately in the tree Settings dialog | `false` |
 
 `--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config at start-up, so run `openx restart` after editing it.

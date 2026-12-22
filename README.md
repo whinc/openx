@@ -120,7 +120,7 @@ hide_hidden = false
 | `theme` | 页面默认主题：`light`、`dark`、`auto`（跟随系统） | `auto` |
 | `language` | 页面界面语言：`en` 或 `zh-CN` | `en` |
 | `write` | 允许在目录页里修改文件；默认只读，开启前读下面的写风险 | `false` |
-| `gitignore` | 目录树和列表按 `.gitignore` 规则隐藏被忽略的文件；版本库与系统元数据（`.git`、`.DS_Store` 等）始终隐藏。目录树「设置」里的开关保存到浏览器，有记录时优先 | `false` |
+| `gitignore` | 目录树和列表按 `.gitignore` 规则隐藏被忽略的文件；未开启隐藏时，被忽略的条目仍会列出，但以弱化（灰显）样式与普通条目区分。版本库与系统元数据（`.git`、`.DS_Store` 等）始终隐藏。目录树「设置」里的开关保存到浏览器，有记录时优先 | `false` |
 | `hide_hidden` | 隐藏以 `.` 开头的文件和文件夹；与 `gitignore` 独立，可在目录树「设置」里单独开关 | `false` |
 
 `--idle` 和 `OPENX_IDLE` 优先于配置文件；配置值非法时在 stderr 提示并回退默认值。守护进程启动时读取配置，改完执行 `openx restart` 生效。

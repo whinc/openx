@@ -49,6 +49,8 @@ export interface TreeListing {
   expanded: string[];
   /** Hidden direct entries per listed directory, for the filter count notice. */
   hiddenByDirectory: Record<string, number>;
+  /** Visible entries matched by a .gitignore rule, for the muted row style. */
+  ignored: string[];
 }
 
 function byName(a: string, b: string): number {
@@ -100,31 +102,31 @@ interface VisibleEntry {
   name: string;
   dir: boolean;
   rel: string;
+  ignored: boolean;
 }
 
 function visibleChildren(
   dir: string,
   prefix: string,
   base: string,
-  rules: GitIgnore | null,
+  rules: GitIgnore,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
+  hideIgnored: boolean,
   stats?: { hidden: number },
 ): VisibleEntry[] {
   const children: VisibleEntry[] = [];
   for (const entry of readLevel(dir)) {
     const rel = prefix + entry.name + (entry.dir ? "/" : "");
+    const ignored = rules.ignores(base + entry.name, entry.dir);
     if (keep?.(rel) !== true) {
       if (ALWAYS_HIDDEN.has(entry.name)) continue;
-      if (
-        (hideHidden && entry.name.startsWith(".")) ||
-        (rules !== null && rules.ignores(base + entry.name, entry.dir))
-      ) {
+      if ((hideHidden && entry.name.startsWith(".")) || (hideIgnored && ignored)) {
         if (stats !== undefined) stats.hidden += 1;
         continue;
       }
     }
-    children.push({ name: entry.name, dir: entry.dir, rel });
+    children.push({ name: entry.name, dir: entry.dir, rel, ignored });
   }
   return children;
 }
@@ -138,10 +140,11 @@ function singleDirectoryChild(
   dir: string,
   prefix: string,
   base: string,
-  rules: GitIgnore | null,
+  rules: GitIgnore,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
-): { name: string; rel: string } | null {
+  hideIgnored: boolean,
+): { name: string; rel: string; ignored: boolean } | null {
   let handle: ReturnType<typeof opendirSync> | null = null;
   let only: VisibleEntry | null = null;
   try {
@@ -151,12 +154,13 @@ function singleDirectoryChild(
     for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
       const childDir = entryIsDirectory(dir, entry);
       const rel = prefix + entry.name + (childDir ? "/" : "");
+      const ignored = rules.ignores(base + entry.name, childDir);
       if (keep?.(rel) !== true) {
         if (entryHidden(entry.name, hideHidden)) continue;
-        if (rules !== null && rules.ignores(base + entry.name, childDir)) continue;
+        if (hideIgnored && ignored) continue;
       }
       if (!childDir || only !== null) return null;
-      only = { name: entry.name, dir: childDir, rel };
+      only = { name: entry.name, dir: childDir, rel, ignored };
     }
   } catch {
     return null;
@@ -167,7 +171,7 @@ function singleDirectoryChild(
       // a failed close must not mask the listing result
     }
   }
-  return only !== null && only.dir ? { name: only.name, rel: only.rel } : null;
+  return only !== null && only.dir ? { name: only.name, rel: only.rel, ignored: only.ignored } : null;
 }
 
 /**
@@ -180,13 +184,15 @@ export function childListing(
   dir: string,
   prefix: string,
   options: TreeListOptions & { keep?: (path: string) => boolean } = {},
-): { paths: string[]; unloaded: string[]; hidden: number } {
+): { paths: string[]; unloaded: string[]; hidden: number; ignored: string[] } {
   const paths: string[] = [];
+  const ignored: string[] = [];
   const unloaded = new Set<string>();
   const root = options.root ?? dir;
-  const rules = options.gitignore === true ? new GitIgnore(root) : null;
+  const rules = new GitIgnore(root);
   const hideHidden = options.hideHidden === true;
-  const base = rules === null ? "" : (options.base ?? ignoreBase(root, dir));
+  const hideIgnored = options.gitignore === true;
+  const base = options.base ?? ignoreBase(root, dir);
   let rootReal = root;
   try {
     rootReal = realpathSync(root);
@@ -209,7 +215,7 @@ export function childListing(
       }
       if (!insideRoot(real) || visited.has(real)) return;
       visited.add(real);
-      const next = singleDirectoryChild(abs, rel, levelBase, rules, options.keep, hideHidden);
+      const next = singleDirectoryChild(abs, rel, levelBase, rules, options.keep, hideHidden, hideIgnored);
       if (next === null) return;
       const childAbs = join(abs, next.name);
       let childReal: string;
@@ -223,6 +229,7 @@ export function childListing(
       // child takes its place as the terminal folder whose children are not.
       unloaded.delete(rel);
       paths.push(next.rel);
+      if (next.ignored) ignored.push(next.rel);
       unloaded.add(next.rel);
       abs = childAbs;
       rel = next.rel;
@@ -230,13 +237,23 @@ export function childListing(
     }
   };
   const stats = { hidden: 0 };
-  for (const child of visibleChildren(dir, prefix, base, rules, options.keep, hideHidden, stats)) {
+  for (const child of visibleChildren(
+    dir,
+    prefix,
+    base,
+    rules,
+    options.keep,
+    hideHidden,
+    hideIgnored,
+    stats,
+  )) {
     paths.push(child.rel);
+    if (child.ignored) ignored.push(child.rel);
     if (!child.dir) continue;
     unloaded.add(child.rel);
     if (options.compactChains !== false) followChain(join(dir, child.name), child.rel, base + child.name + "/");
   }
-  return { paths, unloaded: [...unloaded], hidden: stats.hidden };
+  return { paths, unloaded: [...unloaded], hidden: stats.hidden, ignored };
 }
 
 /**
@@ -259,6 +276,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
   const expanded: string[] = [];
   const loaded = new Set<string>();
   const hiddenByDirectory: Record<string, number> = {};
+  const ignored = new Set<string>();
   const root = options.root ?? dir;
   const keep = new Set<string>();
   if (selected !== null) {
@@ -269,7 +287,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
     const level = childListing(absolute, prefix, {
       ...options,
       root,
-      base: prefix,
+      base: ignoreBase(root, absolute),
       keep: (path) => keep.has(path),
     });
     // A chain listing can already carry a level an ancestor listing repeats.
@@ -278,6 +296,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
       seen.add(path);
       paths.push(path);
     }
+    for (const path of level.ignored) ignored.add(path);
     for (const path of level.unloaded) unloaded.add(path);
     hiddenByDirectory[prefix] = level.hidden;
     loaded.add(prefix);
@@ -301,6 +320,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
     unloaded: [...unloaded].filter((path) => !loaded.has(path)),
     expanded,
     hiddenByDirectory,
+    ignored: [...ignored],
   };
 }
 
@@ -315,19 +335,24 @@ const FIND_VISIT = 4000;
  * invisible to its own filter; this is the answer it needs. The walk skips
  * `.git`, stops at a depth and a visit budget, and never leaves `dir`.
  */
-export function findListing(dir: string, query: string, options: TreeListOptions = {}): { paths: string[] } {
+export function findListing(
+  dir: string,
+  query: string,
+  options: TreeListOptions = {},
+): { paths: string[]; ignored: string[] } {
   const needle = query.trim().toLowerCase();
-  if (needle === "") return { paths: [] };
+  if (needle === "") return { paths: [], ignored: [] };
   let base = dir;
   try {
     base = realpathSync(dir);
   } catch {
-    return { paths: [] };
+    return { paths: [], ignored: [] };
   }
   const root = options.root ?? dir;
-  const rules = options.gitignore === true ? new GitIgnore(root) : null;
+  const rules = new GitIgnore(root);
   const hideHidden = options.hideHidden === true;
-  const ignoredBase = rules === null ? "" : ignoreBase(root, dir);
+  const hideIgnored = options.gitignore === true;
+  const ignoredBase = ignoreBase(root, dir);
   // Breadth first, so a match beside the reader outranks one buried in
   // node_modules: the shallowest name is the one they can actually open.
   const hits: string[] = [];
@@ -352,8 +377,8 @@ export function findListing(dir: string, query: string, options: TreeListOptions
       if (entryHidden(entry.name, hideHidden)) continue;
       // With filtering on, node_modules is skipped even without a rule because
       // thousands of packages bury the reader's own file.
-      if (rules !== null && entry.dir && entry.name === "node_modules") continue;
-      if (rules !== null && rules.ignores(ignoredBase + prefix + entry.name, entry.dir)) continue;
+      if (hideIgnored && entry.dir && entry.name === "node_modules") continue;
+      if (hideIgnored && rules.ignores(ignoredBase + prefix + entry.name, entry.dir)) continue;
       const rel = prefix + entry.name + (entry.dir ? "/" : "");
       if (entry.name.toLowerCase().includes(needle)) hits.push(rel);
       else if (entry.dir) queue.push({ absolute: join(absolute, entry.name), prefix: rel, depth: depth + 1 });
@@ -361,7 +386,11 @@ export function findListing(dir: string, query: string, options: TreeListOptions
   }
 
   const paths: string[] = [];
+  const ignored: string[] = [];
   const seen = new Set<string>();
+  const markIgnored = (path: string, isDir: boolean): void => {
+    if (rules.ignores(ignoredBase + path.replace(/\/+$/, ""), isDir)) ignored.push(path);
+  };
   for (const hit of hits) {
     const parts = hit.split("/").filter(Boolean);
     for (let index = 1; index < parts.length; index++) {
@@ -369,14 +398,16 @@ export function findListing(dir: string, query: string, options: TreeListOptions
       if (!seen.has(parent)) {
         seen.add(parent);
         paths.push(parent);
+        markIgnored(parent, true);
       }
     }
     if (!seen.has(hit)) {
       seen.add(hit);
       paths.push(hit);
+      markIgnored(hit, hit.endsWith("/"));
     }
   }
-  return { paths };
+  return { paths, ignored };
 }
 
 /**

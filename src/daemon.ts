@@ -1109,6 +1109,7 @@ function serveTree(req: Request, state: State, pathname: string): Response {
     paths: listing.paths,
     unloadedDirectories: listing.unloaded,
     hidden: listing.hidden,
+    ignored: listing.ignored,
     ...(writable ? { editable: editabilityForListing(entry.root, dir, listing.paths).editable } : {}),
   });
 }

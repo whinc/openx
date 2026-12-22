@@ -48,6 +48,7 @@ interface TreeData {
   gitignore: boolean;
   hideHidden: boolean;
   hiddenByDirectory: Record<string, number>;
+  ignoredPaths?: string[];
   ignoredTarget: boolean;
   ignoredIsDir: boolean;
   flattenEmptyDirectories?: boolean;
@@ -274,6 +275,16 @@ describe("directoryView", () => {
     expect(html).toContain(`<a href="/${ID}/a/b/note.txt">note.txt</a>`);
   });
 
+  test("a nested directory listing still applies the entry root's .gitignore", () => {
+    put(".gitignore", "*.log\n");
+    put("a/app.log", "x");
+    put("a/keep.txt", "y");
+    const dir = join(root, "a");
+    const html = directoryView({ id: ID, dir, root, dirRel: "a", folder: "a", query: null });
+    expect(html).toContain(`<tr data-ignored="true"><td class="name"><a href="/${ID}/a/app.log">app.log</a>`);
+    expect(html).toContain(`<tr><td class="name"><a href="/${ID}/a/keep.txt">keep.txt</a>`);
+  });
+
   test("a big folder's opening listing stops at 100 rows and says how many", () => {
     for (let index = 0; index < 105; index++) put(`f${String(index).padStart(3, "0")}.txt`);
     const html = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
@@ -308,13 +319,19 @@ describe("directoryView", () => {
     const all = pageTree({ entryId: ID, root, selected: null, query: null });
     expect(all.data.gitignore).toBe(false);
     expect([...all.data.paths].sort()).toEqual([".gitignore", "app.log", "dist/", "keep.txt"]);
+    expect([...all.data.ignoredPaths!].sort()).toEqual(["app.log", "dist/"]);
+    expect(all.tree.markup).toMatch(/data-item-path="app\.log"[^>]*data-ignored="true"/);
+    expect(all.tree.markup).not.toMatch(/data-item-path="keep\.txt"[^>]*data-ignored="true"/);
     const allHtml = directoryView({ id: ID, dir: root, dirRel: "", folder: basename(root), query: null });
     expect(allHtml).toContain(`<a href="/${ID}/dist/">dist/</a>`);
     expect(allHtml).toContain(`<a href="/${ID}/app.log">app.log</a>`);
+    expect(allHtml).toContain('<tr data-ignored="true"><td class="name"><a href="/' + ID + '/app.log">app.log</a>');
+    expect(allHtml).not.toContain('<tr data-ignored="true"><td class="name"><a href="/' + ID + '/keep.txt">');
     expect(allHtml).not.toContain(`<a href="/${ID}/.git/">`);
 
     const filtered = pageTree({ entryId: ID, root, selected: null, query: null, gitignore: true });
     expect([...filtered.data.paths].sort()).toEqual([".gitignore", "keep.txt"]);
+    expect(filtered.data.ignoredPaths).toEqual([]);
     expect(filtered.data.hiddenByDirectory[""]).toBe(2);
     const html = directoryView({
       id: ID,
@@ -426,7 +443,9 @@ describe("directoryView", () => {
     mkdirSync(join(root, ".git"));
     put(".git/foo.log", "ref");
     expect(findListing(root, "app", { gitignore: true }).paths).toEqual([]);
+    expect(findListing(root, "app", { gitignore: true }).ignored).toEqual([]);
     expect(findListing(root, "app", { gitignore: false }).paths).toEqual(["app.log"]);
+    expect(findListing(root, "app", { gitignore: false }).ignored).toEqual(["app.log"]);
     expect(findListing(root, "foo", { gitignore: false }).paths).toEqual([]);
     expect(findListing(root, "hidden", { hideHidden: true }).paths).toEqual([]);
     expect(findListing(root, "hidden", { hideHidden: false }).paths).toEqual([".hidden.log"]);

@@ -2,7 +2,7 @@
 // first paint and the live tree agree on order, search and labels. No Node
 // imports: the browser bundle builds from here too.
 
-import type { FileTreeSortEntry } from "@pierre/trees";
+import type { FileTreeRowAttributes, FileTreeSortEntry, FileTreeVisibleRow } from "@pierre/trees";
 import { t } from "./i18n.ts";
 
 /**
@@ -60,12 +60,13 @@ export function treeOptions(
 }
 
 /** What both sides pass: one filter box, one order, readable labels. */
-export function treeSurface(folderLinks = true): {
+export function treeSurface(folderLinks = true, ignored?: ReadonlySet<string>): {
   search: boolean;
   searchBlurBehavior: "keep";
   fileTreeSearchMode: "hide-non-matches";
   labels: { searchPlaceholder: string; searchAriaLabel: string; folderLoadError: string };
   sort: typeof comparePaths;
+  getRowAttributes: (row: FileTreeVisibleRow) => FileTreeRowAttributes | null | undefined;
   itemHeight: number;
   initialVisibleRowCount: number;
   stickyFolders: boolean;
@@ -94,6 +95,8 @@ export function treeSurface(folderLinks = true): {
       // matters (the selected one). The column's job is names, so the types
       // keep their shape and lose their hue.
       '[role="treeitem"] img, [role="treeitem"] svg { filter: grayscale(1); opacity: .8; }' +
+      '[role="treeitem"][data-ignored="true"] [data-item-section="content"] { color: var(--muted); opacity: .72; }' +
+      '[role="treeitem"][data-ignored="true"] [data-item-section="icon"] { opacity: .45; }' +
       // A folder's name is a link to its own directory page; the chevron and
       // the row around it keep the expand behaviour. It reads as a normal row
       // until hovered or focused, then takes the accent colour and underline.
@@ -115,6 +118,9 @@ export function treeSurface(folderLinks = true): {
       folderLoadError: t("tree.folderLoadError"),
     },
     sort: comparePaths,
+    // Rows matched by a .gitignore rule read as de-emphasised, like an
+    // editor's explorer, without hiding them from the list.
+    getRowAttributes: (row) => (ignored?.has(row.path) ? { "data-ignored": "true" } : undefined),
     // 34 keeps the list dense on a desk; a coarse pointer gets 44px rows so a
     // thumb does not land on the neighbour.
     itemHeight: coarse ? 44 : 34,

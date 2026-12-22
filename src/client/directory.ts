@@ -68,6 +68,8 @@ interface TreeData {
   hideHidden: boolean;
   /** Hidden direct entries per listed directory, for the filter count notice. */
   hiddenByDirectory?: Record<string, number>;
+  /** Visible tree paths matched by a .gitignore rule, for the muted row style. */
+  ignoredPaths?: string[];
   /** Whether the current page target is itself ignored by .gitignore. */
   ignoredTarget: boolean;
   ignoredIsDir: boolean;
@@ -78,6 +80,7 @@ interface ChildPage {
   unloadedDirectories: string[];
   editable?: string[];
   hidden?: number;
+  ignored?: string[];
 }
 
 interface EditBaseline {
@@ -206,6 +209,7 @@ function boot(data: TreeData): void {
   // What the tree knows about, for the "no matches" line: the first paint's
   // paths plus every folder the reader has opened.
   const knownTreePaths = new Set(data.paths);
+  const ignoredPaths = new Set(data.ignoredPaths ?? []);
   // Files the server said are editable, keyed the way the tree names them.
   // The row menu offers Edit only for members of this set.
   const editablePaths = new Set(data.editable ?? []);
@@ -326,11 +330,14 @@ function boot(data: TreeData): void {
       void fetch(
         `/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}&gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`,
       )
-        .then((response) => (response.ok ? (response.json() as Promise<{ paths: string[] }>) : { paths: [] }))
+        .then((response) =>
+          response.ok ? (response.json() as Promise<{ paths: string[]; ignored?: string[] }>) : { paths: [] },
+        )
         .then((page) => {
           // An answer for a query the reader has already replaced is dropped,
           // or the list would end up showing a search nobody asked for.
           if (ticket !== findSequence) return;
+          for (const path of page.ignored ?? []) ignoredPaths.add(path);
           for (const path of page.paths) {
             if (knownTreePaths.has(path)) continue;
             knownTreePaths.add(path);
@@ -826,6 +833,7 @@ function boot(data: TreeData): void {
     if (replacedTarget) {
       knownTreePaths.delete(destinationCanonical);
       editablePaths.delete(destinationCanonical);
+      ignoredPaths.delete(destinationCanonical);
       if (destinationCanonical !== sourceCanonical && model.getItem(destinationCanonical) !== null) {
         withSelectionGuard(() => model.remove(destinationCanonical));
       }
@@ -836,6 +844,12 @@ function boot(data: TreeData): void {
     }
     knownTreePaths.clear();
     for (const path of nextKnown) knownTreePaths.add(path);
+    const nextIgnoredPaths = new Set<string>();
+    for (const path of ignoredPaths) {
+      nextIgnoredPaths.add(remapTreePath(path, sourceCanonical, destinationCanonical, isFolder));
+    }
+    ignoredPaths.clear();
+    for (const path of nextIgnoredPaths) ignoredPaths.add(path);
     const nextEditable = new Set<string>();
     for (const path of editablePaths) {
       nextEditable.add(remapTreePath(path, sourceCanonical, destinationCanonical, isFolder));
@@ -1088,6 +1102,7 @@ function boot(data: TreeData): void {
     for (const path of [...knownTreePaths]) {
       if (path === canonicalSource || (isFolder && path.startsWith(publicPath + "/"))) {
         knownTreePaths.delete(path);
+        ignoredPaths.delete(path);
         expanded.delete(path);
       }
     }
@@ -1206,7 +1221,10 @@ function boot(data: TreeData): void {
     }
     const sourceCanonical = canonicalTree(sourcePublic, isFolder);
     const affected = [...knownTreePaths].filter((path) => path === sourceCanonical || path.startsWith(sourceCanonical));
-    for (const path of affected) knownTreePaths.delete(path);
+    for (const path of affected) {
+      knownTreePaths.delete(path);
+      ignoredPaths.delete(path);
+    }
     withSelectionGuard(() => {
       try {
         model.remove(sourceCanonical, isFolder ? { recursive: true } : undefined);
@@ -1744,7 +1762,7 @@ function boot(data: TreeData): void {
     void openTreeFileForEdit(target ?? pending);
   }
 
-  const surface = treeSurface();
+  const surface = treeSurface(true, ignoredPaths);
   const model = new FileTree({
     id: data.id,
     paths: data.paths,
@@ -1888,7 +1906,7 @@ function boot(data: TreeData): void {
   });
   const fetchTreeChildren = async (
     dir: string,
-  ): Promise<{ paths: string[]; unloaded: string[]; editable: string[]; hidden: number }> => {
+  ): Promise<{ paths: string[]; unloaded: string[]; editable: string[]; hidden: number; ignored: string[] }> => {
     const url = `/__tree/${data.entry}/${dir === "" ? "" : segment(dir)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`;
     const response = await fetch(url);
     if (!response.ok) throw new Error(`listing failed with ${response.status}`);
@@ -1898,6 +1916,7 @@ function boot(data: TreeData): void {
       unloaded: page.unloadedDirectories,
       editable: page.editable ?? [],
       hidden: page.hidden ?? 0,
+      ignored: page.ignored ?? [],
     };
   };
   const treeAncestors = (path: string): string[] => {
@@ -1927,12 +1946,15 @@ function boot(data: TreeData): void {
       for (const path of expanded) wantDirs.add(path);
       const loaded = new Set<string>([""]);
       const nextHidden = new Map<string, number>();
+      const previousIgnored = new Set(ignoredPaths);
+      const nextIgnored = new Set<string>();
       const addPage = (
         prefix: string,
-        page: { paths: string[]; unloaded: string[]; editable: string[]; hidden: number },
+        page: { paths: string[]; unloaded: string[]; editable: string[]; hidden: number; ignored: string[] },
       ): void => {
         loaded.add(prefix);
         nextHidden.set(prefix, page.hidden);
+        for (const path of page.ignored) nextIgnored.add(prefix + path);
         const unloadedHere = new Set(page.unloaded);
         for (const path of page.paths) {
           const full = prefix + path;
@@ -1962,10 +1984,15 @@ function boot(data: TreeData): void {
       hiddenByDirectory.clear();
       for (const [prefix, count] of nextHidden) hiddenByDirectory.set(prefix, count);
       updateHiddenNote();
-      for (const path of kept) visible.add(path);
+      for (const path of kept) {
+        visible.add(path);
+        if (previousIgnored.has(path)) nextIgnored.add(path);
+      }
       for (const path of data.editable ?? []) if (visible.has(path)) editable.add(path);
       knownTreePaths.clear();
       for (const path of visible) knownTreePaths.add(path);
+      ignoredPaths.clear();
+      for (const path of nextIgnored) if (visible.has(path)) ignoredPaths.add(path);
       editablePaths.clear();
       for (const path of editable) editablePaths.add(path);
       model.resetPaths([...visible], {
@@ -2015,6 +2042,7 @@ function boot(data: TreeData): void {
       const missingPaths = fullPaths.filter((path) => !knownTreePaths.has(path));
       const missing = new Set(missingPaths);
       for (const path of fullPaths) knownTreePaths.add(path);
+      for (const path of page.ignored ?? []) ignoredPaths.add(directory + path);
       hiddenByDirectory.set(directory, page.hidden ?? 0);
       updateHiddenNote();
       for (const path of page.editable ?? []) editablePaths.add(directory + path);

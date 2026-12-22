@@ -94,7 +94,9 @@ export function browserTree({
   );
   const treeHtml = empty
     ? ""
-    : serializeFileTreeSsrPayload(preloadFileTree({ ...options, ...treeSurface() }));
+    : serializeFileTreeSsrPayload(
+        preloadFileTree({ ...options, ...treeSurface(true, new Set(listing.ignored)) }),
+      );
   const remembered = treeView !== null;
   const initialView = treeView ?? defaultTreeView(entryKind);
   const asideProps = {
@@ -124,6 +126,7 @@ export function browserTree({
     gitignore,
     hideHidden,
     hiddenByDirectory: listing.hiddenByDirectory,
+    ignoredPaths: listing.ignored,
     ignoredTarget,
     ignoredIsDir,
     aside: {
@@ -429,9 +432,12 @@ export function directoryView({
 }: DirectoryViewInput): string {
   let paths: string[] = [];
   let allPaths: string[] = [];
+  let ignored = new Set<string>();
   try {
     const options = { root, compactChains: false };
-    paths = treeListing(dir, null, { ...options, gitignore, hideHidden }).paths;
+    const listed = treeListing(dir, null, { ...options, gitignore, hideHidden });
+    paths = listed.paths;
+    ignored = new Set(listed.ignored);
     allPaths = treeListing(dir, null, options).paths;
   } catch {
     paths = [];
@@ -486,7 +492,7 @@ export function directoryView({
               </thead>
               <tbody>
                 {entries.slice(0, LISTING_LIMIT).map((entry) => (
-                  <tr key={entry.path}>
+                  <tr key={entry.path} data-ignored={ignored.has(entry.path) ? "true" : undefined}>
                     <td className="name">
                       <a href={`/${id}/${base}${linkPath(entry.path)}${entry.dir ? "/" : ""}`}>
                         {entry.dir ? `${entry.name}/` : entry.name}

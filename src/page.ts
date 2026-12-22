@@ -602,6 +602,7 @@ section.pane table.listing tr, section.pane table.listing tr:nth-child(2n) { bac
 section.pane table.listing td.name { overflow-wrap: anywhere; min-width: 0; }
 section.pane table.listing td.name a { font-weight: 500; text-decoration: none; }
 section.pane table.listing td.name a:hover { text-decoration: underline; }
+section.pane table.listing tr[data-ignored="true"] td.name a { color: var(--muted); }
 section.pane table.listing td.type, section.pane table.listing td.size,
 section.pane table.listing td.modified { color: var(--muted); font: 12px/1.5 ${PAGE_MONO};
   white-space: nowrap; font-variant-numeric: tabular-nums; }
