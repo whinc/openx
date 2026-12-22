@@ -4,6 +4,13 @@ export function stripTrailingSlash(path: string): string {
   return path.replace(/\/+$/, "");
 }
 
+/** The tree directory holding `path`; the root is "". */
+export function parentTreeDir(path: string): string {
+  const bare = stripTrailingSlash(path);
+  const cut = bare.lastIndexOf("/");
+  return cut === -1 ? "" : path.slice(0, cut + 1);
+}
+
 export function joinRel(...parts: string[]): string {
   return parts
     .flatMap((part) => part.split("/"))

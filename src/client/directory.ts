@@ -28,6 +28,7 @@ import {
   directoryUrlFor,
   isFolderLinkClick,
   joinRel,
+  parentTreeDir,
   partitionChildLoad,
   remapEditableForDuplicate,
   remapSelectedPath,
@@ -210,6 +211,47 @@ function boot(data: TreeData): void {
   // paths plus every folder the reader has opened.
   const knownTreePaths = new Set(data.paths);
   const ignoredPaths = new Set(data.ignoredPaths ?? []);
+  const syncMountedIgnoredRows = (): void => {
+    const root = host.shadowRoot;
+    if (root === null) return;
+    for (const row of root.querySelectorAll<HTMLElement>('[role="treeitem"]')) {
+      const path = row.getAttribute("data-item-path");
+      if (path === null) continue;
+      if (ignoredPaths.has(path)) row.setAttribute("data-ignored", "true");
+      else row.removeAttribute("data-ignored");
+    }
+  };
+  // Re-read the affected directories with every entry shown, so a row created,
+  // copied or moved gets the current .gitignore verdict rather than the old one.
+  const refreshIgnoredDirs = async (dirs: Set<string>): Promise<void> => {
+    if (dirs.size === 0) return;
+    const trail = data.dir === "" ? "" : data.dir + "/";
+    await Promise.all(
+      [...dirs].map(async (directory) => {
+        try {
+          const response = await fetch(
+            `/__tree/${data.entry}/${trail}${directory === "" ? "" : segment(directory)}?gitignore=0&hidden=0`,
+          );
+          if (!response.ok) return;
+          const page = (await response.json()) as ChildPage;
+          const ignoredHere = new Set(page.ignored ?? []);
+          for (const path of page.paths) {
+            const full = directory + path;
+            if (ignoredHere.has(path)) ignoredPaths.add(full);
+            else ignoredPaths.delete(full);
+          }
+        } catch {
+          // a styling refresh must not fail the write that already succeeded
+        }
+      }),
+    );
+    syncMountedIgnoredRows();
+  };
+  const refreshIgnoredForPaths = (paths: Iterable<string>): Promise<void> => {
+    const dirs = new Set<string>();
+    for (const path of paths) dirs.add(parentTreeDir(path));
+    return refreshIgnoredDirs(dirs);
+  };
   // Files the server said are editable, keyed the way the tree names them.
   // The row menu offers Edit only for members of this set.
   const editablePaths = new Set(data.editable ?? []);
@@ -537,8 +579,9 @@ function boot(data: TreeData): void {
       markOwnChange(entryPath);
       const rel = treePathForServed(entryPath);
       const treePath = canonicalTree(rel, kind === "dir");
-      revealTreePath(treePath);
       if (kind === "file") editablePaths.add(treePath);
+      await refreshIgnoredForPaths([treePath]);
+      revealTreePath(treePath);
       selectOnly(treePath, true);
       model.scrollToPath(treePath, { focus: false, offset: "nearest" });
       if (kind === "file") {
@@ -580,6 +623,7 @@ function boot(data: TreeData): void {
       for (const path of remapEditableForDuplicate(editablePaths, sourceCanonical, treePath, kind === "dir", sourceEditable)) {
         editablePaths.add(path);
       }
+      await refreshIgnoredForPaths([treePath]);
       revealTreePath(treePath);
       if (kind === "dir") {
         try {
@@ -838,6 +882,9 @@ function boot(data: TreeData): void {
         withSelectionGuard(() => model.remove(destinationCanonical));
       }
     }
+    const movedFrom = [...knownTreePaths].filter(
+      (path) => path === sourceCanonical || (isFolder && path.startsWith(sourceCanonical)),
+    );
     const nextKnown = new Set<string>();
     for (const path of knownTreePaths) {
       nextKnown.add(remapTreePath(path, sourceCanonical, destinationCanonical, isFolder));
@@ -868,6 +915,10 @@ function boot(data: TreeData): void {
       for (const path of nextExpanded) expanded.add(path);
       remember(storageKey, [...expanded]);
     }
+    const movedTo = movedFrom.map((path) =>
+      remapTreePath(path, sourceCanonical, destinationCanonical, isFolder),
+    );
+    await refreshIgnoredForPaths([...movedTo, destinationCanonical]);
     if (modelAtSource) {
       withSelectionGuard(() => {
         try {

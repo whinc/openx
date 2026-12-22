@@ -438,7 +438,7 @@ export function directoryView({
     const listed = treeListing(dir, null, { ...options, gitignore, hideHidden });
     paths = listed.paths;
     ignored = new Set(listed.ignored);
-    allPaths = treeListing(dir, null, options).paths;
+    allPaths = treeListing(dir, null, { ...options, trackIgnored: false }).paths;
   } catch {
     paths = [];
     allPaths = [];

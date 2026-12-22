@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { generatedPage } from "../src/page.ts";
 import { setLanguage } from "../src/i18n.ts";
-import { findListing } from "../src/tree.ts";
+import { findListing, treeListing } from "../src/tree.ts";
 import { comparePaths } from "../src/tree-options.ts";
 import {
   browserEditNote,
@@ -434,6 +434,13 @@ describe("directoryView", () => {
     });
     expect(ignoredReadme.data.ignoredTarget).toBe(true);
     expect(ignoredReadme.data.ignoredIsDir).toBe(false);
+  });
+
+  test("a path-only listing can skip the .gitignore pass used for muted rows", () => {
+    put(".gitignore", "*.log\n");
+    put("app.log", "hello");
+    expect(treeListing(root, null, { trackIgnored: true }).ignored).toEqual(["app.log"]);
+    expect(treeListing(root, null, { trackIgnored: false }).ignored).toEqual([]);
   });
 
   test("name search honours the gitignore and hidden-file filters, while .git stays hidden", () => {

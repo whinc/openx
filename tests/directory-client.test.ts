@@ -5,6 +5,7 @@ import {
   isFolderLinkClick,
   joinRel,
   movePathProblem,
+  parentTreeDir,
   partitionChildLoad,
   relativeToPage,
   remapEditableForDuplicate,
@@ -21,6 +22,9 @@ describe("directory client helpers", () => {
     expect(relativeToPage("other/a.txt", "sub")).toBeNull();
     expect(joinRel("sub", "deep/file.txt")).toBe("sub/deep/file.txt");
     expect(stripTrailingSlash("dir/")).toBe("dir");
+    expect(parentTreeDir("app.log")).toBe("");
+    expect(parentTreeDir("a/b/")).toBe("a/");
+    expect(parentTreeDir("a/b/c.txt")).toBe("a/b/");
   });
 
   test("a folder's name links to its own directory URL under the entry root, keeping the filter", () => {

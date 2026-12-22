@@ -14,6 +14,8 @@ export interface TreeListOptions {
   gitignore?: boolean;
   /** Hide dotfiles and dotfolders in addition to the fixed VCS/OS metadata exclusions. */
   hideHidden?: boolean;
+  /** Collect ignored visible paths for muted rows; callers that only need paths can turn it off. */
+  trackIgnored?: boolean;
   /** The listed directory's path relative to root, when the caller already knows it. */
   base?: string;
   /** Follow single-folder chains so the tree can compact them into one row; off for plain listings. */
@@ -109,7 +111,7 @@ function visibleChildren(
   dir: string,
   prefix: string,
   base: string,
-  rules: GitIgnore,
+  rules: GitIgnore | null,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
   hideIgnored: boolean,
@@ -118,7 +120,7 @@ function visibleChildren(
   const children: VisibleEntry[] = [];
   for (const entry of readLevel(dir)) {
     const rel = prefix + entry.name + (entry.dir ? "/" : "");
-    const ignored = rules.ignores(base + entry.name, entry.dir);
+    const ignored = rules !== null && rules.ignores(base + entry.name, entry.dir);
     if (keep?.(rel) !== true) {
       if (ALWAYS_HIDDEN.has(entry.name)) continue;
       if ((hideHidden && entry.name.startsWith(".")) || (hideIgnored && ignored)) {
@@ -140,7 +142,7 @@ function singleDirectoryChild(
   dir: string,
   prefix: string,
   base: string,
-  rules: GitIgnore,
+  rules: GitIgnore | null,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
   hideIgnored: boolean,
@@ -154,7 +156,7 @@ function singleDirectoryChild(
     for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
       const childDir = entryIsDirectory(dir, entry);
       const rel = prefix + entry.name + (childDir ? "/" : "");
-      const ignored = rules.ignores(base + entry.name, childDir);
+      const ignored = rules !== null && rules.ignores(base + entry.name, childDir);
       if (keep?.(rel) !== true) {
         if (entryHidden(entry.name, hideHidden)) continue;
         if (hideIgnored && ignored) continue;
@@ -189,10 +191,10 @@ export function childListing(
   const ignored: string[] = [];
   const unloaded = new Set<string>();
   const root = options.root ?? dir;
-  const rules = new GitIgnore(root);
   const hideHidden = options.hideHidden === true;
   const hideIgnored = options.gitignore === true;
-  const base = options.base ?? ignoreBase(root, dir);
+  const rules = hideIgnored || options.trackIgnored !== false ? new GitIgnore(root) : null;
+  const base = rules === null ? "" : (options.base ?? ignoreBase(root, dir));
   let rootReal = root;
   try {
     rootReal = realpathSync(root);
