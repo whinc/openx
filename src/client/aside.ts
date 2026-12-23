@@ -9,6 +9,7 @@ import { DEFAULT_TREE_FILTERS, type TreeViewState } from "../tree-prefs.ts";
 export interface AsideData {
   empty: boolean;
   label: string;
+  rootHref: string;
   paneName: string | null;
   writable?: boolean;
   entryKind?: EntryKind;
@@ -30,6 +31,7 @@ export function mountAside(data: AsideData, paths: string[]): void {
       treeHtml,
       empty: data.empty,
       label: data.label,
+      rootHref: data.rootHref,
       paneName: data.paneName,
       paths,
       writable: data.writable === true,

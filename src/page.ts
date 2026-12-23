@@ -817,7 +817,11 @@ aside.tree[data-drawer] .tree-panel[hidden] { display: none; }
 aside.tree[data-drawer] .file-tree-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px 10px 16px; flex: none; }
 .file-tree-titles { flex: 1; min-width: 0; }
 .file-tree-kicker { margin-bottom: 1px; color: var(--muted); font: 11px/1.4 ${PAGE_MONO}; }
-.file-tree-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.35 ${PAGE_FONT}; }
+.file-tree-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.35 ${PAGE_FONT};
+  color: inherit; text-decoration: none; }
+.file-tree-title:hover,
+.file-tree-title:focus-visible { color: var(--accent); text-decoration: underline; }
+.file-tree-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 3px; }
 aside.tree[data-drawer] .file-tree-close,
 aside.tree[data-drawer] .file-tree-pin { flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }

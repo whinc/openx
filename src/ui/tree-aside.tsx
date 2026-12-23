@@ -24,6 +24,8 @@ export interface TreeAsideProps {
   empty: boolean;
   /** The entry root's folder name, for the drawer header. */
   label: string;
+  /** The entry root's page URL, for the drawer title's link back to it. */
+  rootHref: string;
   /** The open file, for the folded handle's accessible context. */
   paneName: string | null;
   paths: string[];
@@ -75,6 +77,7 @@ export function TreeAside({
   treeHtml,
   empty,
   label,
+  rootHref,
   paneName,
   paths,
   writable = false,
@@ -201,7 +204,14 @@ export function TreeAside({
             <div className="file-tree-head">
               <div className="file-tree-titles">
                 <span className="file-tree-kicker">{t("tree.currentFolder")}</span>
-                <strong className="file-tree-title">{label}</strong>
+                <a
+                  className="file-tree-title"
+                  href={rootHref}
+                  title={t("tree.backToRoot")}
+                  aria-label={`${label} · ${t("tree.backToRoot")}`}
+                >
+                  {label}
+                </a>
               </div>
               <button
                 type="button"

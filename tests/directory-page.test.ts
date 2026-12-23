@@ -153,6 +153,19 @@ describe("browserTree", () => {
     expect(tree.markup).toContain('class="file-tree-close"');
   });
 
+  test("the drawer title links back to the entry root, keeping the filter", () => {
+    put("a/b.txt");
+    const filtered = pageTree({ entryId: ID, root, selected: null, query: "a" });
+    expect(filtered.tree.markup).toContain(
+      `<a class="file-tree-title" href="/${ID}/?q=a" title="Back to the root folder"`,
+    );
+    expect(filtered.tree.script).toContain(`"rootHref":"/${ID}/?q=a"`);
+    const plain = pageTree({ entryId: ID, root, selected: null, query: null });
+    expect(plain.tree.markup).toContain(
+      `<a class="file-tree-title" href="/${ID}/" title="Back to the root folder"`,
+    );
+  });
+
   test("an empty directory still offers the drawer handle and says it is empty", () => {
     const { tree } = pageTree({ entryId: ID, root, selected: null, query: null });
     expect(tree.markup).toContain('class="tree-handle"');

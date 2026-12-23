@@ -99,10 +99,12 @@ export function browserTree({
       );
   const remembered = treeView !== null;
   const initialView = treeView ?? defaultTreeView(entryKind);
+  const rootHref = `/${entryId}/${query === null ? "" : `?q=${encodeURIComponent(query)}`}`;
   const asideProps = {
     treeHtml,
     empty,
     label,
+    rootHref,
     paneName,
     paths: listing.paths,
     writable,
@@ -132,6 +134,7 @@ export function browserTree({
     aside: {
       empty: asideProps.empty,
       label: asideProps.label,
+      rootHref: asideProps.rootHref,
       paneName: asideProps.paneName,
       entryKind,
       gitignore,
