@@ -25,6 +25,7 @@ export const en = {
   "tree.unpin": "Unpin tree",
   "tree.currentFolder": "Folder",
   "tree.backToRoot": "Back to the root folder",
+  "tree.backToEntryFile": "Back to the initial file",
   "tree.drawerNote": "/ filter · Esc close",
   "tree.filesIn": "Files in {{name}}",
   "tree.noMatch": "No files match.",

@@ -25,6 +25,7 @@ export const zhCN: Messages = {
   "tree.unpin": "取消钉住",
   "tree.currentFolder": "当前目录",
   "tree.backToRoot": "回到根目录",
+  "tree.backToEntryFile": "回到初始文件",
   "tree.drawerNote": "/ 筛选 · Esc 关闭",
   "tree.filesIn": "{{name}} 中的文件",
   "tree.noMatch": "没有匹配的文件。",

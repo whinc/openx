@@ -162,6 +162,7 @@ export function TreeAside({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open]);
 
+  const rootLabel = t(entryKind === "dir" ? "tree.backToRoot" : "tree.backToEntryFile");
   const changeOpen = (next: boolean) => {
     updateView((current) => ({ ...current, open: next }));
     if (next) {
@@ -207,8 +208,8 @@ export function TreeAside({
                 <a
                   className="file-tree-title"
                   href={rootHref}
-                  title={t("tree.backToRoot")}
-                  aria-label={`${label} · ${t("tree.backToRoot")}`}
+                  title={rootLabel}
+                  aria-label={`${label} · ${rootLabel}`}
                 >
                   {label}
                 </a>

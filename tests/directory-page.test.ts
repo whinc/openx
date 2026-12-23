@@ -155,14 +155,18 @@ describe("browserTree", () => {
 
   test("the drawer title links back to the entry root, keeping the filter", () => {
     put("a/b.txt");
-    const filtered = pageTree({ entryId: ID, root, selected: null, query: "a" });
+    const filtered = pageTree({ entryId: ID, root, selected: null, query: "a", entryKind: "dir" });
     expect(filtered.tree.markup).toContain(
       `<a class="file-tree-title" href="/${ID}/?q=a" title="Back to the root folder"`,
     );
     expect(filtered.tree.script).toContain(`"rootHref":"/${ID}/?q=a"`);
-    const plain = pageTree({ entryId: ID, root, selected: null, query: null });
-    expect(plain.tree.markup).toContain(
+    const dirRoot = pageTree({ entryId: ID, root, selected: null, query: null, entryKind: "dir" });
+    expect(dirRoot.tree.markup).toContain(
       `<a class="file-tree-title" href="/${ID}/" title="Back to the root folder"`,
+    );
+    const fileRoot = pageTree({ entryId: ID, root, selected: "a/b.txt", query: null });
+    expect(fileRoot.tree.markup).toContain(
+      `<a class="file-tree-title" href="/${ID}/" title="Back to the initial file"`,
     );
   });
 
