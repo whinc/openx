@@ -79,7 +79,7 @@ curl -fsSL https://github.com/whinc/openx/releases/latest/download/install.sh | 
 
 ```sh
 openx report.md            # 渲染并在浏览器里打开，同时打印 URL
-openx docs/ chart.png      # 每个路径一条 URL，按参数顺序，浏览器只打开第一个
+openx docs/ chart.png      # 每个路径一条 URL，按参数顺序逐个在浏览器打开
 openx --lan report.md      # 打印局域网地址，手机扫过去的链接就能看
 openx --no-open report.md  # 只打印 URL，不打开浏览器
 openx --idle 0 report.md   # 会话不自动释放，适合长时间阅读

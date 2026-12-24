@@ -87,7 +87,7 @@ To upgrade a Homebrew install, run `brew upgrade openx`; for the other channels,
 
 ```sh
 openx report.md            # render it, open the browser, print the URL
-openx docs/ chart.png      # one URL per path, in argument order; only the first opens
+openx docs/ chart.png      # one URL per path, in argument order; each one opens
 openx --lan report.md      # print the LAN address a phone can open
 openx --no-open report.md  # print the URL only
 openx --idle 0 report.md   # keep sessions from releasing for a long read

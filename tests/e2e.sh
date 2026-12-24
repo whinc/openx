@@ -1603,7 +1603,7 @@ if want core; then
 # --- browser handoff ------------------------------------------------------
 cat >"$tmp/bin/open" <<'SH'
 #!/bin/sh
-printf '%s' "$1" >"$OPENX_TEST_OPENED"
+printf '%s\n' "$1" >>"$OPENX_TEST_OPENED"
 SH
 chmod 755 "$tmp/bin/open"
 # Stub the other platform's opener too: open on macOS, xdg-open elsewhere.
@@ -1616,6 +1616,19 @@ rc=$?
 sleep 0.5
 opened=$(cat "$tmp/opened" 2>/dev/null)
 [ "$opened" = "$url" ] && pass "the opener receives the printed URL" || bad "the opener receives the printed URL" "got=$opened want=$url tmp=$tmp"
+
+# Several paths: every printed URL is opened, in argument order.
+mkdir -p "$tmp/work/handoff"
+printf 'a\n' >"$tmp/work/handoff/a.md"
+printf 'b\n' >"$tmp/work/handoff/b.txt"
+rm -f "$tmp/opened"
+out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$tmp/rt" \
+  "$cli_bin" --port "$port" handoff/a.md handoff/b.txt 2>"$tmp/handoff.err")
+rc=$?
+sleep 0.5
+[ "$rc" -eq 0 ] && pass "multiple paths hand off cleanly" || bad "multiple paths hand off cleanly" "rc=$rc $(cat "$tmp/handoff.err")"
+[ "$(cat "$tmp/opened" 2>/dev/null)" = "$out" ] && pass "the opener receives every printed URL in argument order" \
+  || bad "the opener receives every printed URL in argument order" "opened=$(cat "$tmp/opened" 2>/dev/null) out=$out"
 
 # A URL argument goes straight to the browser: printed as given, opened as is,
 # and no daemon or runtime directory is started for it.
