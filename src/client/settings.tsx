@@ -13,15 +13,7 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { t } from "../i18n.ts";
-import {
-  readGitignore,
-  readHidden,
-  TREE_GITIGNORE_EVENT,
-  TREE_HIDDEN_EVENT,
-  TREE_SETTINGS_EVENT,
-  writeGitignore,
-  writeHidden,
-} from "../tree-prefs.ts";
+import { readFilters, setFilter, TREE_SETTINGS_EVENT } from "../tree-prefs.ts";
 
 const settings = createDialogController();
 let opener: HTMLElement | null = null;
@@ -41,8 +33,9 @@ export function SettingsDialog({
   const [hideHidden, setHideHidden] = useState(initialHideHidden);
 
   useEffect(() => {
-    setGitignore(readGitignore(initialGitignore));
-    setHideHidden(readHidden(initialHideHidden));
+    const stored = readFilters({ gitignore: initialGitignore, hideHidden: initialHideHidden });
+    setGitignore(stored.gitignore);
+    setHideHidden(stored.hideHidden);
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       const button = target?.closest<HTMLElement>(".tree-settings-button, .pane-settings-link");
@@ -66,14 +59,12 @@ export function SettingsDialog({
 
   const changeGitignore = (next: boolean): void => {
     setGitignore(next);
-    writeGitignore(next);
-    window.dispatchEvent(new CustomEvent(TREE_GITIGNORE_EVENT, { detail: next }));
+    setFilter("gitignore", next);
   };
 
   const changeHidden = (next: boolean): void => {
     setHideHidden(next);
-    writeHidden(next);
-    window.dispatchEvent(new CustomEvent(TREE_HIDDEN_EVENT, { detail: next }));
+    setFilter("hideHidden", next);
   };
 
   return (

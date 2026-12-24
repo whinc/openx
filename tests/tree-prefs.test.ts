@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   defaultTreeView,
+  filterQuery,
+  filterReadScript,
+  filtersFromQuery,
   parseTreeView,
+  readFilters,
   readGitignore,
   readHidden,
   serializeTreeView,
+  setFilter,
   TREE_GITIGNORE_KEY,
   TREE_HIDDEN_KEY,
   treeFiltersFromCookie,
@@ -80,6 +85,42 @@ describe("the tree gitignore preference", () => {
         hideHidden: true,
       }),
     ).toEqual({ gitignore: false, hideHidden: true });
+  });
+});
+
+describe("the unified filter preferences", () => {
+  test("readFilters falls back per key and setFilter persists the same encoding", () => {
+    const store = new Map<string, string>([[TREE_GITIGNORE_KEY, "true"]]);
+    stubStorage(store);
+    expect(readFilters({ gitignore: false, hideHidden: true })).toEqual({
+      gitignore: true,
+      hideHidden: true,
+    });
+    setFilter("hideHidden", false);
+    expect(store.get(TREE_HIDDEN_KEY)).toBe("false");
+    expect(readFilters({ gitignore: false, hideHidden: true }).hideHidden).toBe(false);
+  });
+
+  test("the /__tree query codec round-trips both filters", () => {
+    const params = new URLSearchParams("gitignore=1&hidden=0");
+    expect(filtersFromQuery(params, { gitignore: false, hideHidden: true })).toEqual({
+      gitignore: true,
+      hideHidden: false,
+    });
+    expect(
+      filtersFromQuery(new URLSearchParams("gitignore=bogus"), {
+        gitignore: false,
+        hideHidden: true,
+      }),
+    ).toEqual({ gitignore: false, hideHidden: true });
+    expect(filterQuery({ gitignore: true, hideHidden: false })).toBe("gitignore=1&hidden=0");
+  });
+
+  test("the inline reader script carries the same storage key and true/false encoding", () => {
+    const script = filterReadScript();
+    expect(script).toContain(JSON.stringify(TREE_GITIGNORE_KEY));
+    expect(script).toContain('raw === "true"');
+    expect(script).not.toContain("const ");
   });
 });
 

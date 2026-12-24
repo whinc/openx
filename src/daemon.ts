@@ -57,7 +57,8 @@ import {
 import { childListing, findListing, readmePath } from "./tree.ts";
 import {
   defaultTreeView,
-  treeFiltersFromCookie,
+  filtersFromCookie,
+  filtersFromQuery,
   treeViewFromCookie,
   type TreeFilterPrefs,
   type TreeViewState,
@@ -689,7 +690,7 @@ function requestTreeView(req: Request): TreeViewState | null {
 
 /** The filter choices in force for a page request: the browser's cookies over config defaults. */
 function requestFilters(req: Request, state: State): TreeFilterPrefs {
-  return treeFiltersFromCookie(req.headers.get("cookie"), {
+  return filtersFromCookie(req.headers.get("cookie"), {
     gitignore: state.gitignore,
     hideHidden: state.hideHidden,
   });
@@ -1097,10 +1098,10 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   const query = params.get("q");
   // The browser's saved setting travels with each request; without it the
   // daemon answers with the config default it rendered the page from.
-  const gitignoreParam = params.get("gitignore");
-  const gitignore = gitignoreParam === "1" ? true : gitignoreParam === "0" ? false : state.gitignore;
-  const hiddenParam = params.get("hidden");
-  const hideHidden = hiddenParam === "1" ? true : hiddenParam === "0" ? false : state.hideHidden;
+  const { gitignore, hideHidden } = filtersFromQuery(params, {
+    gitignore: state.gitignore,
+    hideHidden: state.hideHidden,
+  });
   if (query !== null) {
     const found = findListing(dir, query, { root: entry.root, gitignore, hideHidden });
     return json({

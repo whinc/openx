@@ -1,5 +1,5 @@
 import { t } from "./i18n.ts";
-import { TREE_GITIGNORE_EVENT, TREE_GITIGNORE_KEY, TREE_SETTINGS_EVENT } from "./tree-prefs.ts";
+import { filterReadScript, TREE_GITIGNORE_EVENT, TREE_SETTINGS_EVENT } from "./tree-prefs.ts";
 export interface StreamScriptInput {
   /** The entry the page belongs to. */
   id: string;
@@ -77,7 +77,7 @@ export function streamScript({ id, path, index, writable = false }: StreamScript
     __T_IGNORED_FILE__: JSON.stringify(t("tree.ignoredNoticeFile")),
     __T_IGNORED_DIR__: JSON.stringify(t("tree.ignoredNoticeDir")),
     __T_SETTINGS__: JSON.stringify(t("settings.entry")),
-    __PREF_KEY__: JSON.stringify(TREE_GITIGNORE_KEY),
+    __READ_PREF__: filterReadScript(),
     __PREF_EVENT__: JSON.stringify(TREE_GITIGNORE_EVENT),
     __SETTINGS_EVENT__: JSON.stringify(TREE_SETTINGS_EVENT),
   });
@@ -99,14 +99,7 @@ const CLIENT_CODE = String.raw`(function () {
     return node;
   }
 
-  function readPref() {
-    try {
-      var raw = localStorage.getItem(__PREF_KEY__);
-      if (raw === "true") return true;
-      if (raw === "false") return false;
-    } catch (error) {}
-    return !!(treeData && treeData.gitignore);
-  }
+  __READ_PREF__
 
   function render() {
     if (changeShown) {

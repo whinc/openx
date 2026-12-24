@@ -41,6 +41,48 @@ function writeBool(key: string, value: boolean): void {
   }
 }
 
+/** Both filter choices read once from localStorage, each falling back on its own. */
+export function readFilters(fallback: TreeFilterPrefs): TreeFilterPrefs {
+  return {
+    gitignore: readBool(TREE_GITIGNORE_KEY, fallback.gitignore),
+    hideHidden: readBool(TREE_HIDDEN_KEY, fallback.hideHidden),
+  };
+}
+
+/** Writes one filter choice to localStorage/cookie and notifies listeners. */
+export function setFilter(key: keyof TreeFilterPrefs, value: boolean): void {
+  writeBool(key === "gitignore" ? TREE_GITIGNORE_KEY : TREE_HIDDEN_KEY, value);
+  try {
+    const name = key === "gitignore" ? TREE_GITIGNORE_EVENT : TREE_HIDDEN_EVENT;
+    window.dispatchEvent(new CustomEvent(name, { detail: value }));
+  } catch {
+    // no window in tests/server; the stored value still stands
+  }
+}
+
+/** Subscribes to filter changes; an event without a boolean detail re-reads storage. */
+export function onFiltersChange(
+  fallback: TreeFilterPrefs,
+  handler: (key: keyof TreeFilterPrefs, value: boolean) => void,
+): () => void {
+  const bindings: [string, keyof TreeFilterPrefs][] = [
+    [TREE_GITIGNORE_EVENT, "gitignore"],
+    [TREE_HIDDEN_EVENT, "hideHidden"],
+  ];
+  const offs = bindings.map(([event, key]) => {
+    const listener = (raw: Event): void => {
+      const detail = (raw as CustomEvent<unknown>).detail;
+      const value = typeof detail === "boolean" ? detail : readFilters(fallback)[key];
+      handler(key, value);
+    };
+    window.addEventListener(event, listener);
+    return () => window.removeEventListener(event, listener);
+  });
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
 export function readGitignore(initial: boolean): boolean {
   return readBool(TREE_GITIGNORE_KEY, initial);
 }
@@ -68,7 +110,7 @@ function cookieValue(header: string | null | undefined, name: string): string | 
 }
 
 /** The filter choices the browser mirrored into cookies, else the config defaults. */
-export function treeFiltersFromCookie(
+export function filtersFromCookie(
   header: string | null | undefined,
   fallback: TreeFilterPrefs,
 ): TreeFilterPrefs {
@@ -80,6 +122,37 @@ export function treeFiltersFromCookie(
     gitignore: parse(TREE_GITIGNORE_KEY, fallback.gitignore),
     hideHidden: parse(TREE_HIDDEN_KEY, fallback.hideHidden),
   };
+}
+
+export const treeFiltersFromCookie = filtersFromCookie;
+
+/** The filter choices the /__tree query carried, else the daemon's config defaults. */
+export function filtersFromQuery(params: URLSearchParams, fallback: TreeFilterPrefs): TreeFilterPrefs {
+  const parse = (name: string, value: boolean): boolean => {
+    const raw = params.get(name);
+    return raw === "1" ? true : raw === "0" ? false : value;
+  };
+  return {
+    gitignore: parse("gitignore", fallback.gitignore),
+    hideHidden: parse("hidden", fallback.hideHidden),
+  };
+}
+
+/** The /__tree query encoding of both filters, without the leading "?". */
+export function filterQuery(filters: TreeFilterPrefs): string {
+  return `gitignore=${filters.gitignore ? "1" : "0"}&hidden=${filters.hideHidden ? "1" : "0"}`;
+}
+
+/** The es5 reader the inline page script uses, generated from the same key/encoding. */
+export function filterReadScript(): string {
+  return `function readPref() {
+    try {
+      var raw = localStorage.getItem(${JSON.stringify(TREE_GITIGNORE_KEY)});
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+    } catch (error) {}
+    return !!(treeData && treeData.gitignore);
+  }`;
 }
 
 // The tree drawer's open/pinned choice lives in a cookie, not sessionStorage:

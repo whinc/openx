@@ -12,14 +12,7 @@ import {
 } from "@pierre/trees";
 import { setLanguage, t, type Language } from "../i18n.ts";
 import { treeSurface, writeTreeCSS } from "../tree-options.ts";
-import {
-  readGitignore,
-  readHidden,
-  TREE_GITIGNORE_EVENT,
-  TREE_HIDDEN_EVENT,
-  writeGitignore,
-  writeHidden,
-} from "../tree-prefs.ts";
+import { filterQuery, onFiltersChange, readFilters, setFilter } from "../tree-prefs.ts";
 import {
   encodePath,
   entryDirHref,
@@ -140,8 +133,9 @@ function boot(data: TreeData): void {
   const treeHost = document.querySelector<HTMLElement>(".tree-host");
   const storageKey = `${EXPANDED_KEY}:${data.entry}:${data.dir}`;
   // The saved browser choice wins; the server cookie/config rendered the first paint.
-  let hideIgnored = readGitignore(data.gitignore);
-  let hideHidden = readHidden(data.hideHidden);
+  const storedFilters = readFilters({ gitignore: data.gitignore, hideHidden: data.hideHidden });
+  let hideIgnored = storedFilters.gitignore;
+  let hideHidden = storedFilters.hideHidden;
   const hiddenByDirectory = new Map<string, number>(Object.entries(data.hiddenByDirectory ?? {}));
   // Status lines live outside the React island: created here so hydration and
   // later shelf re-renders never overwrite them.
@@ -180,7 +174,7 @@ function boot(data: TreeData): void {
       [...dirs].map(async (directory) => {
         try {
           const response = await fetch(
-            `/__tree/${data.entry}/${trail}${directory === "" ? "" : encodePath(directory)}?gitignore=0&hidden=0`,
+            `/__tree/${data.entry}/${trail}${directory === "" ? "" : encodePath(directory)}?${filterQuery({ gitignore: false, hideHidden: false })}`,
           );
           if (!response.ok) return;
           const page = (await response.json()) as ChildPage;
@@ -320,7 +314,7 @@ function boot(data: TreeData): void {
     findTimer = setTimeout(() => {
       const trail = data.dir === "" ? "" : data.dir + "/";
       void fetch(
-        `/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}&gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`,
+        `/__tree/${data.entry}/${trail}?q=${encodeURIComponent(query)}&${filterQuery({ gitignore: hideIgnored, hideHidden })}`,
       )
         .then((response) =>
           response.ok ? (response.json() as Promise<{ paths: string[]; ignored?: string[] }>) : { paths: [] },
@@ -1907,7 +1901,7 @@ function boot(data: TreeData): void {
   const fetchTreeChildren = async (
     dir: string,
   ): Promise<{ paths: string[]; unloaded: string[]; editable: string[]; hidden: number; ignored: string[] }> => {
-    const url = `/__tree/${data.entry}/${dir === "" ? "" : encodePath(dir)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`;
+    const url = `/__tree/${data.entry}/${dir === "" ? "" : encodePath(dir)}?${filterQuery({ gitignore: hideIgnored, hideHidden })}`;
     const response = await fetch(url);
     if (!response.ok) throw new Error(`listing failed with ${response.status}`);
     const page = (await response.json()) as ChildPage;
@@ -2009,19 +2003,14 @@ function boot(data: TreeData): void {
     if (data.selected !== null) return;
     await refreshPaneFromUrl(window.location.href);
   }
-  window.addEventListener(TREE_GITIGNORE_EVENT, (event) => {
-    const next = (event as CustomEvent<boolean>).detail;
-    const value = typeof next === "boolean" ? next : readGitignore(data.gitignore);
-    if (value === hideIgnored) return;
-    hideIgnored = value;
-    void refreshTreeForFilters();
-    void refreshPaneForFilters();
-  });
-  window.addEventListener(TREE_HIDDEN_EVENT, (event) => {
-    const next = (event as CustomEvent<boolean>).detail;
-    const value = typeof next === "boolean" ? next : readHidden(data.hideHidden);
-    if (value === hideHidden) return;
-    hideHidden = value;
+  onFiltersChange({ gitignore: data.gitignore, hideHidden: data.hideHidden }, (key, value) => {
+    if (key === "gitignore") {
+      if (value === hideIgnored) return;
+      hideIgnored = value;
+    } else {
+      if (value === hideHidden) return;
+      hideHidden = value;
+    }
     void refreshTreeForFilters();
     void refreshPaneForFilters();
   });
@@ -2029,7 +2018,7 @@ function boot(data: TreeData): void {
     const trail = data.dir === "" ? "" : data.dir + "/";
     try {
       const response = await fetch(
-        `/__tree/${data.entry}/${trail}${encodePath(directory)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`,
+        `/__tree/${data.entry}/${trail}${encodePath(directory)}?${filterQuery({ gitignore: hideIgnored, hideHidden })}`,
         { signal },
       );
       if (!response.ok) throw new Error(`listing failed with ${response.status}`);
@@ -2113,8 +2102,8 @@ function boot(data: TreeData): void {
     if (document.activeElement === host) host.blur();
   }
   if (hideIgnored !== data.gitignore || hideHidden !== data.hideHidden) {
-    if (hideIgnored !== data.gitignore) writeGitignore(hideIgnored);
-    if (hideHidden !== data.hideHidden) writeHidden(hideHidden);
+    if (hideIgnored !== data.gitignore) setFilter("gitignore", hideIgnored);
+    if (hideHidden !== data.hideHidden) setFilter("hideHidden", hideHidden);
     void refreshTreeForFilters();
     void refreshPaneForFilters();
   }
