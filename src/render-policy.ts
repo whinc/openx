@@ -3,7 +3,7 @@
 // Keeping it pure is what lets the same decision feed HEAD, GET and the tests.
 
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
-export type Renderer = "code" | "csv" | "svg" | "notebook" | "download";
+export type Renderer = "markdown" | "code" | "csv" | "svg" | "notebook" | "download";
 
 /** The page wrapper a browser-native file gets; viewers only render it. */
 export type NativeKind = "image" | "video" | "audio" | "frame";
@@ -15,8 +15,9 @@ export interface Decision {
   inline: boolean;
   type: string;
   /**
-   * The page the daemon builds instead of serving the bytes. Only a navigation
-   * ever carries one; a subresource and `curl` keep the file's own response.
+   * The page the daemon builds instead of serving the bytes. Only a page
+   * request carries one: a navigation, or markdown's HEAD and framed GET; a
+   * subresource and `curl` keep the file's own response.
    */
   renderer?: Renderer;
   /** The browser-native wrapper for a navigation no renderer claims. */
@@ -32,6 +33,12 @@ export interface DecisionInput {
   type: string;
   /** Only a top-level navigation gets the human-facing policy. */
   navigation: boolean;
+  /** A HEAD still answers markdown's generated page headers. */
+  head?: boolean;
+  /** A framed GET (an iframe linking a sibling document) renders markdown bare. */
+  framed?: boolean;
+  /** `?download=1` forces the file's own bytes and an attachment disposition. */
+  download?: boolean;
   /** The path as served, whose extension chooses the renderer and its grammar. */
   path: string;
   /** The first 8 KiB, supplied only when the type is empty or octet-stream. */
@@ -46,7 +53,7 @@ const TEXT_APPLICATION = /^application\/(json|xml|toml|yaml|x-yaml|x-sh|javascri
  * text/plain and Linux text/markdown.
  */
 export function isMarkdownPath(path: string): boolean {
-  return /\.(md|markdown)$/i.test(path);
+  return formatOf(path)?.renderer === "markdown";
 }
 
 const PLAIN = "text/plain; charset=utf-8";
@@ -106,6 +113,7 @@ const FORMATS: readonly FormatRow[] = [
   { renderer: "csv", delimiter: "\t", extensions: ["tsv"] },
   // A notebook is JSON by container but a document by content.
   { renderer: "notebook", extensions: ["ipynb"] },
+  { renderer: "markdown", extensions: ["md", "markdown"] },
 ];
 
 const FORMAT_BY_EXTENSION = new Map<string, FormatRow>();
@@ -218,10 +226,33 @@ function nativeKindOf(bare: string): NativeKind | null {
   return null;
 }
 
-export function decide({ type, navigation, path, sample }: DecisionInput): Decision {
+export function decide({
+  type,
+  navigation,
+  path,
+  sample,
+  head = false,
+  framed = false,
+  download = false,
+}: DecisionInput): Decision {
   // Bun appends ";charset=utf-8" to text types, so compare the bare type and
   // hand the original string back for the header.
   const bare = normalizeType(type);
+  // Markdown is recognised by extension before the type table and the
+  // navigation test: a HEAD or a framed GET still renders the page.
+  if (isMarkdownPath(path)) {
+    if (!download && (navigation || head || framed)) {
+      return { inline: true, type: PLAIN, renderer: "markdown" };
+    }
+    return download
+      ? { inline: false, type: mediaType(type) || OCTET }
+      : { inline: true, type: "text/markdown; charset=utf-8" };
+  }
+  // Off a navigation, or when downloading, the file's own bytes and type go
+  // out unchanged, so a subresource or curl keeps its own response.
+  if (download || !navigation) {
+    return { inline: !download, type: mediaType(type) || OCTET };
+  }
   if (bare === "text/html") {
     return navigation
       ? { inline: true, type, nativeKind: "frame" }

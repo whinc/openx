@@ -83,7 +83,7 @@ import {
   notebookViewStream,
   svgView,
 } from "./viewers.ts";
-import { decide, isMarkdownPath, mediaType, needsSample, normalizeType, type Decision } from "./render-policy.ts";
+import { decide, needsSample } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
@@ -904,7 +904,6 @@ function serveFileTarget(
   const theme = state.theme;
   const nonce = crypto.randomUUID();
   const reported = Bun.file(file).type || "";
-  const servedType = mediaType(reported);
   const sessions = sessionsFor(state, entry.id);
   const treeView = requestTreeView(req);
   const view = treeView ?? defaultTreeView(entry.kind);
@@ -913,62 +912,22 @@ function serveFileTarget(
   const url = new URL(req.url);
   const bare = url.searchParams.get(SHELL_PARAM) === SHELL_VALUE;
 
-  // Markdown is recognised before the navigation test so a HEAD still answers
-  // the generated page. A framed GET (an HTML preview iframe linking a sibling
-  // .md) renders the bare content page instead of nesting a second shell, while
-  // any other off-navigation GET (curl, fetch) keeps the file's own bytes.
-  const markdown = isMarkdownPath(file) && !wantsDownload;
-  const framedMarkdown = markdown && !navigation && req.headers.get("sec-fetch-dest") === "iframe";
-  const bareMarkdown = markdown && (bare || framedMarkdown);
-  if (markdown && (navigation || isHead(req) || framedMarkdown)) {
-    const chrome = bareMarkdown
-      ? null
-      : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
-    const stream = streamScript({
-      id: entry.id,
-      path: encodePath(rel),
-      index: false,
-      writable,
-    });
-    const script = [copyScript(), markdownBoot() + "\n" + stream].join("\n");
-    const transform = options.linkBase
-      ? (html: string) => prefixRelativeUrls(html, options.linkBase!)
-      : undefined;
-    const body = (async function* () {
-      const title = await markdownTitle(file, name);
-      const parts = generatedPageParts({
-        title,
-        nonce,
-        script,
-        assets: ["directory.js", "pele.js"],
-        bodyClass: bareMarkdown ? "" : pageClass,
-        theme,
-        tree: chrome?.tree,
-        bar: chrome?.bar,
-        sessions: bareMarkdown ? undefined : sessions,
-      });
-      yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
-      yield* markdownChunks(file, transform);
-      yield "</section>" + parts.tail;
-    })();
-    return serveGenerated(req, headers, { nonce, images: true, name: options.dispositionName }, body);
-  }
+  const decision = decide({
+    type: reported,
+    navigation,
+    path: file,
+    head: isHead(req),
+    framed: req.headers.get("sec-fetch-dest") === "iframe",
+    download: wantsDownload,
+    sample: navigation && !wantsDownload && needsSample(reported) ? readSample(file) : undefined,
+  });
+  // A framed markdown GET renders the bare content page instead of nesting a
+  // second shell, the same as `?shell=0`.
+  const barePage =
+    bare || (decision.renderer === "markdown" && !navigation && req.headers.get("sec-fetch-dest") === "iframe");
 
-  const decision: Decision =
-    navigation && !wantsDownload
-      ? decide({
-          type: reported,
-          navigation: true,
-          path: file,
-          sample: needsSample(reported) ? readSample(file) : undefined,
-        })
-      : {
-          inline: !wantsDownload,
-          type: markdown ? "text/markdown; charset=utf-8" : servedType || "application/octet-stream",
-        };
-
-  if (navigation && !wantsDownload) {
-    const chrome = bare
+  if (decision.renderer !== undefined || (decision.nativeKind !== undefined && !bare)) {
+    const chrome = barePage
       ? null
       : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
     const stream = streamScript({
@@ -988,11 +947,11 @@ function serveFileTarget(
         nonce,
         script: pageScript,
         assets: ["directory.js"],
-        bodyClass: pageOptions.bodyClass ?? (bare ? "" : pageClass),
+        bodyClass: pageOptions.bodyClass ?? (barePage ? "" : pageClass),
         theme,
         tree: chrome?.tree,
         bar: chrome?.bar,
-        sessions: bare ? undefined : sessions,
+        sessions: barePage ? undefined : sessions,
       });
       return serveGenerated(req, headers, { nonce, name: options.dispositionName, frame: pageOptions.frame }, html);
     };
@@ -1002,11 +961,11 @@ function serveFileTarget(
         nonce,
         script: pageScript,
         assets: ["directory.js", ...assets],
-        bodyClass: bare ? "" : pageClass,
+        bodyClass: barePage ? "" : pageClass,
         theme,
         tree: chrome?.tree,
         bar: chrome?.bar,
-        sessions: bare ? undefined : sessions,
+        sessions: barePage ? undefined : sessions,
       });
       const body = (async function* () {
         yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
@@ -1016,6 +975,30 @@ function serveFileTarget(
       return serveGenerated(req, headers, { nonce, name: options.dispositionName }, body);
     };
     switch (decision.renderer) {
+      case "markdown": {
+        const script = [copyScript(), markdownBoot() + "\n" + stream].join("\n");
+        const transform = options.linkBase
+          ? (html: string) => prefixRelativeUrls(html, options.linkBase!)
+          : undefined;
+        const body = (async function* () {
+          const title = await markdownTitle(file, name);
+          const parts = generatedPageParts({
+            title,
+            nonce,
+            script,
+            assets: ["directory.js", "pele.js"],
+            bodyClass: barePage ? "" : pageClass,
+            theme,
+            tree: chrome?.tree,
+            bar: chrome?.bar,
+            sessions: barePage ? undefined : sessions,
+          });
+          yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
+          yield* markdownChunks(file, transform);
+          yield "</section>" + parts.tail;
+        })();
+        return serveGenerated(req, headers, { nonce, images: true, name: options.dispositionName }, body);
+      }
       case "code":
         return renderStream(codeViewStream(file, name), []);
       case "csv":

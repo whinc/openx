@@ -173,6 +173,54 @@ describe("decide", () => {
     });
   });
 
+  test("markdown becomes the markdown page on a navigation, HEAD or framed GET", () => {
+    for (const input of [
+      { navigation: true },
+      { navigation: false, head: true },
+      { navigation: false, framed: true },
+    ]) {
+      expect(decide({ type: "text/plain", path: "README.MD", ...input })).toEqual({
+        inline: true,
+        type: "text/plain; charset=utf-8",
+        renderer: "markdown",
+      });
+    }
+  });
+
+  test("markdown off a page request keeps its bytes and markdown type", () => {
+    expect(decide({ type: "text/plain", navigation: false, path: "README.md" })).toEqual({
+      inline: true,
+      type: "text/markdown; charset=utf-8",
+    });
+    expect(decide({ type: "text/plain", navigation: true, path: "README.md", download: true })).toEqual({
+      inline: false,
+      type: "text/plain",
+    });
+  });
+
+  test("off a navigation the file keeps its reported bytes and type", () => {
+    expect(decide({ type: "text/javascript", navigation: false, path: "a.ts" })).toEqual({
+      inline: true,
+      type: "text/javascript",
+    });
+    expect(decide({ type: "text/csv", navigation: false, path: "a.csv" })).toEqual({
+      inline: true,
+      type: "text/csv",
+    });
+    expect(decide({ type: "application/zip", navigation: false, path: "a.zip" })).toEqual({
+      inline: true,
+      type: "application/zip",
+    });
+    expect(decide({ type: "application/zip", navigation: false, path: "a.zip", download: true })).toEqual({
+      inline: false,
+      type: "application/zip",
+    });
+    expect(decide({ type: "", navigation: false, path: "blob" })).toEqual({
+      inline: true,
+      type: "application/octet-stream",
+    });
+  });
+
   test("a non-navigation never selects a renderer", () => {
     const sample = new TextEncoder().encode("const x = 1;\n");
     for (const type of ["text/plain", "application/json", "application/octet-stream", "application/zip"]) {
@@ -206,6 +254,12 @@ describe("rendererFor", () => {
   test("a notebook extension selects the notebook viewer", () => {
     for (const path of ["analysis.ipynb", "/x/y/REPORT.IPYNB", "C:\\work\\nb.ipynb"]) {
       expect(rendererFor(path)).toBe("notebook");
+    }
+  });
+
+  test("a markdown extension selects the markdown page", () => {
+    for (const path of ["a.md", "README.MD", "notes.Markdown", "/x/y/c.markdown"]) {
+      expect(rendererFor(path)).toBe("markdown");
     }
   });
 
