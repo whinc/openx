@@ -120,8 +120,8 @@ horizontal rules are a 4px `--line` bar with 24px vertical margins.
 
 - 4px spacing rhythm; 6px radius for controls, fields, code, tables and cards;
   12px radius for dialogs and menus.
-- Page gutter: `clamp(16px, 3vw, 28px)`; prose column 38rem, wider blocks up to
-  56rem, single hard left edge; 900px breakpoint folds the tree into a shelf;
+- Page gutter: 24px (16px below 900px); prose and wide blocks share one 64rem
+  column, single hard left edge; 900px breakpoint folds the tree into a shelf;
   390px viewports must not overflow horizontally.
 - Light and dark share every token slot; switching `data-theme` or following
   `prefers-color-scheme` changes values only, never layout.

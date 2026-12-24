@@ -286,7 +286,7 @@ const PAGE_CSS = `
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.5 ${PAGE_FONT}; }
-main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+main { max-width: 1072px; margin: 0 auto; padding: 32px 24px 64px; }
 /* GitHub Markdown headings: semibold, 24px block rhythm, a rule under the top two levels */
 h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; margin: 24px 0 16px; }
 h1 { font-size: 2em; }
@@ -355,7 +355,7 @@ button.released-restore:focus-visible { outline: 2px solid var(--focus); outline
 /* unified browser page: one tree drawer, one content column */
 body.browser { min-height: 100dvh; --bar-h: 48px; }
 body.browser main { padding: calc(var(--bar-h) + 16px) 24px 64px; }
-body.tree-pinned main { margin-left: max(280px, calc((100vw + 280px - 860px) / 2)); margin-right: auto; }
+body.tree-pinned main { margin-left: max(280px, calc((100vw + 280px - 1072px) / 2)); margin-right: auto; }
 #tree-aside-root, aside.tree [data-slot="collapsible"] { display: contents; }
 aside.tree .tree-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 aside.tree .tree-panel[hidden] { display: none; }
@@ -564,19 +564,17 @@ aside.tree .tree-fallback a { color: var(--text); }
    above the header. The header carries the top space itself. */
 section.pane { min-width: 0; padding: 0; }
 /* One hard left margin: every block in the pane starts at the same x, so the
-   document has a single edge to read down. Blocks that hold layout - code, a
-   table, a picture - run wider than prose, which stops at 38rem (about 78
-   characters) because a line past that is hard to track back to. Only the
-   right edge is ragged, and that is what a column looks like. */
-section.pane > * { max-width: 56rem; margin-inline: 0 auto; }
-section.pane :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, details, hr) {
-  max-width: 38rem; }
+   document has a single edge to read down. Prose and the blocks that hold
+   layout - code, a table, a picture - share one 64rem column, so a table never
+   runs wider than the text above it. Only the right edge is ragged, and that
+   is what a column looks like. */
+section.pane > * { max-width: 64rem; margin-inline: 0 auto; }
 /* the header's own padding already holds the space under it */
 section.pane :is(h1, h2, h3, h4, h5, h6):first-child,
 section.pane > div > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 /* the opening screen sits on the same left edge as the documents it leads to;
    centring it in a wide empty pane pulled the eye off the tree */
-section.pane div.pane-empty { max-width: 56rem; width: 100%; margin: 0; display: flex; flex-direction: column;
+section.pane div.pane-empty { max-width: 64rem; width: 100%; margin: 0; display: flex; flex-direction: column;
   align-items: flex-start; padding-top: 0; }
 /* the directory listing names itself for assistive tech, in the top bar's place */
 section.pane div.pane-empty:not(.pane-deleted) h1 { position: absolute; width: 1px; height: 1px; padding: 0;
@@ -591,7 +589,7 @@ section.pane div.pane-empty p.hint button.pane-settings-link { padding-inline: 0
   text-underline-offset: 2px; }
 /* the opening screen lists this level like ls -l: name, type, size, modified */
 section.pane div.pane-empty .pane-listing { width: 100%; }
-section.pane table.listing { margin: 0; width: 100%; max-width: 56rem;
+section.pane table.listing { margin: 0; width: 100%; max-width: 64rem;
   border-collapse: collapse; font: 14px/1.4 ${PAGE_FONT}; }
 section.pane table.listing th, section.pane table.listing td
   { border: 0; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0;
@@ -623,7 +621,7 @@ section.pane .touch { display: none; }
 .browser-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; height: var(--bar-h, 48px);
   background: var(--bg); border-bottom: 1px solid var(--line); }
 body.tree-pinned .browser-bar { left: 280px; }
-.browser-bar-inner { position: relative; display: flex; align-items: center; gap: 12px; max-width: 860px;
+.browser-bar-inner { position: relative; display: flex; align-items: center; gap: 12px; max-width: 1072px;
   height: 100%; margin: 0 auto; padding: 0 24px; font: 400 12px/1.5 ${PAGE_FONT}; color: var(--muted); }
 /* The filename and its meta live in the View info dialog; the heading stays
    in the document for the page's accessible name without taking a row. */
