@@ -5,7 +5,7 @@
 import { opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { GitIgnore } from "./gitignore.ts";
+import { ignoreBase, keepSetFor, ListingPolicy } from "./listing-policy.ts";
 import { insideRoot as withinRoot, resolveTreePath, visibleEntryRead } from "./path-containment.ts";
 
 export interface TreeListOptions {
@@ -21,26 +21,8 @@ export interface TreeListOptions {
   base?: string;
   /** Follow single-folder chains so the tree can compact them into one row; off for plain listings. */
   compactChains?: boolean;
-}
-
-/** Version-control and OS metadata hidden like a file browser's built-in excludes. */
-const ALWAYS_HIDDEN = new Set([".git", ".svn", ".hg", ".DS_Store", "Thumbs.db"]);
-
-function entryHidden(name: string, hideHidden: boolean): boolean {
-  return ALWAYS_HIDDEN.has(name) || (hideHidden && name.startsWith("."));
-}
-
-function ignoreBase(root: string, dir: string): string {
-  let rel = relative(root, dir);
-  if (rel === ".." || rel.startsWith(".." + sep)) {
-    try {
-      rel = relative(realpathSync(root), realpathSync(dir));
-    } catch {
-      rel = "";
-    }
-  }
-  rel = rel.split(sep).join("/");
-  return rel === "" || rel === "." ? "" : rel + "/";
+  /** An existing policy (with its kept-row rule) the caller wants shared with other checks. */
+  policy?: ListingPolicy;
 }
 
 export interface TreeListing {
@@ -105,24 +87,18 @@ function visibleChildren(
   prefix: string,
   base: string,
   rootReal: string,
-  rules: GitIgnore | null,
-  keep: ((path: string) => boolean) | undefined,
-  hideHidden: boolean,
-  hideIgnored: boolean,
+  policy: ListingPolicy,
   stats?: { hidden: number },
 ): VisibleEntry[] {
   const children: VisibleEntry[] = [];
   for (const entry of readLevel(dir, rootReal)) {
     const rel = prefix + entry.name + (entry.dir ? "/" : "");
-    const ignored = rules !== null && rules.ignores(base + entry.name, entry.dir);
-    if (keep?.(rel) !== true) {
-      if (ALWAYS_HIDDEN.has(entry.name)) continue;
-      if ((hideHidden && entry.name.startsWith(".")) || (hideIgnored && ignored)) {
-        if (stats !== undefined) stats.hidden += 1;
-        continue;
-      }
+    const verdict = policy.verdict({ name: entry.name, rel, base, isDir: entry.dir });
+    if (!verdict.visible) {
+      if (stats !== undefined && verdict.countable) stats.hidden += 1;
+      continue;
     }
-    children.push({ name: entry.name, dir: entry.dir, rel, ignored });
+    children.push({ name: entry.name, dir: entry.dir, rel, ignored: verdict.ignored });
   }
   return children;
 }
@@ -137,10 +113,7 @@ function singleDirectoryChild(
   prefix: string,
   base: string,
   rootReal: string,
-  rules: GitIgnore | null,
-  keep: ((path: string) => boolean) | undefined,
-  hideHidden: boolean,
-  hideIgnored: boolean,
+  policy: ListingPolicy,
 ): { name: string; rel: string; ignored: boolean } | null {
   let handle: ReturnType<typeof opendirSync> | null = null;
   let only: VisibleEntry | null = null;
@@ -153,13 +126,10 @@ function singleDirectoryChild(
       if (visible === null) continue;
       const childDir = visible.dir;
       const rel = prefix + entry.name + (childDir ? "/" : "");
-      const ignored = rules !== null && rules.ignores(base + entry.name, childDir);
-      if (keep?.(rel) !== true) {
-        if (entryHidden(entry.name, hideHidden)) continue;
-        if (hideIgnored && ignored) continue;
-      }
+      const verdict = policy.verdict({ name: entry.name, rel, base, isDir: childDir });
+      if (!verdict.visible) continue;
       if (!childDir || only !== null) return null;
-      only = { name: entry.name, dir: childDir, rel, ignored };
+      only = { name: entry.name, dir: childDir, rel, ignored: verdict.ignored };
     }
   } catch {
     return null;
@@ -188,10 +158,15 @@ export function childListing(
   const ignored: string[] = [];
   const unloaded = new Set<string>();
   const root = options.root ?? dir;
-  const hideHidden = options.hideHidden === true;
-  const hideIgnored = options.gitignore === true;
-  const rules = hideIgnored || options.trackIgnored !== false ? new GitIgnore(root) : null;
-  const base = rules === null ? "" : (options.base ?? ignoreBase(root, dir));
+  const policy =
+    options.policy ??
+    new ListingPolicy({
+      root,
+      filters: { gitignore: options.gitignore === true, hideHidden: options.hideHidden === true },
+      trackIgnored: options.trackIgnored,
+      keep: options.keep,
+    });
+  const base = options.base ?? policy.baseFor(dir);
   let rootReal = root;
   try {
     rootReal = realpathSync(root);
@@ -213,16 +188,7 @@ export function childListing(
       }
       if (!insideRoot(real) || visited.has(real)) return;
       visited.add(real);
-      const next = singleDirectoryChild(
-        abs,
-        rel,
-        levelBase,
-        rootReal,
-        rules,
-        options.keep,
-        hideHidden,
-        hideIgnored,
-      );
+      const next = singleDirectoryChild(abs, rel, levelBase, rootReal, policy);
       if (next === null) return;
       const childAbs = join(abs, next.name);
       let childReal: string;
@@ -244,17 +210,7 @@ export function childListing(
     }
   };
   const stats = { hidden: 0 };
-  for (const child of visibleChildren(
-    dir,
-    prefix,
-    base,
-    rootReal,
-    rules,
-    options.keep,
-    hideHidden,
-    hideIgnored,
-    stats,
-  )) {
+  for (const child of visibleChildren(dir, prefix, base, rootReal, policy, stats)) {
     paths.push(child.rel);
     if (child.ignored) ignored.push(child.rel);
     if (!child.dir) continue;
@@ -286,11 +242,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
   const hiddenByDirectory: Record<string, number> = {};
   const ignored = new Set<string>();
   const root = options.root ?? dir;
-  const keep = new Set<string>();
-  if (selected !== null) {
-    keep.add(selected);
-    for (const rel of ancestors(selected)) keep.add(rel);
-  }
+  const keep = keepSetFor(selected);
   const add = (absolute: string, prefix: string): void => {
     const level = childListing(absolute, prefix, {
       ...options,
@@ -363,9 +315,13 @@ export function findListing(
   } catch {
     // an unreadable root still lets the walk below judge against the given path
   }
-  const rules = new GitIgnore(root);
   const hideHidden = options.hideHidden === true;
   const hideIgnored = options.gitignore === true;
+  const policy = new ListingPolicy({
+    root,
+    filters: { gitignore: hideIgnored, hideHidden },
+    trackIgnored: true,
+  });
   const ignoredBase = ignoreBase(root, dir);
   // Breadth first, so a match beside the reader outranks one buried in
   // node_modules: the shallowest name is the one they can actually open.
@@ -388,12 +344,18 @@ export function findListing(
     for (const entry of readLevel(absolute, rootReal)) {
       if (hits.length >= FIND_LIMIT || visited > FIND_VISIT) break;
       visited++;
-      if (entryHidden(entry.name, hideHidden)) continue;
-      // With filtering on, node_modules is skipped even without a rule because
-      // thousands of packages bury the reader's own file.
-      if (hideIgnored && entry.dir && entry.name === "node_modules") continue;
-      if (hideIgnored && rules.ignores(ignoredBase + prefix + entry.name, entry.dir)) continue;
       const rel = prefix + entry.name + (entry.dir ? "/" : "");
+      const verdict = policy.verdict({
+        name: entry.name,
+        rel,
+        base: ignoredBase + prefix,
+        isDir: entry.dir,
+      });
+      if (!verdict.visible) continue;
+      // With filtering on, node_modules is skipped even without a rule because
+      // thousands of packages bury the reader's own file. findListing always
+      // tracks ignored rows, matching its original behaviour.
+      if (hideIgnored && entry.dir && entry.name === "node_modules") continue;
       if (entry.name.toLowerCase().includes(needle)) hits.push(rel);
       else if (entry.dir) queue.push({ absolute: join(absolute, entry.name), prefix: rel, depth: depth + 1 });
     }
@@ -403,7 +365,7 @@ export function findListing(
   const ignored: string[] = [];
   const seen = new Set<string>();
   const markIgnored = (path: string, isDir: boolean): void => {
-    if (rules.ignores(ignoredBase + path.replace(/\/+$/, ""), isDir)) ignored.push(path);
+    if (policy.ignores(ignoredBase + path.replace(/\/+$/, ""), isDir)) ignored.push(path);
   };
   for (const hit of hits) {
     const parts = hit.split("/").filter(Boolean);

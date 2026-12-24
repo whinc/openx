@@ -27,7 +27,7 @@ import {
   persistedMarker,
   writeAccess,
 } from "./entry-access.ts";
-import { GitIgnore } from "./gitignore.ts";
+import { ListingPolicy } from "./listing-policy.ts";
 import type { Language, Theme } from "./config.ts";
 import { setLanguage, t } from "./i18n.ts";
 import { insideRoot, resolveRequestPath } from "./path-containment.ts";
@@ -2203,7 +2203,8 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
   let closed = false;
 
   const relevant = (rel: string): boolean => only === null || rel === only;
-  const rules = new GitIgnore(options.root);
+  // The watcher always ignores .gitignore-matched paths, regardless of the listing filter.
+  const rules = new ListingPolicy({ root: options.root });
   const isGitignore = (rel: string): boolean => rel === ".gitignore" || rel.endsWith("/.gitignore");
   const skipPredicate = (rel: string, isDir: boolean): boolean => rules.ignores(rel, isDir);
 

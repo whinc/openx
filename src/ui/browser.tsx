@@ -10,7 +10,7 @@ import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { getLanguage, t } from "../i18n.ts";
 import { formatBytes } from "../format.ts";
 import { editabilityForListing, type Editability } from "../fs-ops.ts";
-import { GitIgnore } from "../gitignore.ts";
+import { keepSetFor, ListingPolicy } from "../listing-policy.ts";
 import {
   encodePath,
   entryDirHref,
@@ -71,26 +71,31 @@ export function browserTree({
   treeView = null,
 }: BrowserTreeInput): BrowserTreeShell {
   const target = treeSelected === undefined ? selected : treeSelected;
-  const listing = treeListing(root, target, { gitignore, hideHidden });
+  const keep = keepSetFor(target);
+  const policy = new ListingPolicy({
+    root,
+    filters: { gitignore, hideHidden },
+    keep: (path) => keep.has(path),
+  });
+  const listing = treeListing(root, target, { gitignore, hideHidden, policy });
   const editable = writable ? editabilityForListing(root, root, listing.paths).editable : undefined;
   const label = basename(root) || root;
   const paneName = selected === null ? null : basename(selected);
   const empty = listing.paths.length === 0;
-  const rules = new GitIgnore(root);
   let ignoredTarget = false;
   let ignoredIsDir = false;
   if (directoryTarget !== undefined) {
     const bare = directoryTarget.replace(/\/+$/, "");
-    const dirIgnored = bare !== "" && rules.ignores(bare, true);
-    const readmeIgnored = selected !== null && rules.ignores(selected.replace(/\/+$/, ""), false);
+    const dirIgnored = bare !== "" && policy.ignores(bare, true);
+    const readmeIgnored = selected !== null && policy.ignores(selected.replace(/\/+$/, ""), false);
     ignoredTarget = dirIgnored || readmeIgnored;
     ignoredIsDir = selected === null || dirIgnored;
   } else if (selected !== null) {
-    ignoredTarget = rules.ignores(selected.replace(/\/+$/, ""), false);
+    ignoredTarget = policy.ignores(selected.replace(/\/+$/, ""), false);
   } else if (target !== null && target !== undefined) {
     const bare = target.replace(/\/+$/, "");
     ignoredIsDir = true;
-    ignoredTarget = bare !== "" && rules.ignores(bare, true);
+    ignoredTarget = bare !== "" && policy.ignores(bare, true);
   }
   const options = treeOptions(
     listing.paths,
@@ -436,19 +441,18 @@ export function directoryView({
   hideHidden = DEFAULT_TREE_FILTERS.hideHidden,
 }: DirectoryViewInput): string {
   let paths: string[] = [];
-  let allPaths: string[] = [];
   let ignored = new Set<string>();
+  let hiddenCount = 0;
   try {
     const options = { root, compactChains: false };
     const listed = treeListing(dir, null, { ...options, gitignore, hideHidden });
     paths = listed.paths;
     ignored = new Set(listed.ignored);
-    allPaths = treeListing(dir, null, { ...options, trackIgnored: false }).paths;
+    hiddenCount = listed.hiddenByDirectory[""] ?? 0;
   } catch {
     paths = [];
-    allPaths = [];
+    hiddenCount = 0;
   }
-  const hiddenCount = Math.max(0, allPaths.length - paths.length);
   const [hiddenBefore, hiddenAfter = ""] = t("pane.hiddenEntries", { count: hiddenCount }).split("{{settings}}");
   const entries = rootListing(dir, paths);
   const files = paths.filter((path) => !path.endsWith("/"));
