@@ -5,6 +5,12 @@
 /** A renderer a navigation may be handed to; the daemon routes on this name. */
 export type Renderer = "code" | "csv" | "svg" | "notebook" | "download";
 
+/** The page wrapper a browser-native file gets; viewers only render it. */
+export type NativeKind = "image" | "video" | "audio" | "frame";
+
+/** The table page's separator; every extension that claims csv carries one. */
+export type Delimiter = "," | "\t";
+
 export interface Decision {
   inline: boolean;
   type: string;
@@ -13,6 +19,12 @@ export interface Decision {
    * ever carries one; a subresource and `curl` keep the file's own response.
    */
   renderer?: Renderer;
+  /** The browser-native wrapper for a navigation no renderer claims. */
+  nativeKind?: NativeKind;
+  /** The table page's separator, alongside the csv renderer. */
+  delimiter?: Delimiter;
+  /** The Prism grammar of a code page, when the extension has one. */
+  language?: string;
 }
 
 export interface DecisionInput {
@@ -40,59 +52,68 @@ export function isMarkdownPath(path: string): boolean {
 const PLAIN = "text/plain; charset=utf-8";
 const OCTET = "application/octet-stream";
 
+interface FormatRow {
+  extensions: readonly string[];
+  /** The Prism grammar; having one also makes the extension a code extension. */
+  language?: string;
+  /** The reader-facing name shown beside the file size. */
+  label?: string;
+  /** A dedicated page that claims the extension ahead of the text fallback. */
+  renderer?: Renderer;
+  /** The table page's separator. */
+  delimiter?: Delimiter;
+}
+
 /**
- * Extension → Prism grammar. This is the only place a file type is turned into
- * a language: the text viewer asks this, so the list and the highlighting can
- * never disagree. A format that needs its own page claims its extensions in
- * `rendererFor` below, ahead of the text fallback.
+ * Extension → format. This is the only place a file type is turned into a
+ * grammar, a display name, a delimiter or a renderer: the decision, the text
+ * viewer and the file description all read this table, so they cannot drift.
  */
-const CODE_LANGUAGES: Record<string, string> = {
-  ts: "typescript",
-  tsx: "tsx",
-  mts: "typescript",
-  cts: "typescript",
-  js: "javascript",
-  jsx: "jsx",
-  mjs: "javascript",
-  cjs: "javascript",
-  py: "python",
-  rb: "ruby",
-  go: "go",
-  rs: "rust",
-  java: "java",
-  kt: "kotlin",
-  c: "c",
-  h: "c",
-  cc: "cpp",
-  cpp: "cpp",
-  hpp: "cpp",
-  cs: "csharp",
-  php: "php",
-  json: "json",
-  jsonc: "json",
-  json5: "json5",
-  yaml: "yaml",
-  yml: "yaml",
-  toml: "toml",
-  ini: "ini",
-  conf: "ini",
-  env: "bash",
-  sql: "sql",
-  sh: "bash",
-  bash: "bash",
-  zsh: "bash",
-  fish: "bash",
-  log: "log",
-  diff: "diff",
-  patch: "diff",
-  css: "css",
-  scss: "scss",
-  less: "less",
-  xml: "markup",
-  proto: "protobuf",
-  graphql: "graphql",
-  mk: "makefile",
-};
+const FORMATS: readonly FormatRow[] = [
+  { language: "typescript", label: "TypeScript", extensions: ["ts", "mts", "cts"] },
+  { language: "tsx", label: "TSX", extensions: ["tsx"] },
+  { language: "javascript", label: "JavaScript", extensions: ["js", "mjs", "cjs"] },
+  { language: "jsx", label: "JSX", extensions: ["jsx"] },
+  { language: "python", label: "Python", extensions: ["py"] },
+  { language: "ruby", label: "Ruby", extensions: ["rb"] },
+  { language: "go", label: "Go", extensions: ["go"] },
+  { language: "rust", label: "Rust", extensions: ["rs"] },
+  { language: "java", label: "Java", extensions: ["java"] },
+  { language: "kotlin", label: "Kotlin", extensions: ["kt"] },
+  { language: "c", label: "C", extensions: ["c", "h"] },
+  { language: "cpp", label: "C++", extensions: ["cc", "cpp", "hpp"] },
+  { language: "csharp", label: "C#", extensions: ["cs"] },
+  { language: "php", label: "PHP", extensions: ["php"] },
+  { language: "json", label: "JSON", extensions: ["json", "jsonc"] },
+  { language: "json5", label: "JSON5", extensions: ["json5"] },
+  { language: "yaml", label: "YAML", extensions: ["yaml", "yml"] },
+  { language: "toml", label: "TOML", extensions: ["toml"] },
+  { language: "ini", label: "INI", extensions: ["ini", "conf"] },
+  { language: "bash", label: "Shell", extensions: ["env", "sh", "bash", "zsh", "fish"] },
+  { language: "sql", label: "SQL", extensions: ["sql"] },
+  { language: "log", label: "Log", extensions: ["log"] },
+  { language: "diff", label: "Diff", extensions: ["diff", "patch"] },
+  { language: "css", label: "CSS", extensions: ["css"] },
+  { language: "scss", label: "SCSS", extensions: ["scss"] },
+  { language: "less", label: "Less", extensions: ["less"] },
+  { language: "markup", label: "XML", extensions: ["xml"] },
+  { language: "protobuf", label: "Protobuf", extensions: ["proto"] },
+  { language: "graphql", label: "GraphQL", extensions: ["graphql"] },
+  { language: "makefile", label: "Makefile", extensions: ["mk"] },
+  // A table claims its two extensions before the text viewer, which would lose
+  // the structure the table page exists for.
+  { renderer: "csv", delimiter: ",", extensions: ["csv"] },
+  { renderer: "csv", delimiter: "\t", extensions: ["tsv"] },
+  // A notebook is JSON by container but a document by content.
+  { renderer: "notebook", extensions: ["ipynb"] },
+];
+
+const FORMAT_BY_EXTENSION = new Map<string, FormatRow>();
+const LANGUAGE_LABELS = new Map<string, string>();
+for (const row of FORMATS) {
+  for (const extension of row.extensions) FORMAT_BY_EXTENSION.set(extension, row);
+  if (row.language) LANGUAGE_LABELS.set(row.language, row.label ?? row.language.toUpperCase());
+}
 
 /** The extension lowercased, or "" for a name with none (a dotfile has none). */
 export function extensionOf(path: string): string {
@@ -101,27 +122,30 @@ export function extensionOf(path: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+function formatOf(path: string): FormatRow | undefined {
+  return FORMAT_BY_EXTENSION.get(extensionOf(path));
+}
+
 /** The Prism grammar for a path, or null when there is nothing to highlight. */
 export function codeLanguage(path: string): string | null {
-  return CODE_LANGUAGES[extensionOf(path)] ?? null;
+  return formatOf(path)?.language ?? null;
+}
+
+/** The reader-facing name of a Prism grammar; an unknown one is upper-cased. */
+export function languageName(language: string): string {
+  return LANGUAGE_LABELS.get(language) ?? language.toUpperCase();
 }
 
 /**
- * The renderer a path's extension claims, or null when none does. One line per
- * renderer is the whole seam: a later page adds its extensions here and the
- * daemon's routing table grows by one case. The text viewer is not listed,
- * because it is also what an unclaimed text file falls back to.
+ * The renderer a path's extension claims, or null when none does. One row per
+ * renderer in the table is the whole seam: a later page adds its extensions
+ * there and the daemon's routing table grows by one case. The text viewer is
+ * not listed, because it is also what an unclaimed text file falls back to.
  */
 export function rendererFor(path: string): Renderer | null {
-  // A table claims its two extensions before the highlight table is consulted:
-  // the text viewer is what every other claimed text extension falls back to,
-  // and a csv read as text would lose the structure the table page exists for.
-  const extension = extensionOf(path);
-  if (extension === "csv" || extension === "tsv") return "csv";
-  // A notebook is JSON by container but a document by content: it claims its
-  // extension ahead of the text viewer, which would otherwise show the raw JSON.
-  if (extension === "ipynb") return "notebook";
-  return codeLanguage(path) === null ? null : "code";
+  const row = formatOf(path);
+  if (row?.renderer) return row.renderer;
+  return row?.language !== undefined ? "code" : null;
 }
 
 /**
@@ -173,7 +197,11 @@ export function isTextSample(sample: Uint8Array): boolean {
  */
 function textDecision(navigation: boolean, path: string): Decision {
   if (!navigation) return { inline: true, type: PLAIN };
-  return { inline: true, type: PLAIN, renderer: rendererFor(path) ?? "code" };
+  const row = formatOf(path);
+  const decision: Decision = { inline: true, type: PLAIN, renderer: row?.renderer ?? "code" };
+  if (row?.language) decision.language = row.language;
+  if (row?.delimiter) decision.delimiter = row.delimiter;
+  return decision;
 }
 
 /** Bytes for anything else: the download page on a navigation, raw bytes off it. */
@@ -181,11 +209,24 @@ function byteDecision(navigation: boolean, type: string): Decision {
   return navigation ? { inline: false, type, renderer: "download" } : { inline: false, type };
 }
 
+/** The browser-native wrapper for a bare or served type, if any. */
+function nativeKindOf(bare: string): NativeKind | null {
+  if (bare.startsWith("image/")) return "image";
+  if (bare.startsWith("video/")) return "video";
+  if (bare.startsWith("audio/")) return "audio";
+  if (bare === "application/pdf" || bare === "text/html") return "frame";
+  return null;
+}
+
 export function decide({ type, navigation, path, sample }: DecisionInput): Decision {
   // Bun appends ";charset=utf-8" to text types, so compare the bare type and
   // hand the original string back for the header.
   const bare = normalizeType(type);
-  if (bare === "text/html") return { inline: true, type };
+  if (bare === "text/html") {
+    return navigation
+      ? { inline: true, type, nativeKind: "frame" }
+      : { inline: true, type };
+  }
   // An SVG can carry script, so a navigation shows it in a wrapper that only
   // references it as an image; a subresource keeps its real type, or an
   // <img src="x.svg"> would break.
@@ -195,9 +236,17 @@ export function decide({ type, navigation, path, sample }: DecisionInput): Decis
       : { inline: true, type };
   }
   if (bare.startsWith("image/") || bare.startsWith("video/") || bare.startsWith("audio/")) {
-    return { inline: true, type: mediaType(type) };
+    const served = mediaType(type);
+    const nativeKind = navigation ? nativeKindOf(normalizeType(served)) : null;
+    return nativeKind
+      ? { inline: true, type: served, nativeKind }
+      : { inline: true, type: served };
   }
-  if (bare === "application/pdf") return { inline: true, type };
+  if (bare === "application/pdf") {
+    return navigation
+      ? { inline: true, type, nativeKind: "frame" }
+      : { inline: true, type };
+  }
   // A code extension is text whatever the platform reports for it. Bun 1.4.5
   // calls a .sql `application/x-sql`, a .rs `application/rls-services+xml`, a
   // .php `application/x-httpd-php` and a .json5 `application/json5` — names the

@@ -7,6 +7,7 @@ import {
   decide,
   isMarkdownPath,
   isTextSample,
+  languageName,
   mediaType,
   needsSample,
   normalizeType,
@@ -34,6 +35,7 @@ describe("decide", () => {
     expect(decide({ type: "text/html;charset=utf-8", navigation: true, path: "page.html" })).toEqual({
       inline: true,
       type: "text/html;charset=utf-8",
+      nativeKind: "frame",
     });
   });
 
@@ -56,9 +58,20 @@ describe("decide", () => {
     });
   });
 
-  test("images, audio, video and pdf stay inline and never reach a renderer", () => {
-    for (const type of ["image/png", "audio/mpeg", "video/mp4", "application/pdf"]) {
-      expect(decide({ type, navigation: true, path: "media.bin" })).toEqual({ inline: true, type });
+  test("images, audio, video and pdf stay inline with their native wrapper on a navigation", () => {
+    const cases: [string, "image" | "audio" | "video" | "frame"][] = [
+      ["image/png", "image"],
+      ["audio/mpeg", "audio"],
+      ["video/mp4", "video"],
+      ["application/pdf", "frame"],
+    ];
+    for (const [type, nativeKind] of cases) {
+      expect(decide({ type, navigation: true, path: "media.bin" })).toEqual({
+        inline: true,
+        type,
+        nativeKind,
+      });
+      expect(decide({ type, navigation: false, path: "media.bin" })).toEqual({ inline: true, type });
     }
   });
 
@@ -69,23 +82,25 @@ describe("decide", () => {
     expect(decide({ type: "video/quicktime", navigation: true, path: "sample.mov" })).toEqual({
       inline: true,
       type: "video/mp4",
+      nativeKind: "video",
     });
   });
 
   test("text and the application text types become plain text in the text viewer", () => {
-    const cases: [string, string][] = [
-      ["text/plain", "notes.txt"],
-      ["text/markdown;charset=utf-8", "readme.mdown"],
-      ["application/json", "data.json"],
-      ["application/x-yaml", "config.yml"],
-      ["application/javascript", "app.js"],
-      ["application/x-sh", "run.sh"],
+    const cases: [string, string, string | undefined][] = [
+      ["text/plain", "notes.txt", undefined],
+      ["text/markdown;charset=utf-8", "readme.mdown", undefined],
+      ["application/json", "data.json", "json"],
+      ["application/x-yaml", "config.yml", "yaml"],
+      ["application/javascript", "app.js", "javascript"],
+      ["application/x-sh", "run.sh", "bash"],
     ];
-    for (const [type, path] of cases) {
-      expect(decide({ type, navigation: true, path })).toEqual({
+    for (const [type, path, language] of cases) {
+      expect(decide({ type: type!, navigation: true, path: path! })).toEqual({
         inline: true,
         type: "text/plain; charset=utf-8",
         renderer: "code",
+        ...(language ? { language } : {}),
       });
     }
   });
@@ -94,17 +109,18 @@ describe("decide", () => {
   // calls these four application/*, and none of those names is in the text
   // table, so they used to fall through to an attachment.
   test("a code extension is text whatever type the platform reports", () => {
-    const cases: [string, string][] = [
-      ["application/x-sql", "report.sql"],
-      ["application/rls-services+xml", "main.rs"],
-      ["application/x-httpd-php", "index.php"],
-      ["application/json5", "tsconfig.json5"],
+    const cases: [string, string, string][] = [
+      ["application/x-sql", "report.sql", "sql"],
+      ["application/rls-services+xml", "main.rs", "rust"],
+      ["application/x-httpd-php", "index.php", "php"],
+      ["application/json5", "tsconfig.json5", "json5"],
     ];
-    for (const [type, path] of cases) {
+    for (const [type, path, language] of cases) {
       expect(decide({ type, navigation: true, path })).toEqual({
         inline: true,
         type: "text/plain; charset=utf-8",
         renderer: "code",
+        language,
       });
     }
   });
@@ -162,6 +178,9 @@ describe("decide", () => {
     for (const type of ["text/plain", "application/json", "application/octet-stream", "application/zip"]) {
       const decision = decide({ type, navigation: false, path: "a.ts", sample });
       expect(decision.renderer).toBeUndefined();
+      expect(decision.nativeKind).toBeUndefined();
+      expect(decision.delimiter).toBeUndefined();
+      expect(decision.language).toBeUndefined();
     }
   });
 });
@@ -226,6 +245,19 @@ describe("codeLanguage", () => {
   });
 });
 
+describe("languageName", () => {
+  test("a known grammar gets its reader-facing name", () => {
+    expect(languageName("typescript")).toBe("TypeScript");
+    expect(languageName("cpp")).toBe("C++");
+    expect(languageName("bash")).toBe("Shell");
+    expect(languageName("json")).toBe("JSON");
+  });
+
+  test("an unknown grammar falls back to upper case", () => {
+    expect(languageName("unknown")).toBe("UNKNOWN");
+  });
+});
+
 describe("isMarkdownPath", () => {
   test(".md and .markdown are markdown whatever their case", () => {
     for (const path of ["x.md", "README.MD", "notes.Markdown", "/a/b/c.markdown"]) {
@@ -262,9 +294,20 @@ describe("the table renderer", () => {
     }
   });
 
-  test("a navigation of a csv hands it to the table renderer", () => {
-    const decision = decide({ type: "text/csv", navigation: true, path: "a.csv" });
-    expect(decision).toEqual({ inline: true, type: "text/plain; charset=utf-8", renderer: "csv" });
+  test("a navigation of a csv hands it to the table renderer with its separator", () => {
+    for (const [path, delimiter] of [
+      ["a.csv", ","],
+      ["b.tsv", "\t"],
+      ["/x/y/Report.CSV", ","],
+      ["C:\\work\\Data.TSV", "\t"],
+    ] as const) {
+      expect(decide({ type: "text/csv", navigation: true, path })).toEqual({
+        inline: true,
+        type: "text/plain; charset=utf-8",
+        renderer: "csv",
+        delimiter,
+      });
+    }
   });
 
   test("a non-navigation of a csv keeps its bytes", () => {

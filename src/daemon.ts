@@ -82,7 +82,6 @@ import {
   nativeView,
   notebookViewStream,
   svgView,
-  type NativeKind,
 } from "./viewers.ts";
 import { decide, isMarkdownPath, mediaType, needsSample, normalizeType, type Decision } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
@@ -641,16 +640,6 @@ function sessionsFor(state: State, currentId: string): string {
 const SHELL_PARAM = "shell";
 const SHELL_VALUE = "0";
 
-/** The page wrapper a native preview gets: image, media or a framed document. */
-function nativeKindFor(type: string): NativeKind | null {
-  const bare = normalizeType(type);
-  if (bare.startsWith("image/")) return "image";
-  if (bare.startsWith("video/")) return "video";
-  if (bare.startsWith("audio/")) return "audio";
-  if (bare === "application/pdf" || bare.startsWith("text/html")) return "frame";
-  return null;
-}
-
 /** A path relative to the entry root, decoded, slash-separated. */
 function servedRel(entry: Entry, file: string): string {
   return relative(entry.root, file).split(sep).join("/");
@@ -1030,7 +1019,7 @@ function serveFileTarget(
       case "code":
         return renderStream(codeViewStream(file, name), []);
       case "csv":
-        return renderStream(csvViewStream(file, /\.tsv$/i.test(file) ? "\t" : ","), []);
+        return renderStream(csvViewStream(file, decision.delimiter ?? ","), []);
       case "notebook":
         return renderStream(notebookViewStream(file), []);
       case "svg": {
@@ -1042,8 +1031,8 @@ function serveFileTarget(
         return renderStatic(downloadView({ name, size: stat.size, href: downloadHref(reference) }));
       }
     }
-    const nativeKind = nativeKindFor(decision.type);
-    if (nativeKind !== null && !bare) {
+    const nativeKind = decision.nativeKind;
+    if (nativeKind && !bare) {
       const src = lastSegment(encodePath(rel));
       return renderStatic(nativeView(nativeKind, src, name), {
         bodyClass: `${pageClass} ${nativeKind === "frame" ? "native frame" : "native"}`,

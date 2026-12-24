@@ -3,17 +3,7 @@
 
 import { formatBytes } from "./format.ts";
 import { t } from "./i18n.ts";
-import { codeLanguage, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
-
-/** Names a reader recognises; a grammar the viewer already names beats a MIME string. */
-const TYPE_NAMES: Record<string, string> = {
-  typescript: "TypeScript", javascript: "JavaScript", tsx: "TSX", jsx: "JSX", python: "Python",
-  ruby: "Ruby", go: "Go", rust: "Rust", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++",
-  csharp: "C#", php: "PHP", json: "JSON", jsonc: "JSONC", json5: "JSON5", yaml: "YAML",
-  toml: "TOML", ini: "INI", bash: "Shell", sql: "SQL", log: "Log", diff: "Diff", css: "CSS",
-  scss: "SCSS", less: "Less", markup: "XML", protobuf: "Protobuf", graphql: "GraphQL",
-  makefile: "Makefile",
-};
+import { codeLanguage, isMarkdownPath, languageName, normalizeType, rendererFor } from "./render-policy.ts";
 
 /**
  * "Markdown · 2.6 KB": what the file is in the reader's words, and how much of
@@ -27,7 +17,7 @@ export function describe(file: string, type: string, size: number): string {
   } else if (rendererFor(file) === "notebook") {
     label = t("meta.notebook");
   } else if (language !== null) {
-    label = TYPE_NAMES[language] ?? language.toUpperCase();
+    label = languageName(language);
   } else {
     const bare = normalizeType(type);
     const [kind = "", rest = ""] = bare.split("/");

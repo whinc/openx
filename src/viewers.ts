@@ -9,7 +9,7 @@ import { t } from "./i18n.ts";
 import { sanitizeHtml } from "./content-safety.ts";
 import { formatBytes } from "./format.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { codeLanguage, extensionOf } from "./render-policy.ts";
+import { codeLanguage, extensionOf, type NativeKind } from "./render-policy.ts";
 import { safeCut, textChunks } from "./stream.ts";
 
 /**
@@ -303,8 +303,6 @@ export function downloadView({ name, size, href }: DownloadViewInput): string {
     "</figure>"
   );
 }
-
-export type NativeKind = "image" | "video" | "audio" | "frame";
 
 /** The browser-native file's own markup, shared by the unified page. */
 export function nativeView(kind: NativeKind, src: string, name: string): string {
