@@ -100,9 +100,10 @@ set -eu
 prev=$(git describe --tags --abbrev=0 HEAD)
 git log --no-merges --format='%h %s' "$prev..HEAD"
 git diff --stat "$prev" HEAD
+rm -f /tmp/openx-changelog.md
 ```
 
-Shape, in `/tmp/openx-changelog.md`:
+Shape, in the fresh `/tmp/openx-changelog.md`:
 
 - First line `openx X.Y.Z`, blank line, then the changelog in two language blocks.
 - Chinese first under `## 中文`, then English directly after under `## English`; the
@@ -130,8 +131,9 @@ openx X.Y.Z
 - ...
 ```
 
-**Done when** the file's body (the part after the version line) is non-empty and every commit
-in the range is either represented or deliberately left out.
+**Done when** the file's first line is `openx X.Y.Z`, its body (the part after the version
+line) is non-empty, and every commit in the range is either represented or deliberately left
+out.
 
 ## 5. Commit, push, then tag
 
@@ -140,6 +142,8 @@ set -eu
 git switch main
 test "$(git rev-parse --abbrev-ref HEAD)" = main
 git fetch origin
+test "$(head -n 1 /tmp/openx-changelog.md)" = "openx X.Y.Z"
+test -n "$(tail -n +2 /tmp/openx-changelog.md | tr -d '[:space:]')"
 git add package.json tests/packaging.test.ts README.md README.en.md
 git commit -m "chore(release): X.Y.Z" -m "<release evidence ledger>"
 git push origin main
@@ -152,6 +156,9 @@ test "$(git rev-parse 'vX.Y.Z^{commit}')" = "$(git rev-parse origin/main)"
 `-F` carries the changelog into the tag message, which is the release body; a `-m` tag
 ships a one-line body and `publish` refuses it. `--cleanup=whitespace` is not optional: the
 default cleanup drops lines starting with `#`, which is every Markdown heading in the file.
+The two `/tmp/openx-changelog.md` assertions run before anything is committed or tagged: a
+write that failed against the previous release's leftover file leaves that older text in
+place, and the stale body only surfaces once the release is public.
 
 `git push origin main` pushes the branch while `git tag` tags `HEAD`, so the first `test`
 pins the branch: from a feature branch the tag would ship an unmerged commit and every later

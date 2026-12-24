@@ -16,6 +16,8 @@ tall enough to scroll and whose tree has a nested file:
 openx --no-open --idle 600 --port 8087 ~/notes
 ```
 
+An isolated daemon (see [verify.md](agents/verify.md#isolated-daemon)) keeps these runs off the real one.
+
 1. **The banner appears and nothing reloads.** Change a listed file
    (`echo >> ~/notes/sub/a.txt`). Within a second a fixed bar appears at the
    top reading `File changed · Reload`; the content stays put, the scroll

@@ -59,7 +59,8 @@ commands and recovery steps; this file is the consolidated release gate.
       (including their configuration sections), docs/spec.md,
       docs/manual-checklist.md and `--help` agree; every changed example command
       was run.
-- [ ] Changelog coverage is complete in `/tmp/openx-changelog.md` (first line
+- [ ] Changelog coverage is complete in `/tmp/openx-changelog.md` (written
+      after `rm -f`, so no line is left from the previous release; first line
       `openx X.Y.Z`, blank line, then a non-empty body) and written with
       `changelog-writing`: bilingual, Chinese first under `## 中文` and English
       directly after under `## English`, the English block mirroring the
