@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { setLanguage } from "../src/i18n.ts";
-import { streamScript } from "../src/page.ts";
+import { streamScript } from "../src/stream-script.ts";
 
 type Listener = (event: any) => void;
 

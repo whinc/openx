@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { markdownChunks, markdownTitle, renderMarkdown } from "../src/page.ts";
+import { markdownChunks, markdownTitle, renderMarkdown } from "../src/markdown.ts";
 import { collect, textLines } from "../src/stream.ts";
 import { codeViewStream, csvViewStream, notebookViewStream } from "../src/viewers.ts";
 

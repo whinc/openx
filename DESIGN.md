@@ -16,7 +16,7 @@ structure.
 
 ## Tokens
 
-The CSS custom properties in `src/page.ts` (`PAGE_CSS`) carry these values.
+The CSS custom properties in `src/page-style.ts` (`PAGE_CSS`) carry these values.
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |

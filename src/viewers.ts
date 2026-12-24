@@ -6,7 +6,9 @@
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
 import { t } from "./i18n.ts";
-import { formatBytes, renderMarkdown, sanitizeHtml } from "./page.ts";
+import { sanitizeHtml } from "./content-safety.ts";
+import { formatBytes } from "./format.ts";
+import { renderMarkdown } from "./markdown.ts";
 import { codeLanguage, extensionOf } from "./render-policy.ts";
 import { safeCut, textChunks } from "./stream.ts";
 

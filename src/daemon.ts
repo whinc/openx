@@ -31,21 +31,12 @@ import { GitIgnore } from "./gitignore.ts";
 import type { Language, Theme } from "./config.ts";
 import { setLanguage, t } from "./i18n.ts";
 import { insideRoot, resolveRequestPath } from "./path-containment.ts";
-import {
-  baseHeaders,
-  contentDisposition,
-  FILE_CSP,
-  generatedPage,
-  generatedPageParts,
-  landingPage,
-  markdownBoot,
-  markdownChunks,
-  markdownTitle,
-  pageCsp,
-  releasedPage,
-  streamScript,
-  type LandingKind,
-} from "./page.ts";
+import { FILE_CSP, pageCsp } from "./content-safety.ts";
+import { baseHeaders, contentDisposition } from "./http.ts";
+import { markdownBoot, markdownChunks, markdownTitle } from "./markdown.ts";
+import { generatedPage, generatedPageParts } from "./page-shell.ts";
+import { streamScript } from "./stream-script.ts";
+import { landingPage, releasedPage, type LandingKind } from "./system-pages.ts";
 import { describe as describeFile, prefixRelativeUrls } from "./describe.ts";
 import {
   completeDirectories,

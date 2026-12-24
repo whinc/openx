@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBodyText, resolvePath } from "../src/daemon.ts";
-import { contentDisposition, percentEncodeFilename } from "../src/page.ts";
+import { contentDisposition, percentEncodeFilename } from "../src/http.ts";
 import { insideRoot } from "../src/shared.ts";
 
 // Request paths are decoded segment by segment and then realpath'd, so every

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { TreeData } from "../src/browser-contract.ts";
-import { generatedPage } from "../src/page.ts";
+import { generatedPage } from "../src/page-shell.ts";
 import { setLanguage } from "../src/i18n.ts";
 import { findListing, treeListing } from "../src/tree.ts";
 import { comparePaths } from "../src/tree-options.ts";

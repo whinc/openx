@@ -8,7 +8,7 @@ import { preloadFileTree, serializeFileTreeSsrPayload } from "@pierre/trees/ssr"
 import type { ReactElement } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { getLanguage, t } from "../i18n.ts";
-import { formatBytes } from "../page.ts";
+import { formatBytes } from "../format.ts";
 import { editabilityForListing, type Editability } from "../fs-ops.ts";
 import { GitIgnore } from "../gitignore.ts";
 import {

@@ -7,7 +7,7 @@ protects. Everything else about the stream — frames, counters, replay, the fou
 stream cap, close — is asserted by `tests/e2e.sh`, and the probe timeout (item 8)
 by `tests/stream-probe.test.ts`.
 
-Run these ten checks after changing `src/page.ts` or the
+Run these ten checks after changing `src/stream-script.ts` or the
 `/__events` route. Item 8 is automated by `bun test tests/stream-probe.test.ts`;
 the other nine still need a browser. Start with a directory entry whose page is
 tall enough to scroll and whose tree has a nested file:

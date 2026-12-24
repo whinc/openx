@@ -39,7 +39,7 @@ commands and recovery steps; this file is the consolidated release gate.
       restore the original file or delete it, then run `openx restart` outside
       the write sandbox again. Also check a 390px viewport has no horizontal
       overflow and there are no console errors or warnings.
-- [ ] If the range touches `src/page.ts` or the `/__events` route in
+- [ ] If the range touches `src/stream-script.ts` or the `/__events` route in
       `src/daemon.ts`, all ten checks in `docs/manual-checklist.md` were run
       (item 8 is the scripted `bun test tests/stream-probe.test.ts`) and their
       outcomes recorded in the ledger.

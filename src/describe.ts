@@ -1,7 +1,7 @@
 // What a file is in the reader's words, and how its relative links resolve
 // when a nested document is rendered under a directory URL.
 
-import { formatBytes } from "./page.ts";
+import { formatBytes } from "./format.ts";
 import { t } from "./i18n.ts";
 import { codeLanguage, isMarkdownPath, normalizeType, rendererFor } from "./render-policy.ts";
 

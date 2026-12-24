@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MARKDOWN_OPTIONS, markdownChunks, markdownTitle, renderMarkdown } from "../src/page.ts";
+import { MARKDOWN_OPTIONS, markdownChunks, markdownTitle, renderMarkdown } from "../src/markdown.ts";
 
 const examples = join(import.meta.dir, "..", "examples");
 const fixture = join(examples, "gfm.md");

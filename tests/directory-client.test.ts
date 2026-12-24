@@ -13,7 +13,7 @@ import {
   remapTreePath,
   stripTrailingSlash,
 } from "../src/client/directory-helpers.ts";
-import { streamScript } from "../src/page.ts";
+import { streamScript } from "../src/stream-script.ts";
 
 describe("directory client helpers", () => {
   test("paths map between the served root and the current page folder", () => {
