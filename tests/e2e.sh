@@ -814,7 +814,8 @@ grep -q 'Mermaid render failed' "$tmp/diagram.out" \
   && pass "a broken diagram has a failure notice" || bad "a broken diagram has a failure notice"
 
 # --- directory index ------------------------------------------------------
-mkdir -p "$tmp/work/tree/sub" "$tmp/work/tree/chain/one/two"
+mkdir -p "$tmp/work/tree/sub" "$tmp/work/tree/chain/one/two" "$tmp/work/tree/with-readme"
+printf '# Framed README\n' >"$tmp/work/tree/with-readme/README.md"
 printf 'a\n' >"$tmp/work/tree/a.txt"
 printf 'inner\n' >"$tmp/work/tree/sub/inner.txt"
 printf 'deep\n' >"$tmp/work/tree/chain/one/two/deep.txt"
@@ -862,6 +863,27 @@ got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: docu
 grep -q '<h1>sub</h1>' "$tmp/sub.out" && pass "a subdirectory names itself" || bad "a subdirectory names itself"
 grep -q 'data-relative="sub/"' "$tmp/sub.out" && pass "a subdirectory bar names its relative path" || bad "a subdirectory bar names its relative path"
 grep -q "<a href=\"/$dir_id/sub/inner.txt\">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+
+got=$(req -o "$tmp/readme-dir.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}with-readme/")
+case $got in
+  "200 text/html"*) pass "a directory README renders at the directory URL" ;;
+  *) bad "a directory README renders at the directory URL" "$got" ;;
+esac
+grep -q '<h1>Framed README</h1>' "$tmp/readme-dir.out" && grep -q '<header class="browser-bar"' "$tmp/readme-dir.out" \
+  && pass "a navigated directory README carries the viewer shell" || bad "a navigated directory README carries the viewer shell"
+got=$(req -o "$tmp/readme-iframe.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: iframe' "${dir_path}with-readme/")
+case $got in
+  "200 text/html"*) pass "a framed directory README renders a page" ;;
+  *) bad "a framed directory README renders a page" "$got" ;;
+esac
+grep -q '<h1>Framed README</h1>' "$tmp/readme-iframe.out" \
+  && pass "a framed directory README renders the markdown" \
+  || bad "a framed directory README renders the markdown"
+if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-container\|class="sessions-drawer"' "$tmp/readme-iframe.out"; then
+  bad "a framed directory README does not nest the viewer shell"
+else
+  pass "a framed directory README does not nest the viewer shell"
+fi
 
 for target in "sub/" "sub/inner.txt" "a.txt"; do
   got=$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}$target")
@@ -3557,14 +3579,11 @@ printf 'external change' >"$tmp/work/wdir/edit-target.txt"
 w_stale_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"clobber","baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
 w_code=$(req -o "$tmp/w-edit-conflict.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_stale_payload" "$w_api")
 [ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-conflict.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: a stale baseline conflicts without writing" || bad "edit api: a stale baseline conflicts without writing" "$w_code $(cat "$tmp/w-edit-conflict.out")"
-w_over_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","overwrite":true,"baseline":'; printf '%s' "$w_baseline"; printf '%s' '}')
-w_code=$(req -o "$tmp/w-edit-overwrite.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_over_payload" "$w_api")
-[ "$w_code" = "409" ] && grep -q '"error":"save-conflict"' "$tmp/w-edit-overwrite.out" && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "external change" ] && pass "edit api: overwrite never bypasses the baseline check" || bad "edit api: overwrite never bypasses the baseline check" "$w_code $(cat "$tmp/w-edit-overwrite.out")"
 w_code=$(req -o "$tmp/w-edit-latest.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
 w_latest_baseline=$(sed -n 's/.*"baseline":\({[^}]*}\).*/\1/p' "$tmp/w-edit-latest.out")
 w_retry_payload=$(printf '%s' '{"op":"edit-save","path":"edit-target.txt","content":"forced","baseline":'; printf '%s' "$w_latest_baseline"; printf '%s' '}')
 w_code=$(req -o "$tmp/w-edit-retry.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d "$w_retry_payload" "$w_api")
-[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: overwrite retries with a fresh baseline" || bad "edit api: overwrite retries with a fresh baseline" "$w_code $(cat "$tmp/w-edit-retry.out")"
+[ "$w_code" = "200" ] && [ "$(cat "$tmp/work/wdir/edit-target.txt")" = "forced" ] && pass "edit api: retries with a fresh baseline" || bad "edit api: retries with a fresh baseline" "$w_code $(cat "$tmp/w-edit-retry.out")"
 
 w_code=$(req -o "$tmp/w-edit-binary.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-binary.bin"}' "$w_api")
 [ "$w_code" = "415" ] && grep -q '"error":"not-editable"' "$tmp/w-edit-binary.out" && pass "edit api: binary files are refused as not editable" || bad "edit api: binary files are refused as not editable" "$w_code $(cat "$tmp/w-edit-binary.out")"

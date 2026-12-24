@@ -6,10 +6,11 @@
 // and the byte-level editability check must run synchronously over the same fd.
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { t } from "./i18n.ts";
+import { insideRoot } from "./shared.ts";
 
 export type CreateKind = "file" | "dir";
 
@@ -183,6 +184,8 @@ const MAX_DEFAULT_ATTEMPTS = 10_000;
 
 /** Text editing is limited to UTF-8, non-binary files up to this size. */
 export const MAX_EDIT_BYTES = 2 * 1024 * 1024;
+/** The listing's editability check reads this much; edit-load validates the rest. */
+const EDIT_SAMPLE_BYTES = 8192;
 
 export interface EditBaseline {
   mtimeMs: number;
@@ -207,8 +210,6 @@ export interface SaveEditOptions {
   content: string;
   /** The mtime and size returned when the file was loaded. */
   baseline: EditBaseline;
-  /** Accepted for compatibility; overwrite never bypasses the baseline check. */
-  overwrite?: boolean;
 }
 
 export interface SavedEdit {
@@ -280,7 +281,7 @@ function realRootOf(root: string): string {
 }
 
 function withinRoot(realRoot: string, path: string): boolean {
-  return path === realRoot || path.startsWith(realRoot + sep);
+  return insideRoot(realRoot, path);
 }
 
 /**
@@ -435,6 +436,42 @@ function decodeEditableText(bytes: Uint8Array): string {
   }
 }
 
+/** The first bytes of a file, for the editable flag that only needs a sample. */
+function readSampleBytes(target: string, size: number): Uint8Array {
+  const want = Math.min(EDIT_SAMPLE_BYTES, size);
+  const buffer = new Uint8Array(want);
+  let fd: number | undefined;
+  try {
+    fd = openSync(target, "r");
+    let read = 0;
+    while (read < want) {
+      const got = readSync(fd, buffer, read, want - read, read);
+      if (got <= 0) break;
+      read += got;
+    }
+    return buffer.subarray(0, read);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Whether a file's sample reads as editable text: no binary control bytes, valid UTF-8. */
+export function sampleEditable(bytes: Uint8Array): "ok" | "binary" | "utf8" {
+  if (bytes.length === 0) return "ok";
+  if (binaryContent(bytes)) return "binary";
+  // A multibyte character can be cut at the sample edge; drop up to three
+  // trailing bytes before calling the sample malformed.
+  for (let cut = 0; cut <= 3 && bytes.length - cut > 0; cut++) {
+    try {
+      UTF8_DECODER.decode(bytes.subarray(0, bytes.length - cut));
+      return "ok";
+    } catch {
+      // try a shorter prefix
+    }
+  }
+  return "utf8";
+}
+
 function baselineOf(stat: { mtimeMs: number; size: number }): EditBaseline {
   return { mtimeMs: stat.mtimeMs, size: stat.size };
 }
@@ -497,13 +534,16 @@ function editabilityAt(realRoot: string, path: unknown): Editability {
     if (cached !== undefined && cached.mtimeMs === resolved.stat.mtimeMs && cached.size === resolved.stat.size) {
       return cached.result;
     }
-    let bytes: Buffer;
+    let sample: Uint8Array;
     try {
-      bytes = readFileSync(resolved.target);
+      sample = readSampleBytes(resolved.target, resolved.stat.size);
     } catch (error) {
       throw mapSystemError(error, t("error.readFile"));
     }
-    decodeEditableText(bytes);
+    const verdict = sampleEditable(sample);
+    if (verdict !== "ok") {
+      return { editable: false, message: t(verdict === "binary" ? "error.binary" : "error.utf8Only") };
+    }
     return cacheEditability(resolved.target, resolved.stat, { editable: true });
   } catch (error) {
     if (error instanceof FsError) {
@@ -608,7 +648,7 @@ function writeTemporaryFile(dir: string, bytes: Uint8Array, mode: number): strin
  * interrupted save never truncates the original and hard links outside the
  * root keep their old inode. The original permissions are copied to the temp
  * file before it replaces the target. A stale baseline is always a save
- * conflict; the client retries overwrite with a freshly loaded baseline.
+ * conflict; the client retries with a freshly loaded baseline.
  */
 export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
   if (options === null || typeof options !== "object") {
@@ -616,9 +656,6 @@ export function saveForEdit(root: string, options: SaveEditOptions): SavedEdit {
   }
   if (typeof options.content !== "string") {
     throw new FsError("invalid-path", t("error.contentText"));
-  }
-  if (options.overwrite !== undefined && typeof options.overwrite !== "boolean") {
-    throw new FsError("invalid-path", t("error.overwriteBool"));
   }
   const baseline = options.baseline;
   if (

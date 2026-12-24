@@ -56,7 +56,7 @@ import {
   type PersistedState,
 } from "./state.ts";
 import { loadConfig } from "./config.ts";
-import { installChannel, isNewer, tagFromLocation } from "./upgrade.ts";
+import { installChannel, installedMatchesTag, isNewer, tagFromLocation } from "./upgrade.ts";
 
 export interface Parsed {
   paths: string[];
@@ -1390,8 +1390,10 @@ async function alignDaemon(target: string): Promise<number> {
 
 async function installFromBun(tag: string): Promise<string | null> {
   const spec = `github:whinc/openx#${tag}`;
+  // --force makes bun replace an existing global install; a plain
+  // `bun install -g` kept the old locked commit in our manual test.
   const child = Bun.spawn({
-    cmd: [process.execPath, "install", "-g", spec],
+    cmd: [process.execPath, "install", "-g", "--force", spec],
     stdio: ["ignore", "inherit", "inherit"],
   });
   if ((await child.exited) !== 0) {
@@ -1399,14 +1401,22 @@ async function installFromBun(tag: string): Promise<string | null> {
     return null;
   }
   // The package directory is the same path, now holding the new tree.
+  let installed: unknown;
   try {
     const pkg = JSON.parse(readFileSync(join(dirname(import.meta.dir), "package.json"), "utf8")) as {
       version?: unknown;
     };
-    return typeof pkg.version === "string" ? pkg.version : tag.replace(/^v/, "");
+    installed = pkg.version;
   } catch {
-    return tag.replace(/^v/, "");
+    installed = undefined;
   }
+  if (!installedMatchesTag(installed, tag)) {
+    console.error(
+      `openx: bun left the installed version at ${String(installed ?? "unknown")}; expected ${tag.replace(/^v/, "")}`,
+    );
+    return null;
+  }
+  return installed as string;
 }
 
 async function installBinary(tag: string, dir: string): Promise<string | null> {

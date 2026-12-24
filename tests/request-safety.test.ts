@@ -2,8 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePath } from "../src/daemon.ts";
+import { readBodyText, resolvePath } from "../src/daemon.ts";
 import { contentDisposition, percentEncodeFilename } from "../src/page.ts";
+import { insideRoot } from "../src/shared.ts";
 
 // Request paths are decoded segment by segment and then realpath'd, so every
 // case here is expressed in the encoded form a browser or an attacker sends.
@@ -67,6 +68,45 @@ describe("resolvePath", () => {
 
   test("a symlink loop is a miss", () => {
     expect(resolvePath(root, "/loop")).toBeNull();
+  });
+
+  test("a root of / serves everything below it", () => {
+    const file = realpathSync(join(root, "notes.txt"));
+    expect(resolvePath("/", file)).toBe(file);
+    expect(resolvePath("/", "/")).toBe("/");
+  });
+});
+
+describe("insideRoot", () => {
+  test("a directory contains itself and its children, including under /", () => {
+    expect(insideRoot("/", "/etc/hosts")).toBe(true);
+    expect(insideRoot("/", "/")).toBe(true);
+    expect(insideRoot(root, root)).toBe(true);
+    expect(insideRoot(root, join(root, "sub", "inner.txt"))).toBe(true);
+    expect(insideRoot(root, outside)).toBe(false);
+    expect(insideRoot("/served", "/served-other/file")).toBe(false);
+  });
+});
+
+describe("readBodyText", () => {
+  const streamed = (chunks: string[]): Request =>
+    new Request("http://127.0.0.1/x", {
+      method: "POST",
+      body: new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+          controller.close();
+        },
+      }),
+    });
+
+  test("a body within the limit is decoded as one string", async () => {
+    expect(await readBodyText(streamed(["hel", "lo"]), 5)).toBe("hello");
+    expect(await readBodyText(streamed([]), 5)).toBe("");
+  });
+
+  test("a streamed body over the limit is refused mid-stream", async () => {
+    expect(await readBodyText(streamed(["12345", "67890"]), 8)).toBeNull();
   });
 });
 

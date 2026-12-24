@@ -1177,7 +1177,7 @@ const CLIENT_CODE = String.raw`(function () {
     } catch (error) {}
     if (typeof payload.path !== "string") return;
     var base = payload.path.slice(payload.path.lastIndexOf("/") + 1);
-    if (base.indexOf(".openx-tmp-") === 0) return;
+    if (/^\.openx-(?:tmp|move)-[0-9a-f]{12}$/.test(base)) return;
     // This tab's own mutations suppress their watcher echo: the change was
     // already applied locally, so no reload banner is needed.
 __OWN_CHECK__
@@ -1545,41 +1545,6 @@ export function highlightFences(html: string): string {
   );
 }
 
-export interface MarkdownPageInput {
-  /** The Markdown source, read by the caller. */
-  source: string;
-  /** The file name, used as the title when the document has no heading. */
-  name: string;
-  nonce: string;
-  /** The entry the document is served under; without it there is no stream. */
-  id?: string;
-  /** The document's path relative to the served root, percent-encoded. */
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  /** The single-file page's left tree drawer shell. */
-  tree?: FileTreeShell;
-  /** Server-rendered open-sessions menu. */
-  sessions?: string;
-}
-
-/**
- * Splits a leading frontmatter block off the body, YAML (---) or TOML (+++).
- * The block is kept verbatim: it is shown as the source it is, so nothing here
- * parses keys.
- */
-function splitFrontmatter(
-  source: string,
-): { block: string; language: "yaml" | "toml"; body: string } | null {
-  const block = /^(---|\+\+\+)[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)/.exec(source);
-  if (!block) return null;
-  return {
-    block: block[0].replace(/\r?\n$/, ""),
-    language: block[1] === "+++" ? "toml" : "yaml",
-    body: source.slice(block[0].length),
-  };
-}
-
 /**
  * GFM parsing shared by every Markdown surface: raw HTML blocks and spans are
  * parsed, bare URLs/www/emails become autolinks, and GFM's disallowed raw HTML
@@ -1591,57 +1556,6 @@ export const MARKDOWN_OPTIONS = { autolinks: true, tagFilter: true };
 /** Parses, sanitises and colours one Markdown block the same way everywhere. */
 export function renderMarkdown(source: string): string {
   return highlightFences(sanitizeHtml(Bun.markdown.html(source, MARKDOWN_OPTIONS)));
-}
-
-/**
- * Renders a Markdown document server-side.
- */
-export interface DocumentView {
-  /** The page title: the first heading, or the file name. */
-  title: string;
-  /** The document's own markup, without the page shell. */
-  html: string;
-  /** The inline boot the markup needs (diagrams, the change stream). */
-  script?: string;
-  /** Embedded assets the boot needs beside it. */
-  assets?: string[];
-}
-
-export function markdownView({ source, name, id, path }: Omit<MarkdownPageInput, "nonce">): DocumentView {
-  // Frontmatter read as Markdown becomes prose, and its closing --- turns the
-  // block into a setext heading. Any file that opens with one shows it as YAML.
-  const meta = splitFrontmatter(source);
-  const raw = meta ? meta.body : source;
-  const heading = /^ {0,3}#[ \t]+(.+)$/m.exec(raw)?.[1]?.trim();
-  const title = heading || name;
-  // The allowlist runs over the parsed document, before the highlight: Prism
-  // escapes what it emits and adds nothing but its own token spans, while the
-  // URL filter would rewrite a fence that merely prints `href="…"`.
-  const body =
-    (meta
-      ? `<pre><code class="language-${meta.language}">${highlight(meta.block, meta.language)}</code></pre>`
-      : "") +
-    renderMarkdown(raw);
-  // One inline slot carries both boots: the diagram pass first, then the
-  // change stream.
-  const boot = id
-    ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false })
-    : mermaidBoot();
-  return { title, html: body, script: boot, assets: ["pele.js"] };
-}
-
-export function markdownPage({ source, name, nonce, id, path, theme, tree, sessions }: MarkdownPageInput): string {
-  const view = markdownView({ source, name, id, path });
-  return generatedPage({
-    title: view.title,
-    body: view.html,
-    nonce,
-    script: view.script,
-    assets: view.assets,
-    theme,
-    tree,
-    sessions,
-  });
 }
 
 /** The diagram boot without the change stream: a pane brings its own. */
@@ -1930,34 +1844,6 @@ export async function* markdownChunks(
   } finally {
     await reader.close();
   }
-}
-
-/** The standalone Markdown page, with its body streamed from disk. */
-export async function* markdownPageStream({
-  file,
-  name,
-  nonce,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-}: {
-  file: string;
-  name: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}): AsyncGenerator<string> {
-  const title = await markdownTitle(file, name);
-  const script = id ? mermaidBoot() + "\n" + streamScript({ id, path: path ?? "", index: false }) : mermaidBoot();
-  const parts = generatedPageParts({ title, nonce, script, assets: ["pele.js"], theme, tree, sessions });
-  yield parts.head;
-  yield* markdownChunks(file);
-  yield parts.tail;
 }
 
 export function baseHeaders(): Headers {

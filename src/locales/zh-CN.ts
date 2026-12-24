@@ -225,7 +225,6 @@ export const zhCN: Messages = {
   "error.notEditable": "无法编辑此文件。",
   "error.saveNeedsParts": "保存请求需要 path、content 和 baseline。",
   "error.contentText": "内容必须是文本。",
-  "error.overwriteBool": "overwrite 标志必须是布尔值。",
   "error.baselineInvalid": "基线无效。",
   "error.saveConflict": "文件自打开后已在磁盘上发生变化。",
   "error.tempCreate": "无法创建临时文件。",

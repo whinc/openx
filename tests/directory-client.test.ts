@@ -112,6 +112,6 @@ describe("directory client helpers", () => {
 
   test("the shared stream script explicitly ignores atomic-save temp names", () => {
     const script = streamScript({ id: "abcd1234", path: "", index: true, writable: true });
-    expect(script).toContain(".openx-tmp-");
+    expect(script).toContain("/^\\.openx-(?:tmp|move)-[0-9a-f]{12}$/");
   });
 });

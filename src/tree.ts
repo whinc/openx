@@ -6,6 +6,7 @@ import { opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { GitIgnore } from "./gitignore.ts";
+import { insideRoot as withinRoot } from "./shared.ts";
 
 export interface TreeListOptions {
   /** The root a .gitignore rule set belongs to; defaults to the listed directory. */
@@ -69,27 +70,43 @@ function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolea
   return byName(a.name, b.name);
 }
 
-/** A stat only for entries the directory listing cannot classify itself. */
-function entryIsDirectory(dir: string, entry: Dirent): boolean {
-  if (entry.isDirectory()) return true;
-  if (!entry.isSymbolicLink()) return false;
+/**
+ * One entry as the tree shows it: a symlink whose target leaves the served root
+ * is skipped the way resolvePath refuses it on open; a broken link is skipped too.
+ */
+function visibleEntry(
+  dir: string,
+  entry: Dirent,
+  rootReal: string,
+): { name: string; dir: boolean } | null {
+  if (!entry.isSymbolicLink()) return { name: entry.name, dir: entry.isDirectory() };
+  let real: string;
   try {
-    return statSync(join(dir, entry.name)).isDirectory();
+    real = realpathSync(join(dir, entry.name));
   } catch {
-    return false;
+    return null;
+  }
+  if (!withinRoot(rootReal, real)) return null;
+  try {
+    return { name: entry.name, dir: statSync(real).isDirectory() };
+  } catch {
+    return null;
   }
 }
 
-function readLevel(dir: string): { name: string; dir: boolean }[] {
+function readLevel(dir: string, rootReal: string): { name: string; dir: boolean }[] {
   let entries: Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  return entries
-    .map((entry) => ({ name: entry.name, dir: entryIsDirectory(dir, entry) }))
-    .sort(order);
+  const visible: { name: string; dir: boolean }[] = [];
+  for (const entry of entries) {
+    const item = visibleEntry(dir, entry, rootReal);
+    if (item !== null) visible.push(item);
+  }
+  return visible.sort(order);
 }
 
 /** "a/b/c.md" -> ["a/", "a/b/"]: every directory above the file. */
@@ -111,6 +128,7 @@ function visibleChildren(
   dir: string,
   prefix: string,
   base: string,
+  rootReal: string,
   rules: GitIgnore | null,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
@@ -118,7 +136,7 @@ function visibleChildren(
   stats?: { hidden: number },
 ): VisibleEntry[] {
   const children: VisibleEntry[] = [];
-  for (const entry of readLevel(dir)) {
+  for (const entry of readLevel(dir, rootReal)) {
     const rel = prefix + entry.name + (entry.dir ? "/" : "");
     const ignored = rules !== null && rules.ignores(base + entry.name, entry.dir);
     if (keep?.(rel) !== true) {
@@ -142,6 +160,7 @@ function singleDirectoryChild(
   dir: string,
   prefix: string,
   base: string,
+  rootReal: string,
   rules: GitIgnore | null,
   keep: ((path: string) => boolean) | undefined,
   hideHidden: boolean,
@@ -154,7 +173,9 @@ function singleDirectoryChild(
     // Stop at the first entry that rules out a chain: reading a large folder
     // to the end just to learn it has a sibling would scan it on every open.
     for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
-      const childDir = entryIsDirectory(dir, entry);
+      const visible = visibleEntry(dir, entry, rootReal);
+      if (visible === null) continue;
+      const childDir = visible.dir;
       const rel = prefix + entry.name + (childDir ? "/" : "");
       const ignored = rules !== null && rules.ignores(base + entry.name, childDir);
       if (keep?.(rel) !== true) {
@@ -201,8 +222,7 @@ export function childListing(
   } catch {
     // an unreadable root simply prevents descent below it
   }
-  const insideRoot = (real: string): boolean =>
-    real === rootReal || real.startsWith(rootReal + sep);
+  const insideRoot = (real: string): boolean => withinRoot(rootReal, real);
   const followChain = (startAbs: string, startRel: string, startBase: string): void => {
     let abs = startAbs;
     let rel = startRel;
@@ -217,7 +237,16 @@ export function childListing(
       }
       if (!insideRoot(real) || visited.has(real)) return;
       visited.add(real);
-      const next = singleDirectoryChild(abs, rel, levelBase, rules, options.keep, hideHidden, hideIgnored);
+      const next = singleDirectoryChild(
+        abs,
+        rel,
+        levelBase,
+        rootReal,
+        rules,
+        options.keep,
+        hideHidden,
+        hideIgnored,
+      );
       if (next === null) return;
       const childAbs = join(abs, next.name);
       let childReal: string;
@@ -243,6 +272,7 @@ export function childListing(
     dir,
     prefix,
     base,
+    rootReal,
     rules,
     options.keep,
     hideHidden,
@@ -313,7 +343,7 @@ export function treeListing(dir: string, selected: string | null, options: TreeL
     } catch {
       continue;
     }
-    if (absolute !== base && !absolute.startsWith(base + sep)) continue;
+    if (!withinRoot(base, absolute)) continue;
     expanded.push(rel);
     add(absolute, rel);
   }
@@ -351,6 +381,12 @@ export function findListing(
     return { paths: [], ignored: [] };
   }
   const root = options.root ?? dir;
+  let rootReal = root;
+  try {
+    rootReal = realpathSync(root);
+  } catch {
+    // an unreadable root still lets the walk below judge against the given path
+  }
   const rules = new GitIgnore(root);
   const hideHidden = options.hideHidden === true;
   const hideIgnored = options.gitignore === true;
@@ -372,8 +408,8 @@ export function findListing(
     } catch {
       continue;
     }
-    if (real !== base && !real.startsWith(base + sep)) continue;
-    for (const entry of readLevel(absolute)) {
+    if (!withinRoot(base, real)) continue;
+    for (const entry of readLevel(absolute, rootReal)) {
       if (hits.length >= FIND_LIMIT || visited > FIND_VISIT) break;
       visited++;
       if (entryHidden(entry.name, hideHidden)) continue;
@@ -430,7 +466,7 @@ export function treePath(dir: string, rel: string): string | null {
   } catch {
     return null;
   }
-  return real === dir || real.startsWith(dir + sep) ? real : null;
+  return withinRoot(dir, real) ? real : null;
 }
 
 const README_PLACES = [".github/", "", "docs/"];

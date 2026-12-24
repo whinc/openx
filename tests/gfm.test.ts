@@ -1,18 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MARKDOWN_OPTIONS, markdownChunks, markdownView } from "../src/page.ts";
+import { MARKDOWN_OPTIONS, markdownChunks, markdownTitle, renderMarkdown } from "../src/page.ts";
 
 const examples = join(import.meta.dir, "..", "examples");
 const fixture = join(examples, "gfm.md");
 const source = readFileSync(fixture, "utf8");
-const view = markdownView({ source, name: "gfm.md" });
 
 async function streamed(file: string): Promise<string> {
   let html = "";
   for await (const chunk of markdownChunks(file)) html += chunk;
   return html;
 }
+
+const view = { title: await markdownTitle(fixture, "gfm.md"), html: await streamed(fixture) };
 
 describe("the GFM example fixture", () => {
   test("names the specification in its frontmatter and renders it as YAML", () => {
@@ -45,7 +46,7 @@ describe("the GFM example fixture", () => {
     );
     expect(view.html).toContain("<p>Entity and numeric character references decode: &amp; © © 😀.</p>");
     expect(view.html).toContain("<pre><code>const tabbed = true;\n</code></pre>");
-    expect(markdownView({ source: "a\u0000b\n", name: "null.md" }).html).toContain("a\uFFFDb");
+    expect(renderMarkdown("a\u0000b\n")).toContain("a\uFFFDb");
   });
 
   test("leaf blocks render thematic breaks, ATX, setext, code, HTML and paragraphs", () => {

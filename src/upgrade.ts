@@ -50,6 +50,11 @@ function parts(version: string): number[] | null {
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
 }
 
+/** True when the version read back from the installed package is the tag's release. */
+export function installedMatchesTag(installed: unknown, tag: string): boolean {
+  return typeof installed === "string" && installed === tag.replace(/^v/, "");
+}
+
 /** True only when both are plain x.y.z and the first is the greater one. */
 export function isNewer(candidate: string, current: string): boolean {
   const a = parts(candidate);

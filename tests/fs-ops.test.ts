@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, editabilityForListing, editabilityOf, FsError, fsStatusFor, fsStatusForError, MAX_EDIT_BYTES, moveEntry, readForEdit, renameEntry, saveForEdit } from "../src/fs-ops.ts";
+import { completeDirectories, createEntry, deleteEntry, describeEntry, duplicateEntry, editabilityForListing, editabilityOf, FsError, fsStatusFor, fsStatusForError, MAX_EDIT_BYTES, moveEntry, readForEdit, renameEntry, sampleEditable, saveForEdit } from "../src/fs-ops.ts";
 
 let base = "";
 let root = "";
@@ -901,11 +901,24 @@ describe("edit load and save", () => {
     expect(readForEdit(root, "exact.txt").content.length).toBe(MAX_EDIT_BYTES);
   });
 
+  test("the editable flag is judged from an 8 KiB sample and edit-load checks the rest", () => {
+    writeFileSync(join(root, "tail.bin"), Buffer.concat([Buffer.from("a".repeat(8192)), Buffer.from([0])]));
+    // sampleEditable handles the edge cut of a multibyte character.
+    expect(sampleEditable(new Uint8Array())).toBe("ok");
+    expect(sampleEditable(new TextEncoder().encode("abc"))).toBe("ok");
+    expect(sampleEditable(new Uint8Array([0x61, 0]))).toBe("binary");
+    expect(sampleEditable(new Uint8Array([0xff]))).toBe("utf8");
+    expect(sampleEditable(new TextEncoder().encode("aé").subarray(0, 2))).toBe("ok");
+    // The listing check does not read past its sample; edit-load still refuses.
+    expect(editabilityOf(root, "tail.bin").editable).toBe(true);
+    expect(kindOf(() => readForEdit(root, "tail.bin"))).toBe("not-editable");
+  });
+
   test("load and save refuse symlinks and symlinked parents without touching the target", () => {
     writeFileSync(join(outside, "secret.txt"), "secret");
     symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
     expect(kindOf(() => readForEdit(root, "link.txt"))).toBe("outside-root");
-    expect(kindOf(() => saveForEdit(root, { path: "link.txt", content: "x", baseline: { mtimeMs: 0, size: 0 }, overwrite: true }))).toBe("outside-root");
+    expect(kindOf(() => saveForEdit(root, { path: "link.txt", content: "x", baseline: { mtimeMs: 0, size: 0 } }))).toBe("outside-root");
     expect(editabilityOf(root, "link.txt").editable).toBe(false);
     expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret");
 
@@ -913,7 +926,7 @@ describe("edit load and save", () => {
     writeFileSync(join(root, "real", "a.txt"), "a");
     symlinkSync(join(root, "real"), join(root, "inside-link"));
     expect(kindOf(() => readForEdit(root, "inside-link/a.txt"))).toBe("outside-root");
-    expect(kindOf(() => saveForEdit(root, { path: "inside-link/a.txt", content: "b", baseline: { mtimeMs: 0, size: 0 }, overwrite: true }))).toBe("outside-root");
+    expect(kindOf(() => saveForEdit(root, { path: "inside-link/a.txt", content: "b", baseline: { mtimeMs: 0, size: 0 } }))).toBe("outside-root");
     expect(readFileSync(join(root, "real", "a.txt"), "utf8")).toBe("a");
   });
 
@@ -940,7 +953,7 @@ describe("edit load and save", () => {
     expect(readdirSync(root).filter((name) => name.startsWith(".openx-tmp-"))).toEqual([]);
   });
 
-  test("a stale baseline is a save conflict even with overwrite; retrying the latest baseline writes", () => {
+  test("a stale baseline is a save conflict; retrying the latest baseline writes", () => {
     writeFileSync(join(root, "doc.txt"), "original");
     const loaded = readForEdit(root, "doc.txt");
     writeFileSync(join(root, "doc.txt"), "external change");
@@ -955,11 +968,6 @@ describe("edit load and save", () => {
     expect(fsStatusForError(conflict!)).toBe(409);
     expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("external change");
 
-    expect(kindOf(() =>
-      saveForEdit(root, { path: "doc.txt", content: "local", baseline: loaded.baseline, overwrite: true }),
-    )).toBe("save-conflict");
-    expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("external change");
-
     const latest = readForEdit(root, "doc.txt");
     const saved = saveForEdit(root, { path: "doc.txt", content: "local", baseline: latest.baseline });
     expect(readFileSync(join(root, "doc.txt"), "utf8")).toBe("local");
@@ -972,9 +980,6 @@ describe("edit load and save", () => {
     rmSync(join(root, "doc.txt"));
     mkdirSync(join(root, "doc.txt"));
     expect(kindOf(() => saveForEdit(root, { path: "doc.txt", content: "x", baseline: loaded.baseline }))).toBe(
-      "not-editable",
-    );
-    expect(kindOf(() => saveForEdit(root, { path: "doc.txt", content: "x", baseline: loaded.baseline, overwrite: true }))).toBe(
       "not-editable",
     );
   });

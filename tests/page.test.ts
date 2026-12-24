@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, generatedPage, landingPage, markdownPage, pageCsp, releasedPage, safeUrl, sanitizeHtml } from "../src/page.ts";
+import { FILE_CSP, REPO_URL, URL_SCHEMES, baseHeaders, contentDisposition, generatedPage, landingPage, markdownBoot, markdownChunks, markdownTitle, pageCsp, releasedPage, renderMarkdown, safeUrl, sanitizeHtml, streamScript } from "../src/page.ts";
 import { SESSION_MENU_SCRIPT, sessionMenuHtml } from "../src/ui/sessions.tsx";
 import { browserTree, directoryView } from "../src/ui/browser.tsx";
 import { ASSET_BUILD } from "../src/assets.generated.ts";
@@ -152,115 +152,122 @@ describe("pageCsp", () => {
   });
 });
 
-describe("markdownPage", () => {
-  const page = (source: string, name = "doc.md", nonce = "abc123") =>
-    markdownPage({ source, name, nonce });
+describe("markdown rendering", () => {
+  let seq = 0;
+  const render = async (source: string, name = "doc.md") => {
+    const dir = mkdtempSync(join(tmpdir(), "openx-md-"));
+    try {
+      const file = join(dir, `${seq++}-${name}`);
+      writeFileSync(file, source);
+      const title = await markdownTitle(file, name);
+      let html = "";
+      for await (const chunk of markdownChunks(file)) html += chunk;
+      const page = generatedPage({ title, body: html, nonce: "abc123", script: markdownBoot(), assets: ["pele.js"] });
+      return { title, html, page };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
 
-  test("the title is the first ATX heading, escaped while inline HTML renders", () => {
-    const html = page("# Hello <world>\n\n## Second\n");
-    expect(html).toContain("<title>Hello &lt;world&gt;</title>");
+  test("the title is the first ATX heading, escaped while inline HTML renders", async () => {
+    const { html, page } = await render("# Hello <world>\n\n## Second\n");
+    expect(page).toContain("<title>Hello &lt;world&gt;</title>");
     expect(html).toContain("<h1>Hello <world></h1>");
   });
 
-  test("without a heading the title is the file name", () => {
-    expect(page("no heading here\n", "Report 1.md")).toContain("<title>Report 1.md</title>");
+  test("without a heading the title is the file name", async () => {
+    expect((await render("no heading here\n", "Report 1.md")).title).toBe("Report 1.md");
   });
 
-  test("lists, tables and fenced code keep their structure", () => {
-    const html = page("- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n");
+  test("lists, tables and fenced code keep their structure", async () => {
+    const { html } = await render("- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x = 1;\n```\n");
     expect(html).toContain("<ul>");
     expect(html).toContain("<table>");
     expect(html).toContain("<th>a</th>");
     expect(html).toContain('<pre><code class="language-js">');
   });
 
-  test("raw html renders after tagfilter and the sanitizer", () => {
-    const html = page('<script>alert(1)</script>\n\n<b onclick="x()">bold</b>\n');
+  test("raw html renders after tagfilter and the sanitizer", async () => {
+    const { html } = await render('<script>alert(1)</script>\n\n<b onclick="x()">bold</b>\n');
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).not.toContain("onclick");
     expect(html).toContain("&lt;script>alert(1)&lt;/script>");
     expect(html).toContain("<b>bold</b>");
   });
 
-  test("javascript: links are neutralised, ordinary links pass", () => {
-    const html = page("[bad](javascript:alert(1)) [good](https://example.com/x)\n");
+  test("javascript: links are neutralised, ordinary links pass", async () => {
+    const { html } = await render("[bad](javascript:alert(1)) [good](https://example.com/x)\n");
     expect(html).toContain('href="#"');
     expect(html).toContain('href="https://example.com/x"');
   });
 
   test("the csp nonce is the nonce on the inline script", () => {
-    const html = page("# hi\n", "doc.md", "nonce-under-test");
-    const scriptNonce = /<script nonce="([^"]+)">/.exec(html)?.[1];
+    const page = generatedPage({ title: "doc.md", body: "", nonce: "nonce-under-test" });
+    const scriptNonce = /<script nonce="([^"]+)">/.exec(page)?.[1];
     expect(scriptNonce).toBe("nonce-under-test");
     expect(pageCsp({ nonce: scriptNonce!, images: true })).toContain(`'nonce-${scriptNonce}'`);
   });
 
   test("the configured theme is written on the html element", () => {
-    expect(page("# hi\n")).toContain('<html lang="en" data-theme="auto">');
-    expect(
-      markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", theme: "dark" }),
-    ).toContain('<html lang="en" data-theme="dark">');
+    expect(generatedPage({ title: "doc.md", body: "", nonce: "n1" })).toContain('<html lang="en" data-theme="auto">');
+    expect(generatedPage({ title: "doc.md", body: "", nonce: "n1", theme: "dark" })).toContain(
+      '<html lang="en" data-theme="dark">',
+    );
   });
 
   test("a page with an entry boots the change stream for its own document", () => {
-    const html = markdownPage({
-      source: "# hi\n",
-      name: "doc.md",
-      nonce: "n1",
-      id: "abc12345",
-      path: "docs/a%20b.md",
-    });
-    expect(html).toContain('"/__events/"');
-    expect(html).toContain('var ID = "abc12345",');
-    expect(html).toContain(', DOC = "docs/a%20b.md",');
-    expect(html).toContain(", INDEX = false;");
-    expect(html).toContain('setAttribute("role", "status")');
-    expect(html).toContain("File changed");
+    const script = markdownBoot() + "\n" + streamScript({ id: "abc12345", path: "docs/a%20b.md", index: false });
+    const page = generatedPage({ title: "doc.md", body: "# hi\n", nonce: "n1", script, assets: ["pele.js"] });
+    expect(page).toContain('"/__events/"');
+    expect(page).toContain('var ID = "abc12345",');
+    expect(page).toContain(', DOC = "docs/a%20b.md",');
+    expect(page).toContain(", INDEX = false;");
+    expect(page).toContain('setAttribute("role", "status")');
+    expect(page).toContain("File changed");
   });
 
   test("a page rendered without an entry carries no stream", () => {
-    expect(page("# hi\n")).not.toContain("__events");
+    expect(generatedPage({ title: "doc.md", body: "# hi\n", nonce: "n1" })).not.toContain("__events");
   });
 
   // The probe and the poll used to read 403/404/other three times each; one
   // verdict function is the only place those statuses are interpreted.
   test("the probe and the poll read a response through one verdict", () => {
-    const html = markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", id: "abc12345", path: "a.md" });
-    const body = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1]!;
+    const body = streamScript({ id: "abc12345", path: "a.md", index: false });
     expect(body.match(/function verdict\(/g)).toHaveLength(1);
     expect(body.match(/"URL expired/g)).toHaveLength(1);
     expect(body.match(/"no longer served"/g)).toHaveLength(1);
   });
 
   test("the emitted client source parses as javascript", () => {
-    const html = markdownPage({ source: "# hi\n", name: "doc.md", nonce: "n1", id: "abc12345", path: "a.md" });
-    const body = /<script nonce="n1">([\s\S]*?)<\/script>/.exec(html)?.[1];
+    const body = streamScript({ id: "abc12345", path: "a.md", index: false });
     expect(body).toBeTruthy();
-    expect(() => new Function(body!)).not.toThrow();
+    expect(() => new Function(body)).not.toThrow();
     // The first connection carries no counter, so a freshly rendered page
     // cannot be told about a change it already reflects.
     expect(body).toContain("seen ?");
   });
 
   test("the banner is fixed to the top and never pushes the content down", () => {
-    expect(page("# hi\n")).toContain("#openx-banner");
-    expect(page("# hi\n")).toMatch(/#openx-banner \{[^}]*position: fixed/);
+    const page = generatedPage({ title: "doc.md", body: "", nonce: "n1" });
+    expect(page).toContain("#openx-banner");
+    expect(page).toMatch(/#openx-banner \{[^}]*position: fixed/);
   });
 
-  test("the page references no external script or stylesheet", () => {
-    const html = page("# hi\n\n```js\nlet x = 1;\n```\n");
+  test("the page references no external script or stylesheet", async () => {
+    const { page } = await render("# hi\n\n```js\nlet x = 1;\n```\n");
     // The diagram renderer is the daemon's own bytes: every script tag must be
     // same-origin, and there is no stylesheet tag at all.
-    expect(html).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
-    expect(html).not.toMatch(/<script[^>]*src="http/i);
+    expect(page).not.toMatch(/<script[^>]*src="(?:[a-z]+:)?\/\//i);
+    expect(page).not.toMatch(/<script[^>]*src="http/i);
     // The only <link> is the icon, which is a data: URI; no stylesheet loads.
-    expect(html).not.toMatch(/<link\b(?![^>]*rel="icon")/i);
-    expect(html).not.toContain("@import");
-    expect(html).toContain("<style>");
+    expect(page).not.toMatch(/<link\b(?![^>]*rel="icon")/i);
+    expect(page).not.toContain("@import");
+    expect(page).toContain("<style>");
   });
 
-  test("frontmatter is shown as highlighted YAML on any Markdown file", () => {
-    const html = page(
+  test("frontmatter is shown as highlighted YAML on any Markdown file", async () => {
+    const { html, page } = await render(
       '---\nname: demo-skill\ndescription: "Line one\\nline two"\ntriggers:\n  - one\n---\n\n# Demo\n',
       "notes.md",
     );
@@ -275,11 +282,11 @@ describe("markdownPage", () => {
     // It is a code block, not a setext heading, and the body keeps its own.
     expect(html).not.toMatch(/<h2[^>]*>/);
     expect(html).toContain("<h1>Demo</h1>");
-    expect(html).toContain("<title>Demo</title>");
+    expect(page).toContain("<title>Demo</title>");
   });
 
-  test("a +++ block is TOML frontmatter, highlighted as toml", () => {
-    const html = page('+++\ntitle = "Demo"\ntags = ["a", "b"]\n+++\n\n# Demo\n', "post.md");
+  test("a +++ block is TOML frontmatter, highlighted as toml", async () => {
+    const { html } = await render('+++\ntitle = "Demo"\ntags = ["a", "b"]\n+++\n\n# Demo\n', "post.md");
     expect(html).toContain('<pre><code class="language-toml">');
     expect(html).toContain('<span class="token key property">title</span>');
     expect(html).toContain("+++");
@@ -287,30 +294,29 @@ describe("markdownPage", () => {
     expect(html).toContain("<h1>Demo</h1>");
   });
 
-  test("the file name no longer decides, and a body without a heading falls back to it", () => {
+  test("the file name no longer decides, and a body without a heading falls back to it", async () => {
     const source = "---\nname: demo-skill\n---\n\nProse.\n";
-    const skill = page(source, "SKILL.md");
-    expect(skill).toContain('<pre><code class="language-yaml">');
-    expect(skill).toContain("<p>Prose.</p>");
-    expect(skill).toContain("<title>SKILL.md</title>");
+    const skill = await render(source, "SKILL.md");
+    expect(skill.html).toContain('<pre><code class="language-yaml">');
+    expect(skill.html).toContain("<p>Prose.</p>");
+    expect(skill.page).toContain("<title>SKILL.md</title>");
     // A file without frontmatter is untouched.
-    const plain = page("# Plain\n", "SKILL.md");
-    expect(plain).not.toContain("language-yaml");
-    expect(plain).toContain("<title>Plain</title>");
+    const plain = await render("# Plain\n", "SKILL.md");
+    expect(plain.html).not.toContain("language-yaml");
+    expect(plain.page).toContain("<title>Plain</title>");
   });
 
-  test("a mermaid fence stays a language-mermaid block for the renderer", () => {
-    expect(page("```mermaid\ngraph TD; A-->B;\n```\n")).toContain(
-      '<code class="language-mermaid">',
-    );
+  test("a mermaid fence stays a language-mermaid block for the renderer", async () => {
+    const { html } = await render("```mermaid\ngraph TD; A-->B;\n```\n");
+    expect(html).toContain('<code class="language-mermaid">');
   });
 
-  test("a fence is coloured in the daemon; an unknown grammar keeps its escaped text", () => {
-    const js = page("```js\nconst a = \"<b>\" && x;\n```\n");
+  test("a fence is coloured in the daemon; an unknown grammar keeps its escaped text", async () => {
+    const js = (await render("```js\nconst a = \"<b>\" && x;\n```\n")).html;
     expect(js).toContain('<span class="token keyword">const</span>');
     // The source survives the decode-and-rehighlight round trip.
     expect(js).toContain('<span class="token string">"&lt;b>"</span>');
-    const unknown = page("```notagrammar\nif (a < b) return;\n```\n");
+    const unknown = (await render("```notagrammar\nif (a < b) return;\n```\n")).html;
     expect(unknown).toContain("if (a &lt; b) return;");
     expect(unknown).not.toContain('class="token');
   });
@@ -342,11 +348,14 @@ describe("FILE_CSP", () => {
 });
 
 describe("the page's embedded assets", () => {
-  const html = markdownPage({
-    source:
+  const html = generatedPage({
+    title: "d",
+    body: renderMarkdown(
       "# d\n\n```js\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n",
-    name: "doc.md",
+    ),
     nonce: "n1",
+    script: markdownBoot(),
+    assets: ["pele.js"],
   });
 
   test("loads only the diagram renderer from its own build hash, same-origin", () => {

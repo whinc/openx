@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { generatedPage } from "../src/page.ts";
@@ -473,6 +473,30 @@ describe("directoryView", () => {
     expect(findListing(root, "foo", { gitignore: false }).paths).toEqual([]);
     expect(findListing(root, "hidden", { hideHidden: true }).paths).toEqual([]);
     expect(findListing(root, "hidden", { hideHidden: false }).paths).toEqual([".hidden.log"]);
+  });
+
+  test("symlinks whose target leaves the root are not listed or searched", () => {
+    const outside = mkdtempSync(join(tmpdir(), "openx-outside-"));
+    try {
+      writeFileSync(join(outside, "secret.txt"), "secret");
+      put("inside.txt", "ok");
+      symlinkSync(outside, join(root, "escape-dir"));
+      symlinkSync(join(outside, "secret.txt"), join(root, "escape.txt"));
+      symlinkSync(join(root, "inside.txt"), join(root, "alias.txt"));
+      symlinkSync(join(root, "missing.txt"), join(root, "dangling.txt"));
+
+      const listed = treeListing(root, null).paths;
+      expect(listed).toContain("inside.txt");
+      expect(listed).toContain("alias.txt");
+      expect(listed).not.toContain("escape-dir/");
+      expect(listed).not.toContain("escape.txt");
+      expect(listed).not.toContain("dangling.txt");
+      expect(findListing(root, "escape").paths).toEqual([]);
+      expect(findListing(root, "secret").paths).toEqual([]);
+      expect(findListing(root, "alias").paths).toEqual(["alias.txt"]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   test("directory entries default the drawer pinned open and file entries stay folded", () => {

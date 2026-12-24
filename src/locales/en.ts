@@ -227,7 +227,6 @@ export const en = {
   "error.notEditable": "This file cannot be edited.",
   "error.saveNeedsParts": "A save request needs a path, content and baseline.",
   "error.contentText": "The content must be text.",
-  "error.overwriteBool": "The overwrite flag must be a boolean.",
   "error.baselineInvalid": "The baseline is not valid.",
   "error.saveConflict": "The file changed on disk since it was opened.",
   "error.tempCreate": "Could not create a temporary file.",

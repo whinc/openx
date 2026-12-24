@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { installChannel, isNewer, tagFromLocation } from "../src/upgrade.ts";
+import { installedMatchesTag, installChannel, isNewer, tagFromLocation } from "../src/upgrade.ts";
 
 describe("installChannel", () => {
   test("a compiled binary updates the file it was launched from", () => {
@@ -43,6 +43,15 @@ describe("tagFromLocation", () => {
     expect(tagFromLocation(null)).toBeNull();
     expect(tagFromLocation("https://github.com/whinc/openx/releases")).toBeNull();
     expect(tagFromLocation("https://github.com/whinc/openx/releases/tag/nightly")).toBeNull();
+  });
+});
+
+describe("installedMatchesTag", () => {
+  test("accepts only the exact version the tag names", () => {
+    expect(installedMatchesTag("0.14.0", "v0.14.0")).toBe(true);
+    expect(installedMatchesTag("0.14.0", "0.14.0")).toBe(true);
+    expect(installedMatchesTag("0.13.0", "v0.14.0")).toBe(false);
+    expect(installedMatchesTag(undefined, "v0.14.0")).toBe(false);
   });
 });
 

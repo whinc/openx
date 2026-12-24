@@ -1,17 +1,14 @@
-// The generated pages built on top of the page shell: a source or text file read
-// as code. Like markdownPage these are pure functions - no request, token or
-// socket - so a viewer cannot grow a policy of its own; the daemon decides, this
-// only renders.
+// The rendered bodies of the non-Markdown viewers: code, tables, SVG, download
+// cards, native media and notebooks. They are pure renderers - no request,
+// token or socket - so a viewer cannot grow a policy of its own; the daemon
+// decides, this only renders.
 
 import { highlight } from "./highlight.ts";
 import { escapeHtml } from "./html.ts";
-import type { Theme } from "./config.ts";
 import { t } from "./i18n.ts";
-import { formatBytes, generatedPage, generatedPageParts, renderMarkdown, sanitizeHtml, streamScript } from "./page.ts";
+import { formatBytes, renderMarkdown, sanitizeHtml } from "./page.ts";
 import { codeLanguage, extensionOf } from "./render-policy.ts";
-import { encodePath } from "./shared.ts";
 import { safeCut, textChunks } from "./stream.ts";
-import type { BrowserTreeShell as FileTreeShell } from "./ui/browser.tsx";
 
 /**
  * Bytes of source one Prism call sees. Prism's TypeScript grammar goes
@@ -19,82 +16,6 @@ import type { BrowserTreeShell as FileTreeShell } from "./ui/browser.tsx";
  * the total work a pathological single line can cause.
  */
 const STREAM_CHUNK = 2 * 1024;
-
-export interface CodePageInput {
-  /** The file's text, read by the caller. */
-  source: string;
-  /** The file name: the title, the heading and the source of the grammar. */
-  name: string;
-  nonce: string;
-  /** The entry the document is served under; without it there is no stream. */
-  id?: string;
-  /** The document's path relative to the served root, percent-encoded. */
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}
-
-/**
- * A source or text file as a page. The numbers are a second `<pre>` beside the
- * code rather than client script: both columns are `white-space: pre`, so a
- * wrapped or scrolled line cannot move the numbering out of step.
- */
-export function codePage({ source, name, nonce, id, path, theme, tree, sessions }: CodePageInput): string {
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + codeView(source, name).html;
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
-}
-
-/** The one generated-page shell shared by the per-file viewer pages. */
-function entryPage({
-  name,
-  body,
-  nonce,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-  bodyClass,
-}: {
-  name: string;
-  body: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-  bodyClass?: string;
-}): string {
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  return generatedPage({ title: name, body, nonce, script, theme, tree, sessions, bodyClass });
-}
-
-/** The viewer's markup alone: the page adds its heading, the pane does not. */
-export function codeView(source: string, name: string): { html: string } {
-  return { html: codeBody(source, name) };
-}
-
-function codeBody(source: string, name: string): string {
-  const text = source.replace(/\r\n?/g, "\n");
-  if (text === "") return `<p class="empty">${t("viewer.emptyFile")}</p>`;
-  // One trailing newline is the end of the last line, not a line of its own; it
-  // would otherwise print an unnumbered blank row the file does not have.
-  const shown = text.endsWith("\n") ? text.slice(0, -1) : text;
-  const count = shown.split("\n").length;
-  const numbers = Array.from({ length: count }, (_, index) => String(index + 1)).join("\n");
-  const language = codeLanguage(name);
-  const code = highlight(shown, language);
-  const className = language ? ` class="language-${escapeHtml(language)}"` : "";
-  return (
-    '<div class="code">' +
-    `<pre class="gutter" aria-hidden="true">${numbers}</pre>` +
-    `<pre class="source"><code${className}>${code}</code></pre>` +
-    "</div>"
-  );
-}
 
 /**
  * The code viewer streamed from disk. Line numbers follow after the source
@@ -171,65 +92,9 @@ export async function* codeViewStream(file: string, name: string): AsyncGenerato
   yield "</pre></div>";
 }
 
-/** The standalone code page, streamed. */
-export async function* codePageStream({
-  file,
-  name,
-  nonce,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-}: {
-  file: string;
-  name: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}): AsyncGenerator<string> {
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
-  yield parts.head;
-  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
-  yield* codeViewStream(file, name);
-  yield parts.tail;
-}
-
-export interface CsvPageInput {
-  /** The file's text, read by the caller. */
-  source: string;
-  /** The file name: the title and the heading. */
-  name: string;
-  nonce: string;
-  /** The field separator: a comma for csv, a tab for tsv. */
-  delimiter: string;
-  /** The entry the document is served under; without it there is no stream. */
-  id?: string;
-  /** The document's path relative to the served root, percent-encoded. */
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}
-
-/**
- * A csv or tsv file as a table: the first row is the header, every later row a
- * body row, and a cell's own markup is escaped rather than parsed. The row cap
- * is stated in the page instead of being silent.
- */
-export function csvPage({ source, name, nonce, delimiter, id, path, theme, tree, sessions }: CsvPageInput): string {
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + csvView(source, delimiter).html;
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
-}
-
-/** The table and its row note, without the page around them. */
-export function csvView(source: string, delimiter: string): { html: string } {
-  return { html: tableBody(parseRows(source, delimiter)) };
+interface CsvRow {
+  cells: string[];
+  blank: boolean;
 }
 
 /**
@@ -238,85 +103,6 @@ export function csvView(source: string, delimiter: string): { html: string } {
  * quotes belongs to the field. A CRLF is one ending wherever it appears, and a
  * last line without one is still a row.
  */
-function parseRows(source: string, delimiter: string): string[][] {
-  // The byte-order mark a spreadsheet writes is not part of the first name.
-  const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const rows: { cells: string[]; blank: boolean }[] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]!;
-    if (quoted) {
-      if (char === '"') {
-        // Two quotes in a row are one quote in the value, not the end.
-        if (text[index + 1] === '"') {
-          field += '"';
-          index++;
-        } else {
-          quoted = false;
-        }
-      } else if (char === "\r" && text[index + 1] === "\n") {
-        field += "\n";
-        index++;
-      } else {
-        field += char;
-      }
-      continue;
-    }
-    // A quote only opens a field at its start; anywhere else it is a literal.
-    if (char === '"' && field === "") {
-      quoted = true;
-    } else if (char === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[index + 1] === "\n") index++;
-      // A line with no field on it is a blank line: it may separate rows, but
-      // it is never a row of its own at the end of the file.
-      rows.push({ cells: [...row, field], blank: field === "" && row.length === 0 });
-      field = "";
-      row = [];
-    } else {
-      field += char;
-    }
-  }
-  // The last row is complete even when the file does not end with a newline.
-  if (field !== "" || row.length > 0) rows.push({ cells: [...row, field], blank: false });
-  // A newline ends the row above it rather than opening one; a trailing blank
-  // line is that same ending written twice, so it goes instead of printing an
-  // empty <tr> and counting towards the row total.
-  while (rows.length > 0 && rows[rows.length - 1]!.blank) rows.pop();
-  return rows.map((entry) => entry.cells);
-}
-
-/**
- * The table itself. Rows are padded to the widest one, so a short or over-long
- * line cannot shift every column after it; the header stays in the head.
- */
-function tableBody(rows: string[][]): string {
-  if (rows.length === 0 || (rows.length === 1 && rows[0]!.length === 1 && rows[0]![0] === "")) {
-    return `<p class="empty">${t("viewer.emptyTable")}</p>`;
-  }
-  const header = rows[0]!;
-  const data = rows.slice(1);
-  let columns = header.length;
-  for (const values of data) if (values.length > columns) columns = values.length;
-  const pad = (values: string[]): string[] =>
-    values.length >= columns ? values : [...values, ...new Array<string>(columns - values.length).fill("")];
-  const cell = (tag: "th" | "td", value: string): string => `<${tag}>${escapeHtml(value)}</${tag}>`;
-  const head = `<thead><tr>${pad(header).map((value) => cell("th", value)).join("")}</tr></thead>`;
-  const body = data.map((values) => `<tr>${pad(values).map((value) => cell("td", value)).join("")}</tr>`).join("");
-  return `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
-}
-
-
-interface CsvRow {
-  cells: string[];
-  blank: boolean;
-}
-
-/** The same RFC 4180 rules as parseRows, fed a chunk at a time. */
 async function* parseRowsStream(file: string, delimiter: string): AsyncGenerator<CsvRow> {
   let row: string[] = [];
   let field = "";
@@ -460,63 +246,6 @@ export async function* csvViewStream(file: string, delimiter: string): AsyncGene
   yield "</tbody></table></div>";
 }
 
-/** The standalone CSV/TSV page, streamed. */
-export async function* csvPageStream({
-  file,
-  name,
-  nonce,
-  delimiter,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-}: {
-  file: string;
-  name: string;
-  nonce: string;
-  delimiter: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}): AsyncGenerator<string> {
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
-  yield parts.head;
-  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
-  yield* csvViewStream(file, delimiter);
-  yield parts.tail;
-}
-
-export interface SvgPageInput {
-  /** The file name: the title, the heading and the image's alt text. */
-  name: string;
-  nonce: string;
-  /** The entry the document is served under; without it there is no stream. */
-  id?: string;
-  /** The document's path relative to the served root, percent-encoded. */
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}
-
-/**
- * An SVG as a page. The drawing is referenced from an `<img>`, a context where
- * script does not run, so the file is neither rewritten nor sanitised and a
- * navigation cannot execute what it carries.
- */
-export function svgPage({ name, nonce, id, path, theme, tree, sessions }: SvgPageInput): string {
-  const reference = escapeHtml(lastSegment(path === undefined || path === "" ? encodePath(name) : path));
-  const body =
-    `<h1 class="path">${escapeHtml(name)}</h1>` +
-    svgView(reference, name).html;
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
-}
-
 /**
  * An SVG referenced as an image from `reference`, which is already encoded:
  * a context where script does not run, so the file is neither rewritten nor
@@ -528,15 +257,6 @@ export function svgView(reference: string, name: string): { html: string } {
       `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
       `<p class="svg-note">${escapeHtml(t("viewer.svgNote"))}</p>`,
   };
-}
-
-/**
- * The file's own relative reference: its last segment, already percent-encoded,
- * which resolves against the page's own URL without repeating the directories
- * that URL already carries.
- */
-function lastSegment(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** The query pair the download button adds and the daemon recognises. */
@@ -582,31 +302,6 @@ export function downloadView({ name, size, href }: DownloadViewInput): string {
   );
 }
 
-export interface DownloadPageInput {
-  name: string;
-  size: number;
-  nonce: string;
-  /** The entry the document is served under; without it there is no stream. */
-  id?: string;
-  /** The document's path relative to the served root, percent-encoded. */
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}
-
-/**
- * A non-renderable file's landing page. The download link keeps the document's
- * own URL and adds the attachment query, which turns the response into an
- * attachment.
- */
-export function downloadPage({ name, size, nonce, id, path, theme, tree, sessions }: DownloadPageInput): string {
-  const base = lastSegment(path === undefined || path === "" ? encodePath(name) : path);
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + downloadView({ name, size, href: downloadHref(base) });
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
-}
-
 export type NativeKind = "image" | "video" | "audio" | "frame";
 
 /** The browser-native file's own markup, shared by the unified page. */
@@ -620,96 +315,10 @@ export function nativeView(kind: NativeKind, src: string, name: string): string 
         : `<iframe class="native-frame" src="${escapeHtml(src)}" title="${escapeHtml(name)}"></iframe>`;
 }
 
-/** A browser-native file wrapped in the same shell as the generated viewers. */
-export function nativePage({
-  name,
-  kind,
-  src,
-  nonce,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-}: {
-  name: string;
-  kind: NativeKind;
-  src: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}): string {
-  const body = nativeView(kind, src, name);
-  return entryPage({
-    name,
-    body,
-    nonce,
-    id,
-    path,
-    theme,
-    tree,
-    sessions,
-    bodyClass: kind === "frame" ? "native frame" : "native",
-  });
-}
-
-export interface NotebookPageInput {
-  /** The notebook's JSON text, read by the caller. */
-  source: string;
-  name: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  /** The configured page theme; auto follows the system. */
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}
-
 interface NotebookCell {
   cell_type?: unknown;
   source?: unknown;
   outputs?: unknown;
-}
-
-interface Notebook {
-  cells: NotebookCell[];
-  metadata?: unknown;
-}
-
-/**
- * A notebook that parses but is not nbformat 4 (no cells array) is as unreadable
- * as one that does not parse: both get one line rather than a page of JSON.
- */
-function parseNotebook(source: string): Notebook | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(source);
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null) return null;
-  const cells = (value as { cells?: unknown }).cells;
-  if (!Array.isArray(cells)) return null;
-  return { cells: cells as NotebookCell[], metadata: (value as { metadata?: unknown }).metadata };
-}
-
-/**
- * A notebook as a page: the cells in the order the author wrote them, each in
- * its own form. Nothing is executed here - the file's stored outputs are all
- * this page ever shows.
- */
-export function notebookPage({ source, name, nonce, id, path, theme, tree, sessions }: NotebookPageInput): string {
-  const body = `<h1 class="path">${escapeHtml(name)}</h1>` + notebookView(source).html;
-  return entryPage({ name, body, nonce, id, path, theme, tree, sessions });
-}
-
-/** The cells and their stored outputs, without the page around them. */
-export function notebookView(source: string): { html: string } {
-  return { html: notebookBody(parseNotebook(source)) };
 }
 
 /** The text a cell's source or an output's text carries: a string or lines. */
@@ -749,13 +358,6 @@ function notebookLanguage(metadata: unknown): string {
   const name = (stringField(info?.name) || stringField(kernel?.name)).toLowerCase();
   if (name === "") return "python";
   return PYTHON_KERNELS.has(name) ? "python" : name;
-}
-
-function notebookBody(notebook: Notebook | null): string {
-  if (notebook === null) return `<p class="empty">${t("viewer.notebookUnreadable")}</p>`;
-  if (notebook.cells.length === 0) return `<p class="empty">${t("viewer.notebookEmpty")}</p>`;
-  const language = notebookLanguage(notebook.metadata);
-  return notebook.cells.map((cell) => renderCell(cell, language)).join("");
 }
 
 function renderCell(cell: NotebookCell, language: string): string {
@@ -1303,30 +905,3 @@ export async function* notebookViewStream(file: string): AsyncGenerator<string> 
   if (count === 0) yield `<p class="empty">${t("viewer.notebookEmpty")}</p>`;
 }
 
-/** The standalone notebook page, streamed. */
-export async function* notebookPageStream({
-  file,
-  name,
-  nonce,
-  id,
-  path,
-  theme,
-  tree,
-  sessions,
-}: {
-  file: string;
-  name: string;
-  nonce: string;
-  id?: string;
-  path?: string;
-  theme?: Theme;
-  tree?: FileTreeShell;
-  sessions?: string;
-}): AsyncGenerator<string> {
-  const script = id ? streamScript({ id, path: path ?? "", index: false }) : "";
-  const parts = generatedPageParts({ title: name, nonce, script, theme, tree, sessions });
-  yield parts.head;
-  yield `<h1 class="path">${escapeHtml(name)}</h1>`;
-  yield* notebookViewStream(file);
-  yield parts.tail;
-}

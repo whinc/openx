@@ -129,8 +129,8 @@ describe("createEntryWatcher", () => {
   test("atomic-save temp names are ignored by both watching and polling", async () => {
     const backend = new FakeBackend();
     const { changes } = watcher(backend, { root: "/docs", path: "/docs", kind: "dir", exists: () => true });
-    backend.seen[0]!.listener(".openx-tmp-abc123");
-    backend.seen[0]!.listener("sub/.openx-tmp-def456");
+    backend.seen[0]!.listener(".openx-tmp-abc123def456");
+    backend.seen[0]!.listener("sub/.openx-tmp-def456abc123");
     backend.seen[0]!.listener("real.txt");
     await tick();
     expect(changes).toEqual([["real.txt"]]);
@@ -140,9 +140,31 @@ describe("createEntryWatcher", () => {
     polled.failWatch = true;
     const { changes: pollChanges } = watcher(polled, { root: "/docs", path: "/docs", kind: "dir" });
     await tick(30);
-    polled.files.set(".openx-tmp-abc123", "f:1:1");
+    polled.files.set(".openx-tmp-abc123def456", "f:1:1");
     await tick(40);
     expect(pollChanges).toEqual([]);
+  });
+
+  test("a file merely named like the temp prefix is not ignored", async () => {
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, { root: "/docs", path: "/docs", kind: "dir", exists: () => true });
+    backend.seen[0]!.listener(".openx-tmp-notes.md");
+    await tick();
+    expect(changes).toEqual([[".openx-tmp-notes.md"]]);
+  });
+
+  test("a burst with a rename reports the vanished path beside the surviving one", async () => {
+    const backend = new FakeBackend();
+    const { changes } = watcher(backend, {
+      root: "/docs",
+      path: "/docs",
+      kind: "dir",
+      exists: (rel) => rel === "notes.md",
+    });
+    backend.seen[0]!.listener("README.md");
+    backend.seen[0]!.listener("notes.md");
+    await tick();
+    expect(changes).toEqual([["README.md", "notes.md"]]);
   });
 
   test("a deletion is still reported when nothing in the burst exists", async () => {

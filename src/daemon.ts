@@ -100,6 +100,7 @@ import {
   bindWarning,
   encodePath,
   encodeSegment,
+  insideRoot,
   eventFrame,
   entryUrlFor,
   isWildcardAddress,
@@ -811,7 +812,10 @@ function serveDirectoryTarget(
     // one is read as a file by the browser, so the folder names itself first.
     const slashed = new URL(req.url).pathname.endsWith("/");
     const linkBase = (slashed || dirRel === "" ? "" : encodePath(dirRel) + "/") + insideBase;
-    return serveFileTarget(req, headers, state, entry, readme, readmeStat, filter, writable, true, false, {
+    // A framed navigation of a directory README gets the bare page, the same
+    // as a framed .md link in a served HTML preview.
+    const navigation = req.headers.get("sec-fetch-dest") !== "iframe";
+    return serveFileTarget(req, headers, state, entry, readme, readmeStat, filter, writable, navigation, false, {
       tree,
       backHref: entryDirHref(entry, dirRel, filter),
       linkBase,
@@ -1193,9 +1197,6 @@ function editSave(entry: RegistryEntry, body: Record<string, unknown>): Response
   if (typeof body.content !== "string") {
     return writeError(400, "bad-request", t("error.contentText"));
   }
-  if (body.overwrite !== undefined && typeof body.overwrite !== "boolean") {
-    return writeError(400, "bad-request", t("error.overwriteBool"));
-  }
   const baseline = parseBaseline(body.baseline);
   if (baseline === null) {
     return writeError(400, "bad-request", t("daemon.baselineParts"));
@@ -1305,6 +1306,34 @@ const WRITE_HANDLERS: Record<string, WriteHandler> = {
  * Authentication is the same origin cookie/token as every other route; write
  * mode and the entry's read-only state are checked before the body is read.
  */
+/**
+ * Reads a request body as UTF-8 text, counting bytes as they arrive so a body
+ * without a Content-Length cannot grow memory past the limit. Null means the
+ * limit was crossed.
+ */
+export async function readBodyText(req: Request, limit: number): Promise<string | null> {
+  const body = req.body;
+  if (body === null) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function serveWrite(req: Request, state: State, pathname: string): Promise<Response> {
   if (req.method !== "POST") return writeError(405, "method-not-allowed", t("daemon.usePost"));
   const match = WRITE_PATH.exec(pathname);
@@ -1320,8 +1349,8 @@ async function serveWrite(req: Request, state: State, pathname: string): Promise
   if (Number.isFinite(declared) && declared > WRITE_BODY_LIMIT) {
     return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
   }
-  const text = await req.text();
-  if (text.length > WRITE_BODY_LIMIT) {
+  const text = await readBodyText(req, WRITE_BODY_LIMIT);
+  if (text === null) {
     return writeError(400, "bad-request", t("daemon.bodyTooLarge"));
   }
   let parsed: unknown;
@@ -1601,8 +1630,7 @@ export function resolvePath(root: string, rawRest: string): string | null {
   } catch {
     return null;
   }
-  if (real !== root && !real.startsWith(root + sep)) return null;
-  return real;
+  return insideRoot(root, real) ? real : null;
 }
 
 /** The landing page as a response, for the root and for any navigation. */
@@ -2015,7 +2043,7 @@ function directoryEntryContaining(state: State, path: string): RegistryEntry | u
   let best: RegistryEntry | undefined;
   for (const entry of state.entries.values()) {
     if (entry.kind !== "dir") continue;
-    if (!path.startsWith(entry.root + sep)) continue;
+    if (!insideRoot(entry.root, path) || path === entry.root) continue;
     if (!best || entry.root.length > best.root.length) best = entry;
   }
   return best;
@@ -2043,7 +2071,7 @@ function idsCovering(state: State, path: string): string[] {
   const ids: string[] = [];
   for (const entry of state.entries.values()) {
     const direct = entry.path === path;
-    const inTree = entry.kind === "dir" && path.startsWith(entry.root + sep);
+    const inTree = entry.kind === "dir" && path !== entry.root && insideRoot(entry.root, path);
     if (direct || inTree) ids.push(entry.id);
   }
   return ids;
@@ -2098,6 +2126,18 @@ const RECENT_CHANGES = 512;
 
 const WATCH_DEBOUNCE_MS = 250;
 const WATCH_POLL_MS = 2_000;
+/** The openx save/move temp names: `.openx-tmp-` or `.openx-move-` plus 12 hex digits. */
+const OPENX_TEMP_NAME = /^\.openx-(?:tmp|move)-[0-9a-f]{12}$/;
+/** Names that editors create and rename away during an atomic save. */
+function isTemporaryName(rel: string): boolean {
+  const name = rel.slice(rel.lastIndexOf("/") + 1);
+  return (
+    name.startsWith(".") ||
+    name.endsWith("~") ||
+    /\.(?:tmp|swp|swx)$/i.test(name) ||
+    OPENX_TEMP_NAME.test(name)
+  );
+}
 
 const fsBackend: WatchBackend = {
   watch(dir, recursive, listener) {
@@ -2132,7 +2172,7 @@ const fsBackend: WatchBackend = {
           walk(full, rel);
           continue;
         }
-        if (entry.name.startsWith(".openx-tmp-")) continue;
+        if (OPENX_TEMP_NAME.test(entry.name)) continue;
         if (skip?.(rel, false)) continue;
         try {
           const stat = statSync(full);
@@ -2191,7 +2231,7 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     if (closed) return;
     const normalized = rel.split("\\").join("/");
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
-    if (name.startsWith(".openx-tmp-")) return;
+    if (OPENX_TEMP_NAME.test(name)) return;
     if (normalized === "" || isGitignore(normalized)) rules.invalidate();
     if (!relevant(normalized)) return;
     if (normalized !== "") {
@@ -2232,9 +2272,12 @@ export function createEntryWatcher(options: WatcherOptions): EntryWatcher {
     if (pending.size === 0) return;
     const paths = [...pending];
     pending.clear();
-    const kept = paths.filter((rel) => exists(rel));
+    const kept = new Set(paths.filter((rel) => exists(rel)));
     // Nothing in the burst survived: it was a deletion, and that still matters.
-    const report = kept.length > 0 ? kept : paths;
+    // Otherwise a vanished name is dropped only when it looks like an editor's
+    // temporary name, so a rename reports both the old and the new path.
+    const report =
+      kept.size > 0 ? paths.filter((rel) => kept.has(rel) || !isTemporaryName(rel)) : paths;
     if (report.length > 0) options.onChange(report);
   }
 
