@@ -6,7 +6,7 @@ import { opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { GitIgnore } from "./gitignore.ts";
-import { insideRoot as withinRoot } from "./shared.ts";
+import { insideRoot as withinRoot, resolveTreePath, visibleEntryRead } from "./path-containment.ts";
 
 export interface TreeListOptions {
   /** The root a .gitignore rule set belongs to; defaults to the listed directory. */
@@ -70,30 +70,6 @@ function order(a: { name: string; dir: boolean }, b: { name: string; dir: boolea
   return byName(a.name, b.name);
 }
 
-/**
- * One entry as the tree shows it: a symlink whose target leaves the served root
- * is skipped the way resolvePath refuses it on open; a broken link is skipped too.
- */
-function visibleEntry(
-  dir: string,
-  entry: Dirent,
-  rootReal: string,
-): { name: string; dir: boolean } | null {
-  if (!entry.isSymbolicLink()) return { name: entry.name, dir: entry.isDirectory() };
-  let real: string;
-  try {
-    real = realpathSync(join(dir, entry.name));
-  } catch {
-    return null;
-  }
-  if (!withinRoot(rootReal, real)) return null;
-  try {
-    return { name: entry.name, dir: statSync(real).isDirectory() };
-  } catch {
-    return null;
-  }
-}
-
 function readLevel(dir: string, rootReal: string): { name: string; dir: boolean }[] {
   let entries: Dirent[];
   try {
@@ -103,7 +79,7 @@ function readLevel(dir: string, rootReal: string): { name: string; dir: boolean 
   }
   const visible: { name: string; dir: boolean }[] = [];
   for (const entry of entries) {
-    const item = visibleEntry(dir, entry, rootReal);
+    const item = visibleEntryRead(dir, entry, rootReal);
     if (item !== null) visible.push(item);
   }
   return visible.sort(order);
@@ -173,7 +149,7 @@ function singleDirectoryChild(
     // Stop at the first entry that rules out a chain: reading a large folder
     // to the end just to learn it has a sibling would scan it on every open.
     for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
-      const visible = visibleEntry(dir, entry, rootReal);
+      const visible = visibleEntryRead(dir, entry, rootReal);
       if (visible === null) continue;
       const childDir = visible.dir;
       const rel = prefix + entry.name + (childDir ? "/" : "");
@@ -448,25 +424,9 @@ export function findListing(
   return { paths, ignored };
 }
 
-/**
- * A tree path resolved under `dir`. The value arrives decoded (it came from a
- * query parameter), so it is validated the same way a request path is and never
- * handed to a decoder again.
- */
+/** The tree read policy: the path is already decoded, so it is never decoded twice. */
 export function treePath(dir: string, rel: string): string | null {
-  const parts: string[] = [];
-  for (const part of rel.split("/")) {
-    if (part === "") continue;
-    if (part === "." || part === ".." || part.includes("\u0000")) return null;
-    parts.push(part);
-  }
-  let real: string;
-  try {
-    real = realpathSync(join(dir, ...parts));
-  } catch {
-    return null;
-  }
-  return withinRoot(dir, real) ? real : null;
+  return resolveTreePath(dir, rel);
 }
 
 const README_PLACES = [".github/", "", "docs/"];

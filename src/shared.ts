@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
 import pkg from "../package.json";
 
 export const APP = "openx";
@@ -25,11 +25,7 @@ export const DEFAULT_PORT = 8087;
 export const DEFAULT_IDLE = 600;
 export const FORBIDDEN_LINE = "openx: token missing or expired — re-run the command that printed this URL";
 
-/** True when `path` is `root` or below it; a root of "/" needs no doubled separator. */
-export function insideRoot(root: string, path: string): boolean {
-  if (path === root) return true;
-  return path.startsWith(root.endsWith(sep) ? root : root + sep);
-}
+export { insideRoot } from "./path-containment.ts";
 
 /** The whole cold-start path is one deadline; nothing inside it extends it. */
 export const START_BUDGET_MS = 15_000;

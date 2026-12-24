@@ -25,6 +25,7 @@ import {
 import { GitIgnore } from "./gitignore.ts";
 import type { Language, Theme } from "./config.ts";
 import { setLanguage, t } from "./i18n.ts";
+import { insideRoot, resolveRequestPath } from "./path-containment.ts";
 import {
   baseHeaders,
   contentDisposition,
@@ -107,7 +108,6 @@ import {
   bindWarning,
   encodePath,
   encodeSegment,
-  insideRoot,
   eventFrame,
   entryUrlFor,
   isWildcardAddress,
@@ -1614,31 +1614,9 @@ function readSample(file: string): Uint8Array {
   }
 }
 
-/**
- * The request path is split before anything is decoded, each segment is decoded
- * on its own, and the joined result is realpath'd and must stay inside root:
- * a symlink pointing out of the tree is a 404.
- */
+/** The read policy for a request path; see path-containment.ts. */
 export function resolvePath(root: string, rawRest: string): string | null {
-  const parts: string[] = [];
-  for (const segment of rawRest.split("/")) {
-    if (!segment) continue;
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      return null;
-    }
-    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\0")) return null;
-    parts.push(decoded);
-  }
-  let real: string;
-  try {
-    real = realpathSync(join(root, ...parts));
-  } catch {
-    return null;
-  }
-  return insideRoot(root, real) ? real : null;
+  return resolveRequestPath(root, rawRest);
 }
 
 /** The landing page as a response, for the root and for any navigation. */

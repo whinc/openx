@@ -43,9 +43,10 @@ bundle that hydrates only the tree.
   page's URL. It builds to `assets/directory.js` (about 280 KB minified; the exact
   bytes are in `src/assets.generated.ts`), produced by
   `scripts/vendor-assets.ts` from the working tree and checked by rebuilding it.
-- `treePath()` validates the `?file=` value the way a request path is validated: decoded
-  once by the URL parser, refused if any segment is `.` or `..`, then realpath'd and required
-  to stay inside the page's directory.
+- The tree read policy (`treePath`, now in `src/path-containment.ts`) resolves a decoded
+  tree path under the page's directory without decoding it again: segments `.` and `..` are
+  refused, then the result is realpath'd and required to stay inside that directory. The
+  `?file=` query it once validated was retired when directory pages unified on `/<id>/<path>`.
 
 ## Consequences
 

@@ -9,8 +9,15 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { t } from "./i18n.ts";
-import { insideRoot } from "./shared.ts";
+import { t, type MessageKey } from "./i18n.ts";
+import {
+  parseRelativeDirParts,
+  parseRelativeParts,
+  PathViolation,
+  resolveWriteEntry,
+  resolveWriteParent,
+  validateWriteName,
+} from "./path-containment.ts";
 
 export type CreateKind = "file" | "dir";
 
@@ -230,37 +237,75 @@ function mapSystemError(error: unknown, fallback: string): FsError {
   return new FsError("io", fallback);
 }
 
+/** How fs-ops words a violation its messages differ by operation. */
+interface WritePathMessages {
+  emptyPath: MessageKey;
+  missing: MessageKey;
+  system: MessageKey;
+}
+
+const DEFAULT_PATH_MESSAGES: WritePathMessages = {
+  emptyPath: "error.chooseFile",
+  missing: "error.gone",
+  system: "error.invalidPath",
+};
+
+function asFsPathError(error: unknown, messages: Partial<WritePathMessages> = {}): FsError {
+  if (!(error instanceof PathViolation)) throw error;
+  const words = { ...DEFAULT_PATH_MESSAGES, ...messages };
+  switch (error.reason) {
+    case "relative-root":
+      return new FsError("invalid-path", t("error.relativeRoot"));
+    case "segments":
+      return new FsError("invalid-path", t("error.segments"));
+    case "invalid-name":
+      return new FsError("invalid-path", t("error.invalidName"));
+    case "invalid-chars":
+      return new FsError("invalid-path", t("error.invalidChars"));
+    case "empty-path":
+      return new FsError("invalid-path", t(words.emptyPath));
+    case "parent-missing":
+      return new FsError("not-found", t("error.parentMissing"));
+    case "parent-not-dir":
+      return new FsError("invalid-path", t("error.parentNotDir"));
+    case "parent-io":
+      return mapSystemError(error.cause, t("error.parentMissing"));
+    case "symlink-write":
+      return new FsError("outside-root", t("error.symlinkWrite"));
+    case "outside-root":
+      return new FsError("outside-root", t("error.outsideRoot"));
+    case "missing":
+      return new FsError("not-found", t(words.missing));
+    case "io":
+      return mapSystemError(error.cause, t(words.system));
+    case "symlink-entry":
+      return new FsError("outside-root", t("error.symlinkEdit"));
+  }
+}
+
 function relativeParts(value: unknown): string[] {
-  if (value === undefined || value === "") return [];
-  if (typeof value !== "string" || value.includes("\0") || value.includes("\\") || value.startsWith("/")) {
-    throw new FsError("invalid-path", t("error.relativeRoot"));
+  try {
+    return parseRelativeParts(value);
+  } catch (error) {
+    throw asFsPathError(error);
   }
-  const parts = value.split("/");
-  for (const part of parts) {
-    if (part === "" || part === "." || part === "..") {
-      throw new FsError("invalid-path", t("error.segments"));
-    }
-  }
-  return parts;
 }
 
 /** Like relativeParts, but one trailing slash on a folder path is allowed. */
 function relativeDirParts(value: unknown): string[] {
-  let candidate = value;
-  if (typeof candidate === "string" && candidate.endsWith("/") && candidate.length > 1) {
-    candidate = candidate.slice(0, -1);
+  try {
+    return parseRelativeDirParts(value);
+  } catch (error) {
+    throw asFsPathError(error);
   }
-  return relativeParts(candidate);
 }
 
 function validName(value: unknown): string {
-  if (typeof value !== "string" || value === "" || value === "." || value === "..") {
-    throw new FsError("invalid-path", t("error.invalidName"));
+  try {
+    return validateWriteName(value);
+  } catch (error) {
+    throw asFsPathError(error);
   }
-  if (/[\u0000-\u001f\u007f/\\]/.test(value)) {
-    throw new FsError("invalid-path", t("error.invalidChars"));
-  }
-  return value;
 }
 
 function realRootOf(root: string): string {
@@ -280,44 +325,13 @@ function realRootOf(root: string): string {
   return real;
 }
 
-function withinRoot(realRoot: string, path: string): boolean {
-  return insideRoot(realRoot, path);
-}
-
-/**
- * The existing parent directory for a create, with every component checked as
- * a real directory and not a symlink. A symlink anywhere on the way is refused
- * outright, whether it points out of the root or not.
- */
+/** The existing parent directory for a create, through the write policy. */
 function resolveParent(realRoot: string, parent: unknown): { dir: string; parts: string[] } {
-  const parts = relativeParts(parent);
-  let current = realRoot;
-  for (const part of parts) {
-    const next = join(current, part);
-    let stat;
-    try {
-      stat = lstatSync(next);
-    } catch (error) {
-      throw mapSystemError(error, t("error.parentMissing"));
-    }
-    if (stat.isSymbolicLink()) {
-      throw new FsError("outside-root", t("error.symlinkWrite"));
-    }
-    if (!stat.isDirectory()) {
-      throw new FsError("invalid-path", t("error.parentNotDir"));
-    }
-    current = next;
-  }
-  let real: string;
   try {
-    real = realpathSync(current);
+    return resolveWriteParent(realRoot, parent);
   } catch (error) {
-    throw mapSystemError(error, t("error.parentMissing"));
+    throw asFsPathError(error);
   }
-  if (real !== current || !withinRoot(realRoot, real)) {
-    throw new FsError("outside-root", t("error.outsideRoot"));
-  }
-  return { dir: current, parts };
 }
 
 function makeEntry(parentDir: string, name: string, kind: CreateKind, rel: string): CreatedEntry {
@@ -386,27 +400,25 @@ export function createEntry(root: string, options: CreateOptions): CreatedEntry 
  * refused too: editing never reads or replaces a link's destination.
  */
 function resolveEditableTarget(realRoot: string, value: unknown): { target: string; dir: string; rel: string; stat: Stats } {
-  const parts = relativeParts(value);
-  if (parts.length === 0) throw new FsError("invalid-path", t("error.chooseFile"));
-  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
-  const name = parts[parts.length - 1]!;
-  const target = join(parent.dir, name);
-  let stat;
+  let resolved;
   try {
-    stat = lstatSync(target);
+    resolved = resolveWriteEntry(realRoot, value, { symlinkEntry: "refuse" });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      throw new FsError("not-found", t("error.fileGone"));
-    }
-    throw mapSystemError(error, t("error.readFile"));
+    throw asFsPathError(error, {
+      emptyPath: "error.chooseFile",
+      missing: "error.fileGone",
+      system: "error.readFile",
+    });
   }
-  if (stat.isSymbolicLink()) {
-    throw new FsError("outside-root", t("error.symlinkEdit"));
-  }
-  if (!stat.isFile()) {
+  if (!resolved.stat.isFile()) {
     throw new FsError("not-editable", t("error.onlyFiles"));
   }
-  return { target, dir: parent.dir, rel: [...parent.parts, name].join("/"), stat };
+  return {
+    target: resolved.target,
+    dir: resolved.dir,
+    rel: resolved.parts.join("/"),
+    stat: resolved.stat,
+  };
 }
 
 function binaryContent(bytes: Uint8Array): boolean {
@@ -565,6 +577,11 @@ export function editabilityOf(root: string, path: unknown): Editability {
   }
 }
 
+/**
+ * Maps a served path to a slash-separated path relative to the root. Pure string
+ * work on paths the caller already realpath'd; containment is re-proved by
+ * editabilityAt, so this is a mapping rather than a security verdict.
+ */
 function relativeToServedRoot(root: string, dir: string, path: string): string | null {
   const rel = relative(root, join(dir, path)).split(sep).join("/");
   if (rel === "" || rel === ".." || rel.startsWith("../") || rel.startsWith("/")) return null;
@@ -1160,23 +1177,22 @@ interface ResolvedSource {
 }
 
 function resolveSource(realRoot: string, rawPath: unknown): ResolvedSource {
-  const parts = relativeParts(rawPath);
-  if (parts.length === 0) {
-    throw new FsError("invalid-path", t("error.chooseEntry"));
-  }
-  const parent = resolveParent(realRoot, parts.slice(0, -1).join("/"));
-  const name = parts[parts.length - 1]!;
-  const source = join(parent.dir, name);
-  let stat: Stats;
+  let resolved;
   try {
-    stat = lstatSync(source);
+    resolved = resolveWriteEntry(realRoot, rawPath, { symlinkEntry: "allow" });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      throw new FsError("not-found", t("error.gone"));
-    }
-    throw mapSystemError(error, t("error.readEntry"));
+    throw asFsPathError(error, {
+      emptyPath: "error.chooseEntry",
+      missing: "error.gone",
+      system: "error.readEntry",
+    });
   }
-  return { name, source, stat, parts };
+  return {
+    name: resolved.name,
+    source: resolved.target,
+    stat: resolved.stat,
+    parts: resolved.parts,
+  };
 }
 
 function countContents(dir: string): { files: number; folders: number } {
