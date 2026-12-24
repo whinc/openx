@@ -3,21 +3,10 @@
 import { createElement } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { TreeAside } from "../ui/tree-aside.tsx";
-import type { EntryKind } from "../shared.ts";
-import { DEFAULT_TREE_FILTERS, type TreeViewState } from "../tree-prefs.ts";
+import type { TreeAsideData } from "../browser-contract.ts";
+import { DEFAULT_TREE_FILTERS } from "../tree-prefs.ts";
 
-export interface AsideData {
-  empty: boolean;
-  label: string;
-  rootHref: string;
-  paneName: string | null;
-  writable?: boolean;
-  entryKind?: EntryKind;
-  gitignore?: boolean;
-  hideHidden?: boolean;
-  initialView?: TreeViewState;
-  remembered?: boolean;
-}
+export type AsideData = TreeAsideData;
 
 export function mountAside(data: AsideData, paths: string[]): void {
   const host = document.getElementById("tree-aside-root");

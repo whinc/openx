@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import type { TreeData } from "../src/browser-contract.ts";
 import { generatedPage } from "../src/page.ts";
 import { setLanguage } from "../src/i18n.ts";
 import { findListing, treeListing } from "../src/tree.ts";
@@ -29,29 +30,6 @@ function put(rel: string, body = ""): void {
   const target = join(root, rel);
   mkdirSync(join(target, ".."), { recursive: true });
   writeFileSync(target, body);
-}
-
-interface TreeData {
-  paths: string[];
-  unloadedDirectories: string[];
-  initialExpandedPaths: string[];
-  initialSelectedPaths: string[];
-  entry: string;
-  dir: string;
-  rootPath: string;
-  name: string;
-  selected: string | null;
-  query: string | null;
-  writable?: boolean;
-  editable?: string[];
-  entryKind: "file" | "dir";
-  gitignore: boolean;
-  hideHidden: boolean;
-  hiddenByDirectory: Record<string, number>;
-  ignoredPaths?: string[];
-  ignoredTarget: boolean;
-  ignoredIsDir: boolean;
-  flattenEmptyDirectories?: boolean;
 }
 
 function treeData(html: string): TreeData {

@@ -11,7 +11,14 @@ import { getLanguage, t } from "../i18n.ts";
 import { formatBytes } from "../page.ts";
 import { editabilityForListing, type Editability } from "../fs-ops.ts";
 import { GitIgnore } from "../gitignore.ts";
-import type { EntryKind } from "../shared.ts";
+import {
+  encodePath,
+  entryDirHref,
+  entryFileHref,
+  entryRootHref,
+  type EntryKind,
+  type TreeData,
+} from "../browser-contract.ts";
 import { treeListing } from "../tree.ts";
 import { treeOptions, treeSurface } from "../tree-options.ts";
 import { DEFAULT_TREE_FILTERS, defaultTreeView, type TreeViewState } from "../tree-prefs.ts";
@@ -99,7 +106,7 @@ export function browserTree({
       );
   const remembered = treeView !== null;
   const initialView = treeView ?? defaultTreeView(entryKind);
-  const rootHref = `/${entryId}/${query === null ? "" : `?q=${encodeURIComponent(query)}`}`;
+  const rootHref = entryRootHref(entryId, query);
   const asideProps = {
     treeHtml,
     empty,
@@ -115,7 +122,7 @@ export function browserTree({
     remembered,
   };
   const asideHtml = renderToString(<TreeAside {...asideProps} />);
-  const data = {
+  const data: TreeData = {
     ...options,
     entry: entryId,
     dir: "",
@@ -400,11 +407,6 @@ function rootListing(dir: string, paths: string[]): ListingEntry[] {
   return entries;
 }
 
-/** A tree path as a URL: segments encoded, slashes kept. */
-function linkPath(path: string): string {
-  return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
-}
-
 export interface DirectoryViewInput {
   id: string;
   /** Absolute directory being listed. */
@@ -451,7 +453,10 @@ export function directoryView({
   const entries = rootListing(dir, paths);
   const files = paths.filter((path) => !path.endsWith("/"));
   const empty = paths.length === 0;
-  const base = dirRel === "" ? "" : linkPath(dirRel) + "/";
+  const hrefFor = (rel: string, dir: boolean): string => {
+    const full = dirRel === "" ? rel : `${dirRel}/${rel}`;
+    return dir ? entryDirHref(id, full) : entryFileHref(id, full);
+  };
   const view = (
     <div className="pane-empty">
       <h1>{folder}</h1>
@@ -497,7 +502,7 @@ export function directoryView({
                 {entries.slice(0, LISTING_LIMIT).map((entry) => (
                   <tr key={entry.path} data-ignored={ignored.has(entry.path) ? "true" : undefined}>
                     <td className="name">
-                      <a href={`/${id}/${base}${linkPath(entry.path)}${entry.dir ? "/" : ""}`}>
+                      <a href={hrefFor(entry.path, entry.dir)}>
                         {entry.dir ? `${entry.name}/` : entry.name}
                       </a>
                     </td>

@@ -11,7 +11,7 @@ import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
 import { MoveHost } from "../client/move.tsx";
 import { SettingsDialog } from "../client/settings.tsx";
-import type { EntryKind } from "../shared.ts";
+import { encodePath, type EntryKind } from "../browser-contract.ts";
 import {
   DEFAULT_TREE_FILTERS,
   defaultTreeView,
@@ -66,11 +66,6 @@ function GearIcon() {
       <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
     </svg>
   );
-}
-
-/** A tree path as a URL: segments encoded, slashes kept. */
-function linkPath(path: string): string {
-  return path.split("/").filter(Boolean).map((part) => encodeURIComponent(part)).join("/");
 }
 
 export function TreeAside({
@@ -257,7 +252,7 @@ export function TreeAside({
                 <ul>
                   {paths.map((path) => (
                     <li key={path}>
-                      <a href={path.endsWith("/") ? `${linkPath(path)}/` : `${linkPath(path)}`}>{path}</a>
+                      <a href={encodePath(path)}>{path}</a>
                     </li>
                   ))}
                 </ul>

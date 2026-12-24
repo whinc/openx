@@ -16,7 +16,15 @@ import {
 import type { Stats } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
+import {
+  encodePath,
+  encodeSegment,
+  type EntryKind,
+} from "./browser-contract.ts";
 import pkg from "../package.json";
+
+export { encodePath, encodeSegment };
+export type { EntryKind };
 
 export const APP = "openx";
 export const VERSION: string = pkg.version;
@@ -59,8 +67,6 @@ export interface ServerRecord {
   /** Minted by the starter, echoed by the daemon: identifies one lock generation. */
   nonce: string;
 }
-
-export type EntryKind = "file" | "dir";
 
 export interface Entry {
   id: string;
@@ -427,18 +433,11 @@ export function uniqueId(taken: (candidate: string) => boolean, draw: () => stri
   throw new Error("could not allocate an entry id");
 }
 
-/** encodeURIComponent leaves characters the unreserved set excludes. */
-export function encodeSegment(segment: string): string {
-  // encodeURIComponent already leaves the unreserved set (A-Z a-z 0-9 - _ . ~)
-  // alone; these five are the extra bytes it keeps and a path segment cannot.
-  return encodeURIComponent(segment).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-}
-
 /** The URL path of `target` under an entry's served root and prefix. */
 export function canonicalPath(prefix: string, root: string, target: string): string {
   if (target === root) return prefix + "/";
   const rel = target.slice(root.length + 1);
-  return prefix + "/" + rel.split("/").map(encodeSegment).join("/");
+  return prefix + "/" + encodePath(rel);
 }
 
 export function entryPrefix(entry: Entry): string {
@@ -490,11 +489,6 @@ export interface StatusEntry {
   readOnly: boolean;
   /** True after the idle window released the session; the URL stays restorable. */
   released?: boolean;
-}
-
-/** Percent-encodes every segment but keeps the separators a path needs. */
-export function encodePath(value: string): string {
-  return value.split("/").map(encodeSegment).join("/");
 }
 
 /** `<id>\t<path>\t<root>\t<watcher>\t<missing>\t<registered>\t<read-only>`, tab-separated. */

@@ -20,7 +20,12 @@ import {
   writeGitignore,
   writeHidden,
 } from "../tree-prefs.ts";
-import type { EntryKind } from "../shared.ts";
+import {
+  encodePath,
+  entryDirHref,
+  entryFileHref,
+  type TreeData,
+} from "../browser-contract.ts";
 import { mountAside, type AsideData } from "./aside.ts";
 import { askConfirm } from "./confirm.tsx";
 import {
@@ -38,43 +43,6 @@ import {
 } from "./directory-helpers.ts";
 import { askMove } from "./move.tsx";
 import { openTreeMenu, type OpenTreeMenuHandle, type TreeMenuSection } from "./tree-menu.tsx";
-
-interface TreeData {
-  id: string;
-  paths: string[];
-  unloadedDirectories: string[];
-  initialExpandedPaths: string[];
-  initialSelectedPaths: string[];
-  entry: string;
-  /** The page's directory, entry-relative and already percent-encoded. */
-  dir: string;
-  /** The served root as an absolute path, for the pane's absolute-path toggle. */
-  rootPath: string;
-  /** The folder's own name, for the tree's accessible name. */
-  name: string;
-  /** The configured UI language for the client's own messages. */
-  language: Language;
-  /** The filter the address carried, restored on the first paint. */
-  query: string | null;
-  selected: string | null;
-  /** The shelf island's props. */
-  aside: AsideData;
-  /** Present only on a writable directory entry; absent on read-only pages. */
-  writable?: boolean;
-  /** Tree-relative file paths the server found editable; absent on read-only pages. */
-  editable?: string[];
-  /** The entry kind, and the config defaults for hiding .gitignore matches and dotfiles. */
-  entryKind: EntryKind;
-  gitignore: boolean;
-  hideHidden: boolean;
-  /** Hidden direct entries per listed directory, for the filter count notice. */
-  hiddenByDirectory?: Record<string, number>;
-  /** Visible tree paths matched by a .gitignore rule, for the muted row style. */
-  ignoredPaths?: string[];
-  /** Whether the current page target is itself ignored by .gitignore. */
-  ignoredTarget: boolean;
-  ignoredIsDir: boolean;
-}
 
 interface ChildPage {
   paths: string[];
@@ -114,18 +82,6 @@ const FOCUS_KEY = "openx-tree-focus";
 /** Which folders are open, remembered per page so a file does not close them. */
 const EXPANDED_KEY = "openx-tree-open";
 
-function segment(path: string): string {
-  return path.split("/").map((part) => encodeURIComponent(part)).join("/");
-}
-
-/** The daemon encodes this way in /__tree paths and SSE change events. */
-function encodeRelPath(path: string): string {
-  return path
-    .split("/")
-    .map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()))
-    .join("/");
-}
-
 function decodePath(path: string): string {
   return path
     .split("/")
@@ -136,22 +92,16 @@ function decodePath(path: string): string {
 
 /** The page's own URL for a file or folder, with the slashes left readable. */
 function urlFor(file: string): string {
-  const url = new URL(window.location.href);
   // The filter travels with the reader: opening a file from a narrowed list
   // must not reopen the whole folder.
-  const query = url.searchParams.get("q");
-  url.pathname = "/" + data!.entry + "/" + segment(file);
-  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
-  return url.toString();
+  const query = new URL(window.location.href).searchParams.get("q");
+  return new URL(entryFileHref(data!.entry, file, query), window.location.href).toString();
 }
 
 /** The directory URL of a folder relative to the entry root. */
 function dirUrl(dir: string): string {
-  const url = new URL(window.location.href);
-  const query = url.searchParams.get("q");
-  url.pathname = "/" + data!.entry + "/" + (dir === "" ? "" : segment(dir) + "/");
-  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
-  return url.toString();
+  const query = new URL(window.location.href).searchParams.get("q");
+  return new URL(entryDirHref(data!.entry, dir, query), window.location.href).toString();
 }
 
 function remembered(key: string): string[] {
@@ -230,7 +180,7 @@ function boot(data: TreeData): void {
       [...dirs].map(async (directory) => {
         try {
           const response = await fetch(
-            `/__tree/${data.entry}/${trail}${directory === "" ? "" : segment(directory)}?gitignore=0&hidden=0`,
+            `/__tree/${data.entry}/${trail}${directory === "" ? "" : encodePath(directory)}?gitignore=0&hidden=0`,
           );
           if (!response.ok) return;
           const page = (await response.json()) as ChildPage;
@@ -447,7 +397,7 @@ function boot(data: TreeData): void {
   };
   /** Tells this page's change stream that a path came from its own action. */
   const markOwnChange = (entryRelPath: string): void => {
-    const encoded = encodeRelPath(entryRelPath);
+    const encoded = encodePath(entryRelPath);
     const deadline = Date.now() + 5000;
     const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
     if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
@@ -471,7 +421,7 @@ function boot(data: TreeData): void {
     }
   };
   const clearOwnChange = (entryRelPath: string): void => {
-    const encoded = encodeRelPath(entryRelPath);
+    const encoded = encodePath(entryRelPath);
     const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
     if (bridge.__openxOwnChanges !== undefined) delete bridge.__openxOwnChanges[encoded];
     try {
@@ -491,7 +441,7 @@ function boot(data: TreeData): void {
   const markOwnSubtreeChange = (entryRelPath: string): void => {
     const bridge = window as unknown as { __openxOwnChanges?: Record<string, number> };
     if (bridge.__openxOwnChanges === undefined) bridge.__openxOwnChanges = {};
-    bridge.__openxOwnChanges[encodeRelPath(entryRelPath.replace(/\/+$/, "")) + "/"] = Date.now() + 5000;
+    bridge.__openxOwnChanges[encodePath(entryRelPath.replace(/\/+$/, "")) + "/"] = Date.now() + 5000;
   };
   interface WriteResponse<T> {
     ok: boolean;
@@ -757,7 +707,7 @@ function boot(data: TreeData): void {
         display.setAttribute("href", dirUrl(parent));
       }
     }
-    const encoded = encodeRelPath(newSelected);
+    const encoded = encodePath(newSelected);
     for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
       "figure.svg img, .native-image img, .native-media video, .native-media audio, iframe.native-frame",
     )) {
@@ -808,7 +758,7 @@ function boot(data: TreeData): void {
     if (editor !== null) {
       editor.treePath = newSelected;
       editor.entryPath = servedPathForTree(newSelected);
-      setEditorHook(encodeRelPath(editor.entryPath), editor.onExternalChange);
+      setEditorHook(encodePath(editor.entryPath), editor.onExternalChange);
       updatePaneMeta(newSelected);
       return;
     }
@@ -1248,9 +1198,8 @@ function boot(data: TreeData): void {
     });
   };
   const navigateToEntryInPlace = (entryPath: string): void => {
-    const url = new URL("/" + data.entry + "/" + segment(entryPath), window.location.origin);
     const query = new URL(window.location.href).searchParams.get("q");
-    url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
+    const url = new URL(entryFileHref(data.entry, entryPath, query), window.location.origin);
     history.replaceState(null, "", url.toString());
     void refreshPaneFromUrl(url.toString());
   };
@@ -1747,7 +1696,7 @@ function boot(data: TreeData): void {
       onExternalChange,
     };
     editor = state;
-    setEditorHook(encodeRelPath(entryPath), onExternalChange);
+    setEditorHook(encodePath(entryPath), onExternalChange);
     textarea.addEventListener("input", () => {
       stateLabel.textContent = isEditorDirty() ? t("editor.editingUnsaved") : t("editor.editing");
     });
@@ -1958,7 +1907,7 @@ function boot(data: TreeData): void {
   const fetchTreeChildren = async (
     dir: string,
   ): Promise<{ paths: string[]; unloaded: string[]; editable: string[]; hidden: number; ignored: string[] }> => {
-    const url = `/__tree/${data.entry}/${dir === "" ? "" : segment(dir)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`;
+    const url = `/__tree/${data.entry}/${dir === "" ? "" : encodePath(dir)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`;
     const response = await fetch(url);
     if (!response.ok) throw new Error(`listing failed with ${response.status}`);
     const page = (await response.json()) as ChildPage;
@@ -2080,7 +2029,7 @@ function boot(data: TreeData): void {
     const trail = data.dir === "" ? "" : data.dir + "/";
     try {
       const response = await fetch(
-        `/__tree/${data.entry}/${trail}${segment(directory)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`,
+        `/__tree/${data.entry}/${trail}${encodePath(directory)}?gitignore=${hideIgnored ? 1 : 0}&hidden=${hideHidden ? 1 : 0}`,
         { signal },
       );
       if (!response.ok) throw new Error(`listing failed with ${response.status}`);

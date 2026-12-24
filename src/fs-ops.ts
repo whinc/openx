@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
+import { encodeLegacyPath } from "./browser-contract.ts";
 import { t, type MessageKey } from "./i18n.ts";
 import {
   parseRelativeDirParts,
@@ -1279,16 +1280,12 @@ function trashedCandidate(name: string, isDir: boolean, attempt: number): string
   return name.slice(0, dot) + " " + attempt + name.slice(dot);
 }
 
-function encodeTrashPath(path: string): string {
-  return path.split("/").map((part) => encodeURIComponent(part)).join("/");
-}
-
 function trashInfoText(source: string, now: Date): string {
   const pad = (value: number): string => String(value).padStart(2, "0");
   const date =
     now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
     "T" + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
-  return "[Trash Info]\nPath=" + encodeTrashPath(source) + "\nDeletionDate=" + date + "\n";
+  return "[Trash Info]\nPath=" + encodeLegacyPath(source) + "\nDeletionDate=" + date + "\n";
 }
 
 function mapDeleteError(error: unknown, fallback: string): FsError {

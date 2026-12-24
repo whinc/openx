@@ -1,3 +1,4 @@
+import { entryDirHref } from "../browser-contract.ts";
 import { t } from "../i18n.ts";
 
 export function stripTrailingSlash(path: string): string {
@@ -21,15 +22,8 @@ export function joinRel(...parts: string[]): string {
 /** The directory URL of a tree folder under the entry root, filter kept. */
 export function directoryUrlFor(current: string, entry: string, folder: string): string {
   const url = new URL(current);
-  const trail = folder
-    .split("/")
-    .filter((part) => part !== "")
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  url.pathname = `/${entry}/${trail}/`;
   const query = url.searchParams.get("q");
-  url.search = query === null || query === "" ? "" : "?q=" + encodeURIComponent(query);
-  return url.toString();
+  return new URL(entryDirHref(entry, folder, query), url.origin).toString();
 }
 
 /** Tree-relative path for a served-root-relative path, or null when outside the page's folder. */

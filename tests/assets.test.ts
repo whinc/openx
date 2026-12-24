@@ -114,6 +114,7 @@ describe("vendor-assets --check", () => {
       // The client bundle is rebuilt from src/client, so the check needs it and
       // the tree options it shares with the server.
       cpSync(join(repo, "src", "client"), join(dir, "src", "client"), { recursive: true });
+      cpSync(join(repo, "src", "browser-contract.ts"), join(dir, "src", "browser-contract.ts"));
       cpSync(join(repo, "src", "tree-options.ts"), join(dir, "src", "tree-options.ts"));
       cpSync(join(repo, "src", "tree-prefs.ts"), join(dir, "src", "tree-prefs.ts"));
       cpSync(join(repo, "src", "i18n.ts"), join(dir, "src", "i18n.ts"));

@@ -16,6 +16,11 @@ import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
 import {
+  entryDirHref as contractEntryDirHref,
+  entryFileHref,
+  withToken,
+} from "./browser-contract.ts";
+import {
   isReadOnlyEntry,
   markerAfterDisableWrite,
   markerForNewEntry,
@@ -107,9 +112,7 @@ import {
   VERSION,
   bindWarning,
   encodePath,
-  encodeSegment,
   eventFrame,
-  entryUrlFor,
   isWildcardAddress,
   lanDiscovery,
   mintNonce,
@@ -432,7 +435,7 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
     // points at concrete content.
     if (entry.kind === "file" && rest === "/") {
       const next = new URL(url.toString());
-      next.pathname = `/${entry.id}/${encodeSegment(basename(entry.path))}`;
+      next.pathname = entryFileHref(entry.id, basename(entry.path));
       return redirect(next, headers);
     }
     if (entry.released) {
@@ -633,7 +636,7 @@ function sessionsFor(state: State, currentId: string): string {
       kind: entry.kind,
       name,
       path: shortenHome(entry.path),
-      href: entry.kind === "dir" ? "/" + entry.id + "/" : "/" + entry.id + "/" + encodeSegment(name),
+      href: entry.kind === "dir" ? contractEntryDirHref(entry.id) : entryFileHref(entry.id, name),
       current: entry.id === currentId,
       missing: pathMissing(entry.path),
       released: entry.released,
@@ -663,8 +666,7 @@ function servedRel(entry: Entry, file: string): string {
 
 /** The canonical URL of a directory under an entry, always with a trailing slash. */
 function entryDirHref(entry: Entry, rel: string, filter: string | null): string {
-  const base = rel === "" ? "/" + entry.id + "/" : "/" + entry.id + "/" + encodePath(rel) + "/";
-  return filter ? base + "?q=" + encodeURIComponent(filter) : base;
+  return contractEntryDirHref(entry.id, rel, filter);
 }
 
 /** The URL's last segment, already percent-encoded. */
@@ -2036,9 +2038,9 @@ function directoryEntryContaining(state: State, path: string): RegistryEntry | u
 }
 
 function describe(state: State, entry: RegistryEntry, target: string, reused: boolean, dir: boolean) {
-  let url = entryUrlFor(state.origin, entry, target, state.token);
-  // A directory is always linked with a trailing slash, reused paths included.
-  if (dir && !url.includes("/?token=")) url = url.replace("?token=", "/?token=");
+  const rel = target === entry.root ? "" : target.slice(entry.root.length + 1);
+  const href = dir ? contractEntryDirHref(entry.id, rel) : entryFileHref(entry.id, rel);
+  const url = withToken(state.origin, href, state.token);
   return { id: entry.id, path: target, url, ...(reused ? { reused: true } : {}) };
 }
 
