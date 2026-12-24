@@ -143,15 +143,25 @@ describe("readPersistedState", () => {
     expect(readPersistedState(file)?.entries[0]!.released).toBe(false);
   });
 
-  test("a read-only entry keeps its flag across a saved-state round trip", () => {
+  test("a read-only directory keeps its flag across a saved-state round trip", () => {
     const file = join(temp(), "state.json");
     const base = sample();
     const state: PersistedState = {
       ...base,
-      entries: [{ ...base.entries[0]!, readOnly: true }],
+      entries: [{ ...base.entries[0]!, kind: "dir", readOnly: true }],
     };
     writePersistedState(file, state);
     expect(readPersistedState(file)?.entries[0]!.readOnly).toBe(true);
+  });
+
+  test("a file entry dropped from the read-only column never persists a marker", () => {
+    const file = join(temp(), "state.json");
+    const base = sample();
+    writeFileSync(
+      file,
+      JSON.stringify({ ...base, entries: [{ ...base.entries[0]!, readOnly: true }] }),
+    );
+    expect(readPersistedState(file)?.entries[0]!.readOnly).toBe(false);
   });
 });
 
@@ -165,6 +175,10 @@ describe("toPersistedEntry", () => {
     };
     expect(toPersistedEntry({ ...base, readOnly: true }).readOnly).toBe(true);
     expect(toPersistedEntry(base).readOnly).toBe(false);
+    // Status folds kind === "file" into the read-only column; the persisted marker stays dir-only.
+    expect(
+      toPersistedEntry({ ...base, kind: "file", readOnly: true }).readOnly,
+    ).toBe(false);
     expect(toPersistedEntry({ ...base, released: true }).released).toBe(true);
     expect(toPersistedEntry(base).released).toBe(false);
   });

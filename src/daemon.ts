@@ -15,6 +15,13 @@ import {
 import type { Dirent, Stats } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ASSET_BUILD, loadAsset } from "./assets.ts";
+import {
+  isReadOnlyEntry,
+  markerAfterDisableWrite,
+  markerForNewEntry,
+  persistedMarker,
+  writeAccess,
+} from "./entry-access.ts";
 import { GitIgnore } from "./gitignore.ts";
 import type { Language, Theme } from "./config.ts";
 import { setLanguage, t } from "./i18n.ts";
@@ -432,7 +439,7 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
       if (!navigation) return plain("Released", 410);
       return releasedResponse(req, headers, state, entry);
     }
-    const writable = state.write && entry.kind === "dir" && !entry.readOnly;
+    const writable = writeAccess(entry, state.write).writable;
     return serveResource(req, headers, state, entry, rest, navigation, writable);
   } catch (error) {
     log(state, `request failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1090,7 +1097,7 @@ function serveTree(req: Request, state: State, pathname: string): Response {
   }
   // A file entry's tree is read-only: its served root is the file's folder,
   // which the tree may browse, but the entry itself is a single file.
-  const writable = state.write && entry.kind === "dir" && !entry.readOnly;
+  const writable = writeAccess(entry, state.write).writable;
   // A filter is asked of the daemon because the tree has only loaded the levels
   // the reader opened: a name three folders down is not in its model yet.
   const params = new URL(req.url).searchParams;
@@ -1137,10 +1144,11 @@ function writableEntry(state: State, id: string): RegistryEntry | Response {
   if (entry === undefined) return writeError(404, "not-found", t("daemon.noEntry"));
   if (entry.released) return writeError(410, "released", t("released.title"));
   touchEntry(entry);
-  if (!state.write) return writeError(403, "forbidden", t("daemon.writeOff"));
-  if (entry.kind !== "dir") return writeError(403, "forbidden", t("daemon.fileEntryReadOnly"));
-  if (entry.readOnly) return writeError(403, "forbidden", t("daemon.entryReadOnly"));
-  return entry;
+  const access = writeAccess(entry, state.write);
+  if (access.writable) return entry;
+  if (access.denial === "write-mode-off") return writeError(403, "forbidden", t("daemon.writeOff"));
+  if (access.denial === "file-entry") return writeError(403, "forbidden", t("daemon.fileEntryReadOnly"));
+  return writeError(403, "forbidden", t("daemon.entryReadOnly"));
 }
 
 /**
@@ -1812,7 +1820,7 @@ async function handleOp(
         missing: pathMissing(entry.path),
         registeredAt: entry.registeredAt,
         reused: [...entry.reused],
-        readOnly: entry.kind === "file" || entry.readOnly,
+        readOnly: isReadOnlyEntry(entry),
         released: entry.released,
       }));
       return reply(true, {
@@ -1914,7 +1922,7 @@ function resumeEntries(state: State, saved: PersistedState): void {
       reused: [...persisted.reused],
       counter: persisted.counter,
       recent: [],
-      readOnly: persisted.readOnly === true,
+      readOnly: persistedMarker(persisted),
       released: persisted.released === true,
       lastActive: Date.now(),
     };
@@ -2005,13 +2013,13 @@ function register(
     if (existing) {
       // A plain re-registration never lifts an existing marker; the flag can
       // only tighten an entry, and restoring writes means closing it first.
-      if (disableWrite) existing.readOnly = true;
+      if (disableWrite) existing.readOnly = markerAfterDisableWrite(existing);
       return describe(state, existing, path, false, dir);
     }
 
     const container = directoryEntryContaining(state, path);
     if (container && (!container.released || restoreEntry(state, container))) {
-      if (disableWrite) container.readOnly = true;
+      if (disableWrite) container.readOnly = markerAfterDisableWrite(container);
       if (!container.reused.includes(path)) container.reused.push(path);
       return describe(state, container, path, true, dir);
     }
@@ -2025,7 +2033,7 @@ function register(
       reused: [],
       counter: 0,
       recent: [],
-      readOnly: disableWrite && dir,
+      readOnly: markerForNewEntry(dir ? "dir" : "file", disableWrite),
       released: false,
       lastActive: Date.now(),
     };

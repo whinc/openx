@@ -4,6 +4,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { persistedMarker } from "./entry-access.ts";
 import type { EntryKind } from "./shared.ts";
 
 /** The shape this build reads and writes; a future change bumps it. */
@@ -18,7 +19,7 @@ export interface PersistedEntry {
   registeredAt: string;
   /** The last change id a page may have seen; keeps reconnects monotonic. */
   counter: number;
-  /** A per-entry read-only marker set at registration; survives restart. */
+  /** The --disable-write marker; only directory entries carry one; survives restart. */
   readOnly: boolean;
   /** True after the idle window released the session; the entry stays restorable. */
   released: boolean;
@@ -44,7 +45,7 @@ export function toPersistedEntry(entry: {
     reused: Array.isArray(entry.reused) ? [...entry.reused] : [],
     registeredAt: entry.registeredAt ?? new Date().toISOString(),
     counter: typeof entry.counter === "number" ? entry.counter : 0,
-    readOnly: entry.readOnly === true,
+    readOnly: persistedMarker({ kind: entry.kind, readOnly: entry.readOnly === true }),
     released: entry.released === true,
   };
 }
@@ -122,7 +123,7 @@ export function readPersistedState(file: string): PersistedState | null {
       registeredAt:
         typeof entry.registeredAt === "string" ? entry.registeredAt : new Date(0).toISOString(),
       counter: typeof entry.counter === "number" ? entry.counter : 0,
-      readOnly: entry.readOnly === true,
+      readOnly: persistedMarker({ kind: entry.kind!, readOnly: entry.readOnly === true }),
       released: entry.released === true,
     });
   }

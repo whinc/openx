@@ -105,7 +105,7 @@ are already open or because the daemon declined the fifth. The page receives `ev
 poll`, closes its stream and asks `/__events/<id>?last=<n>` every 5 s instead. A poll is a
 short request, not a held connection, so it never occupies one of the four stream slots.
 
-**Read-only entry** — An entry carrying the persisted `readOnly` marker (registered with `--disable-write`), or any file entry, which is always read-only. Write requests against it answer 403 and its page renders no write controls or hooks. The marker is entry-level: `--disable-write` on a subpath that folds into an existing directory entry marks that container entry read-only as a whole.
+**Read-only entry** — An entry carrying the persisted `readOnly` marker (registered with `--disable-write`), or any file entry, which is always read-only. Write requests against it answer 403 and its page renders no write controls or hooks. Only directory entries carry the persisted marker; a file entry's read-only state is derived from its kind and is never written to state. The marker is entry-level: `--disable-write` on a subpath that folds into an existing directory entry marks that container entry read-only as a whole.
 
 **Registration** — The IPC `register` operation: one invocation hands the daemon a list of
 paths, the daemon validates and arms them all before publishing any, and answers with one
