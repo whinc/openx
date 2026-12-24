@@ -12,6 +12,25 @@ export function parentTreeDir(path: string): string {
   return cut === -1 ? "" : path.slice(0, cut + 1);
 }
 
+/**
+ * The hidden count for one listed directory after the kept selected rows the
+ * server did not apply: kept rows the page does not show are subtracted once.
+ */
+export function hiddenAfterKeep(
+  prefix: string,
+  page: { paths: string[]; unloaded: string[]; hidden: number },
+  kept: Iterable<string>,
+): number {
+  const shown = new Set(page.paths);
+  let keptHidden = 0;
+  for (const path of kept) {
+    if (parentTreeDir(path) !== prefix) continue;
+    const leaf = path.slice(prefix.length);
+    if (!shown.has(leaf) && !page.unloaded.includes(leaf)) keptHidden += 1;
+  }
+  return Math.max(0, page.hidden - keptHidden);
+}
+
 export function joinRel(...parts: string[]): string {
   return parts
     .flatMap((part) => part.split("/"))

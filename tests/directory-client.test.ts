@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   createSelectedReveal,
   directoryUrlFor,
+  hiddenAfterKeep,
   isFolderLinkClick,
   joinRel,
   movePathProblem,
@@ -34,6 +35,14 @@ describe("directory client helpers", () => {
     expect(directoryUrlFor("http://127.0.0.1:1/abcd1234/a%20b/", "abcd1234", "a b/c d/deep/")).toBe(
       "http://127.0.0.1:1/abcd1234/a%20b/c%20d/deep/",
     );
+  });
+
+  test("hidden counts subtract kept rows the page did not apply, once per row", () => {
+    const kept = new Set(["a/.env", "a/", "sub/"]);
+    expect(hiddenAfterKeep("", { paths: ["shown.txt"], unloaded: ["sub/"], hidden: 2 }, kept)).toBe(1);
+    expect(hiddenAfterKeep("a/", { paths: ["visible.txt"], unloaded: [], hidden: 1 }, kept)).toBe(0);
+    expect(hiddenAfterKeep("a/", { paths: [".env"], unloaded: [], hidden: 1 }, kept)).toBe(1);
+    expect(hiddenAfterKeep("", { paths: [], unloaded: [], hidden: 0 }, kept)).toBe(0);
   });
 
   test("rename and move remap tree paths and the selected open file", () => {

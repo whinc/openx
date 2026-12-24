@@ -109,18 +109,18 @@ function cookieValue(header: string | null | undefined, name: string): string | 
   return null;
 }
 
+function flagValue(raw: string | null, fallback: boolean): boolean {
+  return raw === "1" ? true : raw === "0" ? false : fallback;
+}
+
 /** The filter choices the browser mirrored into cookies, else the config defaults. */
 export function filtersFromCookie(
   header: string | null | undefined,
   fallback: TreeFilterPrefs,
 ): TreeFilterPrefs {
-  const parse = (name: string, value: boolean): boolean => {
-    const raw = cookieValue(header, name);
-    return raw === "1" ? true : raw === "0" ? false : value;
-  };
   return {
-    gitignore: parse(TREE_GITIGNORE_KEY, fallback.gitignore),
-    hideHidden: parse(TREE_HIDDEN_KEY, fallback.hideHidden),
+    gitignore: flagValue(cookieValue(header, TREE_GITIGNORE_KEY), fallback.gitignore),
+    hideHidden: flagValue(cookieValue(header, TREE_HIDDEN_KEY), fallback.hideHidden),
   };
 }
 
@@ -128,13 +128,9 @@ export const treeFiltersFromCookie = filtersFromCookie;
 
 /** The filter choices the /__tree query carried, else the daemon's config defaults. */
 export function filtersFromQuery(params: URLSearchParams, fallback: TreeFilterPrefs): TreeFilterPrefs {
-  const parse = (name: string, value: boolean): boolean => {
-    const raw = params.get(name);
-    return raw === "1" ? true : raw === "0" ? false : value;
-  };
   return {
-    gitignore: parse("gitignore", fallback.gitignore),
-    hideHidden: parse("hidden", fallback.hideHidden),
+    gitignore: flagValue(params.get("gitignore"), fallback.gitignore),
+    hideHidden: flagValue(params.get("hidden"), fallback.hideHidden),
   };
 }
 

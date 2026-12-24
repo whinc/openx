@@ -24,6 +24,7 @@ import { askConfirm } from "./confirm.tsx";
 import {
   createSelectedReveal,
   directoryUrlFor,
+  hiddenAfterKeep,
   isFolderLinkClick,
   joinRel,
   parentTreeDir,
@@ -1947,15 +1948,7 @@ function boot(data: TreeData): void {
         page: { paths: string[]; unloaded: string[]; editable: string[]; hidden: number; ignored: string[] },
       ): void => {
         loaded.add(prefix);
-        // Kept selected rows stay visible and are never counted as hidden.
-        const shown = new Set(page.paths);
-        let keptHidden = 0;
-        for (const path of kept) {
-          if (parentTreeDir(path) !== prefix) continue;
-          const leaf = path.slice(prefix.length);
-          if (!shown.has(leaf) && !page.unloaded.includes(leaf)) keptHidden += 1;
-        }
-        nextHidden.set(prefix, Math.max(0, page.hidden - keptHidden));
+        nextHidden.set(prefix, hiddenAfterKeep(prefix, page, kept));
         for (const path of page.ignored) nextIgnored.add(prefix + path);
         const unloadedHere = new Set(page.unloaded);
         for (const path of page.paths) {
