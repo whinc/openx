@@ -1734,37 +1734,22 @@ done
 kill -0 "$pid2" 2>/dev/null && pass "an idle release keeps the daemon alive" || bad "an idle release keeps the daemon alive"
 [ -f "$tmp/rt-idle/server.json" ] && pass "an idle release keeps server.json" || bad "an idle release keeps server.json"
 
-got=$(req -o "$tmp/idle-released.html" -w '%{http_code} %{content_type}' -b "$ijar" -H 'Sec-Fetch-Dest: document' "$old_path")
-case $got in
-  "200 text/html"*) pass "the idle link stays on the release page" ;;
-  *) bad "the idle link stays on the release page" "$got" ;;
-esac
-grep -q "data-released-restore=\"$old_id\"" "$tmp/idle-released.html" \
-  && grep -q 'data-released-error' "$tmp/idle-released.html" \
-  && pass "the release page offers a restore button" \
-  || bad "the release page offers a restore button"
-grep -q "data-session-restore=\"$old_id\"" "$tmp/idle-released.html" \
-  && grep -q 'data-session-close-released' "$tmp/idle-released.html" \
-  && pass "the release page carries the sessions switcher with restore and close-released" \
-  || bad "the release page carries the sessions switcher with restore and close-released"
 got=$(code -b "$ijar" "$old_path")
 [ "$got" = "410" ] && pass "a non-navigation request to a released link is 410" || bad "a non-navigation request to a released link is 410" "got $got"
-
-restore_out=$(req -X POST -b "$ijar" "http://127.0.0.1:$port2/__sessions/$old_id/restore")
-printf '%s' "$restore_out" | grep -q '"ok":true' && pass "restore accepts a POST" || bad "restore accepts a POST" "$restore_out"
-got=$(req -o "$tmp/idle-restored.out" -w '%{http_code}' -b "$ijar" "$old_path")
-[ "$got" = "200" ] && grep -q hello "$tmp/idle-restored.out" \
-  && pass "a restored session serves its old URL again" \
-  || bad "a restored session serves its old URL again" "got $got"
-req -o "$tmp/idle-restored.html" -b "$ijar" -H 'Sec-Fetch-Dest: document' "$old_path"
-grep -q 'data-released-restore' "$tmp/idle-restored.html" \
-  && bad "a refresh after restore leaves the release page" \
-  || pass "a refresh after restore leaves the release page"
+got=$(req -o "$tmp/idle-released.html" -w '%{http_code} %{content_type}' -b "$ijar" -H 'Sec-Fetch-Dest: document' "$old_path")
+case $got in
+  "200 text/html"*) grep -q hello "$tmp/idle-released.html" \
+    && pass "a navigation to a released link restores it and serves its content" \
+    || bad "a navigation to a released link restores it and serves its content" "$(head -c 200 "$tmp/idle-released.html")" ;;
+  *) bad "a navigation to a released link restores it and serves its content" "$got" ;;
+esac
 line=$(OPENX_RUNTIME_DIR="$tmp/rt-idle" "$cli_bin" ls 2>/dev/null | awk -F '\t' -v want="$old_id" '$1 == want')
 case $(printf '%s' "$line" | awk -F '\t' '{print $4}') in
-  watching|polling|off) pass "a restored entry reports a watcher again" ;;
-  *) bad "a restored entry reports a watcher again" "$line" ;;
+  watching|polling|off) pass "an auto-restored entry reports a watcher again" ;;
+  *) bad "an auto-restored entry reports a watcher again" "$line" ;;
 esac
+restore_out=$(req -X POST -b "$ijar" "http://127.0.0.1:$port2/__sessions/$old_id/restore")
+printf '%s' "$restore_out" | grep -q '"ok":true' && pass "restore accepts a POST" || bad "restore accepts a POST" "$restore_out"
 
 # restoring a vanished path fails on the release page and stays retryable
 printf 'gone\n' >"$tmp/work/gone.txt"
@@ -1781,6 +1766,20 @@ while [ "$i" -lt 80 ]; do
 done
 [ "$gone_released" = "1" ] && pass "a second entry releases on its own" || bad "a second entry releases on its own"
 rm -f "$tmp/work/gone.txt"
+gone_path=${gone_url%%\?*}
+got=$(req -o "$tmp/gone-release.html" -w '%{http_code} %{content_type}' -b "$ijar" -H 'Sec-Fetch-Dest: document' "$gone_path")
+case $got in
+  "200 text/html"*) grep -q "data-released-restore=\"$gone_id\"" "$tmp/gone-release.html" \
+    && grep -q 'class="released-error" role="alert" data-released-error>' "$tmp/gone-release.html" \
+    && pass "a navigation that cannot restore lands on the release page with the error" \
+    || bad "a navigation that cannot restore lands on the release page with the error" "$(head -c 300 "$tmp/gone-release.html")" ;;
+  *) bad "a navigation that cannot restore lands on the release page with the error" "$got" ;;
+esac
+grep -q 'data-session-restore' "$tmp/gone-release.html" \
+  && bad "the sessions switcher has no restore button on a released row" \
+  || grep -q 'data-session-close-released' "$tmp/gone-release.html" \
+    && pass "the sessions switcher has no restore button on a released row" \
+    || bad "the sessions switcher has no restore button on a released row"
 gone_restore=$(req -o "$tmp/gone-restore.json" -w '%{http_code}' -X POST "http://127.0.0.1:$port2/__sessions/$gone_id/restore?token=$gone_tok")
 [ "$gone_restore" = "409" ] && grep -q 'cannot be restored' "$tmp/gone-restore.json" \
   && pass "restoring a vanished path refuses with a message" \

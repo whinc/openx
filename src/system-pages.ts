@@ -78,10 +78,12 @@ export interface ReleasedPageInput {
   theme?: Theme;
   /** Server-rendered open-sessions menu. */
   sessions?: string;
+  /** True when the automatic restore attempt failed. */
+  failed?: boolean;
 }
 
-/** The page a released entry answers a navigation with: a notice and one restore button. */
-export function releasedPage({ id, name, path, nonce, theme, sessions }: ReleasedPageInput): string {
+/** The page a released entry answers a failed navigation with: a notice and one retry button. */
+export function releasedPage({ id, name, path, nonce, theme, sessions, failed }: ReleasedPageInput): string {
   const body = [
     '<section class="released-card">',
     '<p class="released-kicker">openx</p>',
@@ -91,7 +93,7 @@ export function releasedPage({ id, name, path, nonce, theme, sessions }: Release
     '<div class="released-actions">',
     `<button type="button" class="released-restore" data-released-restore="${escapeHtml(id)}" data-restoring="${escapeHtml(t("released.restoring"))}" data-failed="${escapeHtml(t("released.failed"))}"><span data-restore-label>${escapeHtml(t("released.restore"))}</span></button>`,
     "</div>",
-    '<p class="released-error" role="alert" data-released-error hidden></p>',
+    `<p class="released-error" role="alert" data-released-error${failed ? "" : " hidden"}>${failed ? escapeHtml(t("released.missing")) : ""}</p>`,
     "</section>",
   ].join("");
   return generatedPage({

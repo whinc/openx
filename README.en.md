@@ -124,7 +124,7 @@ hide_hidden = false
 
 | Key | Description | Default |
 | --- | --- | --- |
-| `idle` | Seconds without activity before a session releases its watchers and event streams; the link stays on a release page with a restore button; `0` never releases | `600` |
+| `idle` | Seconds without activity before a session releases its watchers and event streams; the link stays and restores the session automatically when opened (a release page appears if the path is gone); `0` never releases | `600` |
 | `theme` | Default page theme: `light`, `dark`, or `auto` (follow the system) | `auto` |
 | `language` | Page interface language: `en` or `zh-CN` | `en` |
 | `write` | Allow modifying files on directory pages; off by default, read the write risks below before enabling | `false` |
@@ -136,9 +136,9 @@ hide_hidden = false
 ## Worth knowing
 
 - One background daemon serves every path on port 8087. After 10 idle minutes (`idle`), a session
-  releases its watchers and event streams while the link stays on a release page; `--idle 0` never
-  releases. The sessions switcher at the top right releases, restores or closes released sessions;
-  `openx close` revokes directly.
+  releases its watchers and event streams while the link stays and restores the session automatically
+  when opened; `--idle 0` never releases. The sessions switcher at the top right releases a session
+  or closes all released sessions; `openx close` revokes directly.
 - A link carries a token, so it can go to someone on the same network, never somewhere public.
   `openx ~/notes/x.md` is served through `~/notes`; do not open a directory that holds keys.
 - Write mode is off by default: a directory entry becomes writable only after `write = true` and

@@ -72,7 +72,6 @@ export function SessionMenu({ items }: { items: SessionItem[] }) {
         aria-label={t("sessions.title")}
         data-label-released={t("sessions.released")}
         data-label-release={t("sessions.release")}
-        data-label-restore={t("sessions.restore")}
         data-label-close-released={t("sessions.closeReleased", { count: "{{count}}" })}
         data-confirm-close-released={t("sessions.closeReleasedConfirm")}
         data-action-failed={t("sessions.actionFailed")}
@@ -139,16 +138,7 @@ export function SessionMenu({ items }: { items: SessionItem[] }) {
                       {inner}
                     </a>
                   )}
-                  {item.released ? (
-                    <button
-                      type="button"
-                      className="session-action"
-                      data-session-restore={item.id}
-                      data-session-href={item.href}
-                    >
-                      {t("sessions.restore")}
-                    </button>
-                  ) : (
+                  {item.released ? null : (
                     <button type="button" className="session-action" data-session-release={item.id}>
                       {t("sessions.release")}
                     </button>
@@ -235,13 +225,7 @@ export const SESSION_MENU_SCRIPT = `(function () {
       link.replaceWith(anchor);
     }
     var button = row.querySelector(".session-action");
-    if (button) {
-      button.removeAttribute("data-session-release");
-      button.setAttribute("data-session-restore", row.getAttribute("data-session-row") || "");
-      button.setAttribute("data-session-href", row.getAttribute("data-session-href") || "");
-      button.textContent = panel.getAttribute("data-label-restore") || "";
-      button.disabled = false;
-    }
+    if (button) button.remove();
     updateCloseAll(details);
   }
   function release(button, details) {
@@ -254,22 +238,6 @@ export const SESSION_MENU_SCRIPT = `(function () {
       .then(function () {
         var row = button.closest("li.session-row");
         if (row) markReleased(row, details);
-      })
-      .catch(function (error) {
-        button.disabled = false;
-        showError(panel, (error && error.message) || "");
-      });
-  }
-  function restore(button, details) {
-    var panel = panelOf(details);
-    var id = button.getAttribute("data-session-restore");
-    if (!id) return;
-    button.disabled = true;
-    showError(panel, "");
-    post(panel, "/__sessions/" + encodeURIComponent(id) + "/restore")
-      .then(function () {
-        var href = button.getAttribute("data-session-href") || "/" + id + "/";
-        location.href = href;
       })
       .catch(function (error) {
         button.disabled = false;
@@ -309,12 +277,6 @@ export const SESSION_MENU_SCRIPT = `(function () {
       if (releaseButton) {
         event.preventDefault();
         release(releaseButton, details);
-        return;
-      }
-      var restoreButton = target.closest("[data-session-restore]");
-      if (restoreButton) {
-        event.preventDefault();
-        restore(restoreButton, details);
         return;
       }
       var closeAll = target.closest("[data-session-close-released]");

@@ -460,10 +460,11 @@ describe("SessionMenu", () => {
     { id: "efgh5678", kind: "dir" as const, name: "docs", path: "~/docs", href: "/efgh5678/", current: false, missing: false, released: true },
   ];
 
-  test("active rows offer release, released rows offer restore and the top button closes released sessions", () => {
+  test("active rows offer release, released rows link to the session and the top button closes released sessions", () => {
     const html = sessionMenuHtml(items);
     expect(html).toContain('data-session-release="abcd1234"');
-    expect(html).toContain('data-session-restore="efgh5678"');
+    expect(html).not.toContain("data-session-restore");
+    expect(html).toContain('href="/efgh5678/"');
     expect(html).toContain("Close all released sessions (1)");
     expect(html).toContain("Released");
     expect(() => new Function(SESSION_MENU_SCRIPT)).not.toThrow();

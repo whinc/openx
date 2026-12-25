@@ -33,8 +33,8 @@ One daemon per runtime directory serves every entry.
   then diagnoses what holds it and exits 1 rather than drifting to another port that would
   invalidate links already printed.
 - Each entry is released after an idle window (600 s by default): its watchers and streams
-  close while the daemon, token and link identity stay, and the link answers a release
-  page with a restore button. A visible generated page holds an event stream and counts as
+  close while the daemon, token and link identity stay, and opening the link restores
+  the session (a release page appears only if its path is gone). A visible generated page holds an event stream and counts as
   activity; a hidden tab closes it and does not. `--idle 0` disables release for a session
   that must keep its watchers.
 - The runtime directory is the daemon's identity: `OPENX_RUNTIME_DIR`, else

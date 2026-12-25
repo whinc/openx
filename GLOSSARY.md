@@ -46,8 +46,8 @@ not about a running daemon.
 against, an id, a watcher and a canonical URL. An entry is the unit that `status` lists,
 `url` addresses and `close` revokes. It is not a file: a directory entry covers a tree,
 and a file entry covers one file inside a root it does not own. An idle entry becomes
-**released**: its watcher and streams are gone, and its URL answers a release page
-instead of content until it is restored.
+**released**: its watcher and streams are gone, and opening its URL restores it (or
+shows a release page if its path is gone).
 
 **Edit baseline** — The `{mtimeMs,size}` pair `edit-load` returns for an editable file and `edit-save` requires. A save compares the baseline with the file on disk and refuses with a `save-conflict` (409) when it changed; the overwrite action reloads the latest baseline and retries, so the comparison is never bypassed. It is a per-file snapshot, not a document version.
 
@@ -92,8 +92,9 @@ the `ls -al` index (ADR 0004).
 **Idle window** — The period with no activity after which an entry is released, 600 s by
 default, tracked per entry. Activity is an open event stream on that entry, a held attach
 connection, or an authorised response still being written; read-only subcommands do not
-reset it. A released entry keeps its id, path, root and URL: navigating to the URL shows
-the release page, where `restore` rebuilds its watcher and streams. Closing a link is the
+reset it. A released entry keeps its id, path, root and URL: navigating to the URL
+restores it, rebuilding its watcher and streams (a release page with a retry button appears
+only if the path is gone). Closing a link is the
 separate permanent action (`openx close`, or releasing it and using the sessions list's
 close-all-released button). `--idle 0` disables release, and `status` shows the shortest
 remaining budget (`-` when every active entry is held or there are none).
@@ -148,8 +149,8 @@ not.
 **Watcher state** — The `status` column saying how change detection is running for an
 entry: `watching` (`fs.watch`), `polling` (a 2 s pass over the subtree where recursive
 watching is unavailable), `off` (no change events; the page relies on manual refresh) or
-`released` (the idle window dropped the watcher; the link shows a release page with a
-restore button). It is separate from the `missing` flag, which says the path has
+`released` (the idle window dropped the watcher; opening the link restores the session, or
+shows a release page with a retry button if the path is gone). It is separate from the `missing` flag, which says the path has
 disappeared while the entry stays active.
 
 **Write mode** — The daemon-wide mode enabled by `write = true` in `~/.openx/config.toml`,

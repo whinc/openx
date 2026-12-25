@@ -88,7 +88,7 @@ const USAGE = `Usage: openx [options] <path...>
 Turn a local file or directory into a temporary local URL and print it.
 An http:, https: or file: URL skips the daemon and opens directly in the browser.
 One daemon serves every path; a session is released after --idle seconds without
-activity and its link stays on a release page with a restore button.
+activity and opening its link restores it automatically.
 
 Options:
   --idle <seconds>  release sessions after this long with no activity (0 disables; default 600)
@@ -122,8 +122,9 @@ Subcommands:
 
 Only a generated page keeps its session active while it is visible: Markdown, a
 directory page, a code or text file, a csv table, an svg wrapper or a notebook.
-A PDF, an image or a video does not. A released session's link still opens a
-release page with a restore button; a closed link is permanently revoked.
+A PDF, an image or a video does not. Opening a released session's link restores
+it (or shows the release page if its path is gone); a closed link is permanently
+revoked.
 A file entry serves its parent directory by name (unlistable) so a document's
 sibling images resolve. Ctrl-C during --attach only detaches.
 

@@ -431,7 +431,10 @@ async function handleRequest(req: Request, state: State): Promise<Response> {
     }
     if (entry.released) {
       if (!navigation) return plain("Released", 410);
-      return releasedResponse(req, headers, state, entry);
+      // Opening a released link restores the session in place; only a path
+      // that vanished or changed kind lands on the release page.
+      if (!restoreEntry(state, entry)) return releasedResponse(req, headers, state, entry, true);
+      saveState(state);
     }
     const writable = writeAccess(entry, state.write).writable;
     return serveResource(req, headers, state, entry, rest, navigation, writable);
@@ -542,8 +545,8 @@ async function serveSessions(req: Request, state: State, pathname: string): Prom
   return json({ ok: true, released: false });
 }
 
-/** A navigation to a released entry still answers with a page and a way back. */
-function releasedResponse(req: Request, headers: Headers, state: State, entry: RegistryEntry): Response {
+/** A navigation that cannot restore lands on the release page with a way back. */
+function releasedResponse(req: Request, headers: Headers, state: State, entry: RegistryEntry, failed: boolean): Response {
   const nonce = crypto.randomUUID();
   const html = releasedPage({
     id: entry.id,
@@ -552,6 +555,7 @@ function releasedResponse(req: Request, headers: Headers, state: State, entry: R
     nonce,
     theme: state.theme,
     sessions: sessionsFor(state, entry.id),
+    failed,
   });
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", pageCsp({ nonce }));
