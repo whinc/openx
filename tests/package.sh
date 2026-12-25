@@ -53,7 +53,7 @@ else
 fi
 
 tar -tzf "$tarball" >"$tmp/list"
-for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/page.ts package/src/render-policy.ts package/src/highlight.ts package/src/html.ts package/src/viewers.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/directory.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele package/assets/LICENSE.trees; do
+for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/format.ts package/src/content-safety.ts package/src/page-style.ts package/src/stream-script.ts package/src/page-shell.ts package/src/markdown.ts package/src/http.ts package/src/system-pages.ts package/src/render-policy.ts package/src/highlight.ts package/src/html.ts package/src/viewers.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/directory.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele package/assets/LICENSE.trees; do
   if grep -qx "$want_file" "$tmp/list"; then
     pass "tarball contains $want_file"
   else
