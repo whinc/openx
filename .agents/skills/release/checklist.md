@@ -76,9 +76,10 @@ commands and recovery steps; this file is the consolidated release gate.
 ## Gate
 
 - [ ] The full local gate in [SKILL.md](SKILL.md) step 3 passed in one run with
-      Bun 1.5.0 (`bun --version`): frozen install, vendored-assets check,
-      `install.sh` syntax, typecheck, unit tests and e2e. Artifact builds and
-      publishing run only in CI; nothing was compiled or published locally.
+      Bun 1.5.0 (`bun --version`) and its throwaway `HOME`: frozen install,
+      vendored-assets check, `install.sh` syntax, typecheck, unit tests and e2e.
+      Artifact builds and publishing run only in CI; nothing was compiled or
+      published locally.
 - [ ] The release commit was made without `--no-verify`, letting the global
       pre-commit hook pass (it rejects internal domains and identity leaks);
       `git log -1 --format='%an <%ae>%n%cn <%ce>' HEAD` shows the public identity.

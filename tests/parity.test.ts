@@ -223,4 +223,36 @@ describe("e2e.sh conditions", () => {
     expect(code.join("\n").match(/src\/main\.ts/g) ?? []).toHaveLength(1);
     expect(e2e).toContain("OPENX_E2E_CLI");
   });
+
+  test("response headers are read to the end before matching", () => {
+    // grep -q closes the pipe as soon as it matches; curl then dies on the
+    // closed stdout before writing the body file. Join backslash continuations
+    // so a piped header read split across lines is still caught.
+    const commands: string[] = [];
+    let current = "";
+    for (const line of lines) {
+      if (line.trimStart().startsWith("#")) continue;
+      current += current ? " " + line.trimStart() : line;
+      if (!current.trimEnd().endsWith("\\")) {
+        commands.push(current);
+        current = "";
+      } else {
+        current = current.trimEnd().slice(0, -1);
+      }
+    }
+    const offenders = commands.flatMap((command) =>
+      command
+        .split(/&&|\|\||;/)
+        .map((part) => part.trim())
+        .filter((pipeline) => pipeline.includes("-D -") && pipeline.includes("|"))
+        .filter((pipeline) =>
+          pipeline.split("|").some((stage) => {
+            const stageText = stage.trim();
+            if (!/^grep\b/.test(stageText)) return false;
+            return stageText.split(/\s+/).some((token) => /^-[A-Za-z]*q[A-Za-z]*$/.test(token));
+          }),
+        ),
+    );
+    expect(offenders).toEqual([]);
+  });
 });

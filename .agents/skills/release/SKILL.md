@@ -51,10 +51,17 @@ lines — `HEAD`, not the index, so an earlier `git add` cannot make the check p
 ## 3. Pass the gate
 
 The gate mirrors what CI can check before the tag exists. A check it skips fails after the tag
-is public, where the only repair is moving a tag that may already have shipped.
+is public, where the only repair is moving a tag that may already have shipped. It runs with a
+throwaway `HOME` so the machine's `~/.openx/config.toml` and state neither change locale
+assertions nor get touched; `BUN_INSTALL_CACHE_DIR` keeps pointing at the real cache.
 
 ```sh
 set -eu
+real_home=$HOME
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+export HOME="$home"
+export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-${BUN_INSTALL:-$real_home/.bun}/install/cache}"
 log=/tmp/openx-gate.log
 : > "$log"
 set +e
