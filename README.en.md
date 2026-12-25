@@ -81,7 +81,7 @@ The binary is about 65 MB, compiled ahead of time with unused runtime trimmed; o
 quarantine attribute with `xattr -d com.apple.quarantine <file>`.
 
 To upgrade a Homebrew install, run `brew upgrade openx`; for the other channels, run `openx upgrade` or
-`bun update -g @whinc/openx`. `github:whinc/openx#v0.14.0` pins a release. npm is not published yet.
+`bun update -g @whinc/openx`. `github:whinc/openx#v0.15.0` pins a release. npm is not published yet.
 
 ## Use
 
