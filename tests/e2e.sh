@@ -2774,15 +2774,15 @@ printf '%s' "$p_html_headers" | grep -qiF "content-security-policy: $p_want_csp"
 
 # a stylesheet: a subresource keeps its type, a navigation is a text page
 [ "$(code -b "$p_jar" "${p_dir_path}style.css")" = "200" ] && pass "subresource via cookie" || bad "subresource via cookie"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: style' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: style' -b "$p_jar" "${p_dir_path}style.css" | grep -i '^content-type: text/css' >/dev/null \
   && pass "css subresource untouched" || bad "css subresource untouched"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}style.css" | grep -i '^content-type: text/html' >/dev/null \
   && pass "css top-level is a text page" || bad "css top-level is a text page"
-req -D - -o /dev/null -H 'Accept: text/css,*/*;q=0.1' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/css' \
+req -D - -o /dev/null -H 'Accept: text/css,*/*;q=0.1' -b "$p_jar" "${p_dir_path}style.css" | grep -i '^content-type: text/css' >/dev/null \
   && pass "headerless css keeps type" || bad "headerless css keeps type"
-req -D - -o /dev/null -H 'Accept: */*' -b "$p_jar" "${p_dir_path}app.js" | grep -qi '^content-type: text/javascript' \
+req -D - -o /dev/null -H 'Accept: */*' -b "$p_jar" "${p_dir_path}app.js" | grep -i '^content-type: text/javascript' >/dev/null \
   && pass "headerless js keeps type" || bad "headerless js keeps type"
-req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -qi '^content-type: text/html' \
+req -D - -o /dev/null -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' -b "$p_jar" "${p_dir_path}style.css" | grep -i '^content-type: text/html' >/dev/null \
   && pass "html accept is a navigation" || bad "html accept is a navigation"
 
 # the type table, navigation by navigation
@@ -2796,7 +2796,7 @@ grep -q 'class="sessions-drawer"' "$tmp/p-pdf.html" && grep -q 'data-drawer=""' 
 p_pdf_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: iframe' -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r')
 printf '%s' "$p_pdf_headers" | grep -qi '^content-type: application/pdf' && pass "pdf content-type" || bad "pdf content-type"
 printf '%s' "$p_pdf_headers" | grep -qi '^content-disposition: inline' && pass "pdf inline" || bad "pdf inline"
-req -I -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r' | grep -qi '^content-type: application/pdf' \
+req -I -b "$p_jar" "${p_dir_path}doc.pdf" | tr -d '\r' | grep -i '^content-type: application/pdf' >/dev/null \
   && pass "pdf HEAD content-type" || bad "pdf HEAD content-type"
 p_png_page=$(req -D - -o "$tmp/p-png.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
 printf '%s' "$p_png_page" | grep -qi '^content-type: text/html' \
@@ -2810,7 +2810,7 @@ printf '%s' "$p_pdf_bare" | grep -qi '^content-type: application/pdf' && printf 
 p_png_headers=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}pic.png" | tr -d '\r')
 printf '%s' "$p_png_headers" | grep -qi '^content-type: image/png' && pass "png content-type" || bad "png content-type"
 printf '%s' "$p_png_headers" | grep -qi '^content-disposition: inline' && pass "png inline" || bad "png inline"
-req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
+req -D - -o /dev/null -b "$p_jar" "${p_dir_path}icon.svg" | grep -i '^content-type: image/svg+xml' >/dev/null \
   && pass "svg content-type" || bad "svg content-type"
 # an svg navigation gets a wrapper page; the file is referenced as an image, so
 # its scripts do not run and its bytes never reach the document
@@ -2830,7 +2830,7 @@ if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-contain
 else
   pass "shell=0 svg carries no viewer shell"
 fi
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -qi '^content-type: image/svg+xml' \
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -i '^content-type: image/svg+xml' >/dev/null \
   && pass "the svg image request keeps its type" || bad "the svg image request keeps its type"
 # the wrapper's own banner is the page's only script; the file's is left in the file
 req -o "$tmp/p-svg-scripted.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}scripted.svg"
@@ -2848,10 +2848,10 @@ if printf '%s' "$p_svg_head" | grep -qi '^content-type: text/html' && ! printf '
 else
   bad "svg HEAD answers the page headers without a length" "$p_svg_head"
 fi
-req -D - -o "$tmp/p-mp4.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: text/html' \
+req -D - -o "$tmp/p-mp4.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -i '^content-type: text/html' >/dev/null \
   && grep -q '<video controls src="clip.mp4"' "$tmp/p-mp4.html" \
   && pass "mp4 gets the native player page" || bad "mp4 gets the native player page"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: video' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -qi '^content-type: video/mp4' \
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: video' -b "$p_jar" "${p_dir_path}clip.mp4" | grep -i '^content-type: video/mp4' >/dev/null \
   && pass "mp4 content-type" || bad "mp4 content-type"
 p_wav_page=$(req -D - -o "$tmp/p-wav.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}tone.wav" | tr -d '\r')
 printf '%s' "$p_wav_page" | grep -qi '^content-type: text/html' \
@@ -2861,10 +2861,10 @@ p_wav_raw=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: audio' -b "$p_jar" "${p_di
 printf '%s' "$p_wav_raw" | grep -qi '^content-type: audio/' \
   && pass "audio subresource keeps its type" || bad "audio subresource keeps its type" "$(printf '%s' "$p_wav_raw" | grep -i '^content-type:')"
 req -D - -o "$tmp/p-zip.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip" \
-  | grep -qi '^content-type: text/html' \
+  | grep -i '^content-type: text/html' >/dev/null \
   && grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip.html" \
   && pass "zip shows the download page" || bad "zip shows the download page"
-req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip?download=1" | grep -qi '^content-disposition: attachment' \
+req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip?download=1" | grep -i '^content-disposition: attachment' >/dev/null \
   && pass "zip downloads" || bad "zip downloads"
 req -o "$tmp/p-zip-pane.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}pack.zip"
 grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip-pane.html" \
@@ -2874,7 +2874,7 @@ grep -q 'class="download-button" href="pack.zip?download=1"' "$tmp/p-zip-pane.ht
 p_sniff=$(req -D - -o /dev/null -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}sample.zzz" | tr -d '\r')
 printf '%s' "$p_sniff" | grep -qi '^content-type: text/html' && printf '%s' "$p_sniff" | grep -qi '^content-disposition: inline' \
   && pass "unknown ext text rendered" || bad "unknown ext text rendered" "$(printf '%s' "$p_sniff" | grep -iE '^(content-type|content-disposition):')"
-req -D - -o /dev/null -b "$p_jar" "${p_dir_path}sample.zzz" | grep -qi '^content-type: application/octet-stream' \
+req -D - -o /dev/null -b "$p_jar" "${p_dir_path}sample.zzz" | grep -i '^content-type: application/octet-stream' >/dev/null \
   && pass "unknown ext text keeps its type without a navigation" || bad "unknown ext text keeps its type without a navigation"
 
 # the index is a tree of the directory, not a listing: names, row types, an
