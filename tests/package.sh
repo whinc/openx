@@ -53,13 +53,18 @@ else
 fi
 
 tar -tzf "$tarball" >"$tmp/list"
-for want_file in package/package.json package/bin/openx package/src/main.ts package/src/shared.ts package/src/cli.ts package/src/daemon.ts package/src/format.ts package/src/content-safety.ts package/src/page-style.ts package/src/stream-script.ts package/src/page-shell.ts package/src/markdown.ts package/src/http.ts package/src/system-pages.ts package/src/render-policy.ts package/src/highlight.ts package/src/html.ts package/src/viewers.ts package/src/assets.ts package/src/assets.generated.ts package/assets/prism.js package/assets/pele.js package/assets/directory.js package/assets/LICENSE.prismjs package/assets/LICENSE.pele package/assets/LICENSE.trees; do
+# Expected contents come from what the manifest says it ships plus the tracked
+# files under those paths, so splitting a module never leaves a hand list stale.
+want_paths=$(cd "$repo" && "$bun_bin" -e 'const p = require("./package.json"); console.log(["package.json", ...p.files].join(" "))')
+(cd "$repo" && git ls-files $want_paths) >"$tmp/want"
+while IFS= read -r path; do
+  want_file="package/$path"
   if grep -qx "$want_file" "$tmp/list"; then
     pass "tarball contains $want_file"
   else
     bad "tarball contains $want_file" "$(tr '\n' ' ' <"$tmp/list")"
   fi
-done
+done <"$tmp/want"
 case $tarball in
   *whinc-openx-"$version".tgz) pass "the tarball is named for the scope and version" ;;
   *) bad "the tarball is named for the scope and version" "$tarball" ;;

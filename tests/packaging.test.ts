@@ -2,7 +2,7 @@
 // that decides what a published tarball contains.
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -122,17 +122,10 @@ describe("the published manifest", () => {
 });
 
 describe("tests/package.sh tarball list", () => {
-  test("every expected package path exists in the repository", () => {
+  test("expected contents are derived from the manifest's files and tracked paths", () => {
     const script = readFileSync(join(repo, "tests/package.sh"), "utf8");
-    const listed = /for want_file in ([^;]+); do/.exec(script)?.[1]?.trim().split(/\s+/);
-    expect(listed).toBeDefined();
-    expect(listed!.length).toBeGreaterThan(10);
-    const missing = listed!
-      .map((path) => {
-        expect(path.startsWith("package/")).toBe(true);
-        return path.slice("package/".length);
-      })
-      .filter((path) => !existsSync(join(repo, path)));
-    expect(missing).toEqual([]);
+    expect(script).toContain("git ls-files");
+    expect(script).toContain("require(\"./package.json\")");
+    expect(script).not.toMatch(/for want_file in package\//);
   });
 });

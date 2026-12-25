@@ -224,10 +224,11 @@ describe("e2e.sh conditions", () => {
     expect(e2e).toContain("OPENX_E2E_CLI");
   });
 
-  test("response headers are read to the end before matching", () => {
+  test("curl output is read to the end before matching", () => {
     // grep -q closes the pipe as soon as it matches; curl then dies on the
-    // closed stdout before writing the body file. Join backslash continuations
-    // so a piped header read split across lines is still caught.
+    // closed stdout before writing the body file (headers or a body file).
+    // Join backslash continuations so a piped read split across lines is
+    // still caught.
     const commands: string[] = [];
     let current = "";
     for (const line of lines) {
@@ -244,7 +245,7 @@ describe("e2e.sh conditions", () => {
       command
         .split(/&&|\|\||;/)
         .map((part) => part.trim())
-        .filter((pipeline) => pipeline.includes("-D -") && pipeline.includes("|"))
+        .filter((pipeline) => /\b(?:req|curl)\s/.test(pipeline) && pipeline.includes("|"))
         .filter((pipeline) =>
           pipeline.split("|").some((stage) => {
             const stageText = stage.trim();

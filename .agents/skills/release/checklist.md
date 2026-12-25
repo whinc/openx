@@ -79,7 +79,8 @@ commands and recovery steps; this file is the consolidated release gate.
       Bun 1.5.0 (`bun --version`) and its throwaway `HOME`: frozen install,
       vendored-assets check, `install.sh` syntax, typecheck, unit tests and e2e.
       Artifact builds and publishing run only in CI; nothing was compiled or
-      published locally.
+      published locally. `ci.yml` is the single full suite (typecheck, unit,
+      e2e, package, channels) and the tag trusts its green run on `main`.
 - [ ] The release commit was made without `--no-verify`, letting the global
       pre-commit hook pass (it rejects internal domains and identity leaks);
       `git log -1 --format='%an <%ae>%n%cn <%ce>' HEAD` shows the public identity.
@@ -93,6 +94,10 @@ commands and recovery steps; this file is the consolidated release gate.
 - [ ] `git cat-file -t vX.Y.Z` reports `tag`; `git tag -l --format='%(contents)'
       vX.Y.Z | git stripspace` equals `git stripspace < /tmp/openx-changelog.md`,
       with its `#` headings intact.
+- [ ] The `ci` run for the release commit on `main` (`git rev-parse HEAD`)
+      completed `success` before the tag was created
+      (`gh run list --workflow=ci.yml --event push --branch main --commit "$(git rev-parse HEAD)" --status success`
+      lists a run).
 - [ ] Before pushing the tag,
       `test "v$(bun -p "require('./package.json').version")" = vX.Y.Z` passes,
       and `git rev-parse 'vX.Y.Z^{commit}'` equals `git rev-parse HEAD`.
@@ -100,14 +105,15 @@ commands and recovery steps; this file is the consolidated release gate.
       `git rev-parse origin/main` and `git ls-remote --tags origin "refs/tags/vX.Y.Z"`
       prints the tag.
 - [ ] If the tag must be moved, Known states allow it only when neither a Release
-      nor an npm publication for `X.Y.Z` exists and no run is in flight; a
-      published npm version never moves and a published Release body is never
+      nor an npm publication for `X.Y.Z` exists, no run is in flight, and `ci`
+      on the fixed `main` commit passed; a build failure is rerun, not moved, and
+      a published npm version never moves and a published Release body is never
       edited.
 
 ## After the tag
 
 - [ ] The watched run's `headBranch` equals `vX.Y.Z` and its conclusion is
-      `success`. Normal path: `publish` is `success`. If `version`, `verify`,
+      `success`. Normal path: `publish` is `success`. If `version`, `gate`,
       `build` and `publish` are `skipped`, `changes` found no CLI change: treat
       this as a failed release and follow Known states. Read `publish`'s
       `Publish to npm` step separately: `success`, or `skipped` only when

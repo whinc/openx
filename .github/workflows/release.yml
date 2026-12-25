@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   # Pinned: the compiled binaries and the npm package must come from the same
@@ -60,11 +61,18 @@ jobs:
         run: |
           echo "value=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)" >> "$GITHUB_OUTPUT"
 
-  verify:
+  gate:
     needs: version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The ancestry check compares the tag with origin/main, so history is
+          # required.
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -77,27 +85,35 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME names $tag, but package.json is ${{ needs.version.outputs.value }}"
             exit 1
           fi
+      - name: The tag commit is on main
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::tag $GITHUB_REF_NAME commits $GITHUB_SHA, which is not on main"
+            exit 1
+          }
+      - name: ci passed on this commit before the tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # ci.yml is the single full verification suite. The release trusts a
+          # green main run for this exact commit instead of repeating e2e,
+          # packaging and channels here, so a test failure never reaches a
+          # public tag.
+          sha=$(git rev-parse HEAD)
+          passed=$(gh run list --workflow=ci.yml --event push --branch main --commit "$sha" --status success --json databaseId --jq 'length')
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::no successful ci run on main for $sha; push main and wait for ci before tagging"
+            gh run list --workflow=ci.yml --commit "$sha" || true
+            exit 1
+          fi
       - name: The repository channel installs this tag
         run: |
           bun install -g "github:$GITHUB_REPOSITORY#$GITHUB_REF_NAME"
           test "$("$HOME/.bun/bin/openx" --version | head -n 1)" = "${{ needs.version.outputs.value }}"
-      - name: Vendored assets match their build record
-        run: bun scripts/vendor-assets.ts --check
-      - name: The curl installer parses
-        run: sh -n scripts/install.sh
-      - name: Types
-        run: bun run typecheck
-      - name: Unit tests
-        run: bun test
-      - name: End to end
-        run: sh tests/e2e.sh
-      - name: Packaging (tarball install and a compiled binary)
-        run: sh tests/package.sh
-      - name: Both channels (the whole suite against each artifact)
-        run: sh tests/channels.sh
 
   build:
-    needs: [version, verify]
+    needs: [version, gate]
     strategy:
       fail-fast: false
       matrix:

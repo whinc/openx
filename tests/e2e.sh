@@ -3044,9 +3044,11 @@ p_line=$(p_cli ls 2>/dev/null | awk -F '\t' -v want="$p_id2" '$1 == want')
 [ "$(printf '%s' "$p_line" | awk -F '\t' '{print $4}')" = "released" ] \
   && pass "restart keeps the session released" \
   || bad "restart keeps the session released" "$p_line"
-req -X POST "$state_origin/__sessions/$p_id2/restore?token=$p_tok2" | grep -q '"ok":true' \
-  && pass "a released session restores after a restart" \
-  || bad "a released session restores after a restart"
+p_restore=$(req -X POST "$state_origin/__sessions/$p_id2/restore?token=$p_tok2")
+case $p_restore in
+  *'"ok":true'*) pass "a released session restores after a restart" ;;
+  *) bad "a released session restores after a restart" "$p_restore" ;;
+esac
 p_url3=$(p_reg state/two.txt 2>/dev/null)
 p_id3=$(id_of "$p_url3")
 p_count=$(p_cli ls 2>/dev/null | awk -F '\t' 'NF == 7' | wc -l | tr -d ' ')

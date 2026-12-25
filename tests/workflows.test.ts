@@ -94,6 +94,19 @@ describe("AOT packaging", () => {
     expect(source).toContain("sha256sum openx-* > SHA256SUMS");
   });
 
+  test("ci is the only full verification and release trusts its result", () => {
+    const ci = readFileSync(join(workflowsDir, "ci.yml"), "utf8");
+    const source = release();
+    for (const step of ["bun run typecheck", "bun test", "sh tests/e2e.sh", "sh tests/package.sh", "sh tests/channels.sh"]) {
+      expect({ step, inCi: ci.includes(step) }).toEqual({ step, inCi: true });
+      expect({ step, inRelease: source.includes(step) }).toEqual({ step, inRelease: false });
+    }
+    expect(source).toContain("merge-base --is-ancestor");
+    expect(source).toContain("--workflow=ci.yml");
+    expect(source).toContain("--commit");
+    expect(source).toMatch(/actions: read/);
+  });
+
   test("package, channels and bench compile the binary with AOT and trim", () => {
     for (const script of ["package.sh", "channels.sh", "bench.sh"]) {
       const source = readFileSync(join(import.meta.dir, script), "utf8");

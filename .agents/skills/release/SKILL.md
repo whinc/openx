@@ -7,9 +7,12 @@ disable-model-invocation: true
 # Release
 
 One tag is one release, provided it moves something the CLI is built from; Known states covers
-the other case. The tag starts `.github/workflows/release.yml`, whose jobs run `changes` →
-`version` → `verify` → `build` → `publish`: four compiled binaries, `SHA256SUMS`, `install.sh`,
-and an npm publish when the repository holds an `NPM_TOKEN` secret.
+the other case. `.github/workflows/ci.yml` is the single full verification suite and runs on
+every push to `main`, so the tag is only cut after `ci` passes on the release commit. The tag
+starts `.github/workflows/release.yml`, whose jobs run `changes` → `version` → `gate` →
+`build` → `publish`: `gate` checks the tag names the `package.json` version, sits on `main`
+and its commit passed `ci`; then four compiled binaries, `SHA256SUMS`, `install.sh`, and an
+npm publish when the repository holds an `NPM_TOKEN` secret.
 
 Run every command from the repository root, with Bun 1.5.0 (the version CI pins), `npm`,
 `git`, `gh` (authenticated) and `curl` on `PATH`. Step 3 installs the dev dependencies.
@@ -84,13 +87,14 @@ fi
 echo GATE_OK
 ```
 
-The gate stays source-level: `test:package` and `test:channels` compile artifacts and the
-four-platform build runs only in CI (`verify` runs packaging and channels before `build`
-compiles all four targets). Do not compile binaries locally; fix a red `verify` on `main`
-before moving a tag, and keep the matrix runners valid when changing the workflow.
+The gate stays source-level: `test:package` and `test:channels` compile artifacts and run
+only in `ci.yml` on `main`, before a tag is cut; the release `gate` job trusts that green run
+instead of repeating e2e, packaging and channels. Do not compile binaries locally; fix a red
+`ci` run on `main` and wait for it to pass again, and keep the matrix runners valid when
+changing the workflow.
 
-`verify` also checks that the tag names the version in `package.json`; that one cannot run
-before the tag exists, so step 5 runs it.
+`gate` also checks that the tag names the version in `package.json` and that its commit is on
+`main`; those cannot run before the tag exists, so step 5 runs them first.
 
 **Done when** every command exits 0.
 
@@ -142,7 +146,7 @@ openx X.Y.Z
 line) is non-empty, and every commit in the range is either represented or deliberately left
 out.
 
-## 5. Commit, push, then tag
+## 5. Commit, push, wait for ci, then tag
 
 ```sh
 set -eu
@@ -154,6 +158,22 @@ test -n "$(tail -n +2 /tmp/openx-changelog.md | tr -d '[:space:]')"
 git add package.json tests/packaging.test.ts README.md README.en.md
 git commit -m "chore(release): X.Y.Z" -m "<release evidence ledger>"
 git push origin main
+sha=$(git rev-parse HEAD)
+n=0
+while :; do
+  run=$(gh run list --workflow=ci.yml --event push --branch main --commit "$sha" \
+    --json status,conclusion --jq '.[0] // {} | "\(.status // "") \(.conclusion // "")"')
+  case $run in
+    "completed success") break ;;
+    "completed "*)
+      echo "ci on $sha ended: $run" >&2
+      gh run list --workflow=ci.yml --commit "$sha" >&2
+      exit 1 ;;
+  esac
+  n=$((n + 1))
+  [ "$n" -lt 60 ] || { echo "ci on $sha did not finish" >&2; exit 1; }
+  sleep 10
+done
 git tag -a vX.Y.Z --cleanup=whitespace -F /tmp/openx-changelog.md
 test "v$(bun -p "require('./package.json').version")" = vX.Y.Z
 git push origin refs/tags/vX.Y.Z
@@ -169,8 +189,11 @@ place, and the stale body only surfaces once the release is public.
 
 `git push origin main` pushes the branch while `git tag` tags `HEAD`, so the first `test`
 pins the branch: from a feature branch the tag would ship an unmerged commit and every later
-check would still pass. The last `test` pins the tag to what `origin/main` holds after the
-push. `set -e` stops at the first failure, so a rejected push never reaches the tag.
+check would still pass. The loop waits up to ten minutes for the `ci` run on that exact
+`main` commit to succeed and exits 1 on a failure, so a tag is never cut on a red commit;
+`gate` re-checks that same run from the tag side. The last `test` pins the tag to what
+`origin/main` holds after the push. `set -e` stops at the first failure, so a rejected push
+never reaches the tag.
 
 The explicit paths keep the release commit to the version bump; `git commit -a` would also
 carry any other modified tracked file into the release. The second `-m` carries the
@@ -306,11 +329,18 @@ still answers 200.
 - **`Release notes` fails on "has no changelog body"**: the tag was cut with `-m` or a bare
   `git tag`, so there is nothing to publish as the body. Move the tag with
   `--cleanup=whitespace -F` (see the same item below).
+- **`gate` fails**: the tag was pushed before `ci` passed on that `main` commit, the
+  commit is not on `main`, or the tag names a different `package.json` version. Fix `main`,
+  wait for `ci`, then move the tag if nothing shipped yet (see the item below).
+- **`build` fails**: a runner or compile failure, not a code verdict. Rerun the same run with
+  `gh run rerun "$id" --failed`; do not move the tag. A code or test failure must never be
+  repaired by moving a tag: fix `main`, wait for `ci`, and only then re-cut a tag that has not
+  published a Release or npm package.
 - **A job fails before `publish`**: `gh run view "$id" --log-failed`, reusing the block in
-  step 6 to recover `id`. Fix on `main`, then move the tag — do not burn a version number on
-  a broken run.
+  step 6 to recover `id`. Fix on `main`, wait for `ci`, then move the tag — do not burn a
+  version number on a broken run.
 - **The tag exists, and neither npm nor a release has `X.Y.Z`**: push `main` first so `HEAD`
-  is what `origin/main` holds, then
+  is what `origin/main` holds, wait for `ci` on that commit to pass, then
   `git tag -f -a vX.Y.Z --cleanup=whitespace -F /tmp/openx-changelog.md HEAD` and
   `git push --force origin refs/tags/vX.Y.Z`. The tag message is the release body, so re-cut it
   from the current `/tmp/openx-changelog.md` rather than reusing the old message. Check three things first: `gh release view vX.Y.Z`
