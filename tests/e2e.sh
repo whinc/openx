@@ -19,6 +19,14 @@ tmp=$(mktemp -d)
 # the suite asserts; tests that need their own HOME set it explicitly.
 mkdir -p "$tmp/e2e-home"
 export HOME="$tmp/e2e-home"
+# One claim directory shared by every shard and, via tests/channels.sh, by
+# both channel suites: free_port releases the port before the CLI binds it, so
+# two callers could otherwise be handed the same port.
+if [ -z "${OPENX_E2E_PORT_CLAIMS:-}" ]; then
+  OPENX_E2E_PORT_CLAIMS=$tmp/port-claims
+fi
+export OPENX_E2E_PORT_CLAIMS
+mkdir -p "$OPENX_E2E_PORT_CLAIMS"
 trap 'cleanup' EXIT INT TERM
 fail=0
 pass() { printf 'ok %s\n' "$1"; }
@@ -40,7 +48,17 @@ cleanup() {
 }
 
 free_port() {
-  "$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);'
+  i=0
+  while [ "$i" -lt 100 ]; do
+    p=$("$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);')
+    if mkdir "$OPENX_E2E_PORT_CLAIMS/$p" 2>/dev/null; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  echo "openx e2e: no unclaimed port after 100 tries" >&2
+  return 1
 }
 
 req() { curl -sS --noproxy '*' --max-time 15 "$@"; }
@@ -1627,8 +1645,11 @@ out=$(OPENX_TEST_OPENED="$tmp/opened" PATH="$tmp/bin:$PATH" OPENX_RUNTIME_DIR="$
 rc=$?
 sleep 0.5
 [ "$rc" -eq 0 ] && pass "multiple paths hand off cleanly" || bad "multiple paths hand off cleanly" "rc=$rc $(cat "$tmp/handoff.err")"
-[ "$(cat "$tmp/opened" 2>/dev/null)" = "$out" ] && pass "the opener receives every printed URL in argument order" \
-  || bad "the opener receives every printed URL in argument order" "opened=$(cat "$tmp/opened" 2>/dev/null) out=$out"
+# The opens are launched in argument order, but each detached opener writes
+# when it is scheduled; the set of URLs is the contract, not the write order.
+[ "$(sort "$tmp/opened" 2>/dev/null)" = "$(printf '%s\n' "$out" | sort)" ] \
+  && pass "the opener receives every printed URL" \
+  || bad "the opener receives every printed URL" "opened=$(cat "$tmp/opened" 2>/dev/null) out=$out"
 
 # A URL argument goes straight to the browser: printed as given, opened as is,
 # and no daemon or runtime directory is started for it.
