@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const workflowsDir = join(import.meta.dir, "..", ".github", "workflows");
@@ -105,6 +105,28 @@ describe("AOT packaging", () => {
     expect(source).toContain("--workflow=ci.yml");
     expect(source).toContain("--commit");
     expect(source).toMatch(/actions: read/);
+  });
+
+  test("ci runs pull requests to main and cancels superseded PR runs", () => {
+    const ci = readFileSync(join(workflowsDir, "ci.yml"), "utf8");
+    expect(ci).toMatch(/pull_request:\s*\n\s*branches: \[main\]/);
+    expect(ci).toContain("concurrency:");
+    expect(ci).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  });
+
+  test("a weekly check opens one release issue while main has unreleased CLI changes", () => {
+    const source = readFileSync(join(workflowsDir, "release-check.yml"), "utf8");
+    expect(source).toContain("schedule:");
+    expect(source).toContain("issues: write");
+    expect(source).toContain("gh issue create");
+    expect(source).toContain("--label release");
+    expect(source).toContain("gh issue close");
+  });
+
+  test("a pull request template and contributing guide describe the flow", () => {
+    const root = join(import.meta.dir, "..");
+    expect(existsSync(join(root, ".github", "pull_request_template.md"))).toBe(true);
+    expect(existsSync(join(root, "CONTRIBUTING.md"))).toBe(true);
   });
 
   test("package, channels and bench compile the binary with AOT and trim", () => {

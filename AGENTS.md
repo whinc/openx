@@ -20,9 +20,13 @@ Exception: a complex file tree stays on `@pierre/trees` (the directory page's le
 
 How it looks follows `DESIGN.md` (GitHub product UI observed on `github.com/whinc/openx`): Mona Sans VF named first with GitHub's system UI fallback, Primer light/dark canvas and border palette (`#ffffff` / `#0d1117`, `#1f2328` / `#f0f6fc`, `#d1d9e0` / `#3d444d`), blue links and focus rings, green primary buttons, GitHub Markdown hierarchy, one 4px rhythm, radius 6 for controls and 12 for overlays.
 
+### Development flow
+
+`main` is protected: every change lands through a pull request whose `verify` check passes, and direct pushes are rejected, including for maintainers. Work on a branch, push it, open a PR, wait for `verify`, then squash merge. Give PR titles a conventional prefix (`feat:`, `fix:`, `docs:`, ...).
+
 ### Release
 
-Cutting a release follows `.agents/skills/release/SKILL.md` and its `checklist.md`. Project-level skills are not listed automatically when the session runs from another repo, so read them at that path.
+Releases are cut periodically from `main` following `.agents/skills/release/SKILL.md` and its `checklist.md`; the release commit goes through a release PR too. A weekly `release-check` workflow opens a `release` issue while `main` has unreleased CLI changes. Project-level skills are not listed automatically when the session runs from another repo, so read them at that path.
 
 ### Verification
 
