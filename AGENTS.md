@@ -22,7 +22,11 @@ How it looks follows `DESIGN.md` (GitHub product UI observed on `github.com/whin
 
 ### Development flow
 
-`main` is protected: every change lands through a pull request whose `verify` check passes, and direct pushes are rejected, including for maintainers. Work on a branch, push it, open a PR, wait for `verify`, then squash merge. Give PR titles a conventional prefix (`feat:`, `fix:`, `docs:`, ...).
+`main` is protected: every change lands through a pull request whose `verify` check passes, and direct pushes are rejected, including for maintainers. Work on a branch, push it, open a PR, wait for `verify`, then stop and give the maintainer the PR link and verification result; merge only after they confirm. Only the release PR described in `.agents/skills/release/SKILL.md` is squash merged without asking. Give PR titles a conventional prefix (`feat:`, `fix:`, `docs:`, ...).
+
+| Rule | Enforced by |
+| --- | --- |
+| Never merge a feature or fix PR without the maintainer's confirmation | This rule; `gh pr merge` calls the GitHub API, so no repo check or git hook can block it |
 
 ### Release
 
