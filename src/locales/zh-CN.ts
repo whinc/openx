@@ -186,6 +186,12 @@ export const zhCN: Messages = {
   "image.nav": "此文件夹中的图片",
   "image.previous": "上一张图片：{{name}}",
   "image.next": "下一张图片：{{name}}",
+  "image.zoom": "放大查看：{{name}}",
+  "image.title": "图片查看器",
+  "image.close": "关闭图片查看",
+  "image.zoomOut": "缩小",
+  "image.zoomIn": "放大",
+  "image.zoomReset": "重置缩放",
   "viewer.outputSummary_one": "输出（{{count}} 行）",
   "viewer.outputSummary_other": "输出（{{count}} 行）",
 

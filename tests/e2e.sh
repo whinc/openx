@@ -2827,6 +2827,7 @@ grep -q 'class="image-nav"' "$tmp/p-png.html" \
   && grep -q 'class="image-counter">2 / 3<' "$tmp/p-png.html" \
   && grep -q 'href="/[^"]*icon\.svg"' "$tmp/p-png.html" \
   && grep -q 'href="/[^"]*scripted\.svg"' "$tmp/p-png.html" \
+  && grep -q '<button type="button" class="image-zoom"' "$tmp/p-png.html" \
   && pass "an image page links the other images in its folder" \
   || bad "an image page links the other images in its folder"
 grep -q 'class="image-nav"' "$tmp/p-md.html" \
@@ -3608,6 +3609,7 @@ w_file_status_col=$(printf '%s\n' "$w_status" | awk -F '\t' -v want="$w_file_id"
 printf 'line one\nline two\n' >"$tmp/work/wdir/edit-target.txt"
 chmod 640 "$tmp/work/wdir/edit-target.txt"
 printf '\000\001\002BINARY' >"$tmp/work/wdir/edit-binary.bin"
+printf '\211PNG\r\n\032\n' >"$tmp/work/wdir/edit-image.png"
 w_edit_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/edit-target.txt")
 printf '%s' "$w_edit_page" | grep -q 'class="edit"' && pass "edit: an editable file's pane shows Edit" || bad "edit: an editable file's pane shows Edit"
 printf '%s' "$w_edit_page" | grep -q '"editable":.*"edit-target.txt"' && pass "edit: the tree payload marks editable files" || bad "edit: the tree payload marks editable files"
@@ -3615,6 +3617,13 @@ printf '%s' "$w_edit_page" | grep -q '__openxEditor' && pass "edit: a writable p
 w_bin_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/edit-binary.bin")
 printf '%s' "$w_bin_page" | grep -q 'class="edit"' && bad "edit: a binary file shows no Edit" || pass "edit: a binary file shows no Edit"
 printf '%s' "$w_bin_page" | grep -q 'Binary files cannot be edited.' && pass "edit: an ineligible file explains why" || bad "edit: an ineligible file explains why"
+w_img_page=$(req -b "$w_jar" -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:$w_port/$w_dir_id/edit-image.png")
+printf '%s' "$w_img_page" | grep -q 'class="image-viewer"' && pass "image: the viewer wraps the image stage" || bad "image: the viewer wraps the image stage"
+if printf '%s' "$w_img_page" | grep -q 'class="pane-edit-note"'; then
+  bad "image: an image page carries no edit note"
+else
+  pass "image: an image page carries no edit note"
+fi
 
 w_code=$(req -o "$tmp/w-edit-load.out" -w '%{http_code}' -b "$w_jar" -H 'Content-Type: application/json' -d '{"op":"edit-load","path":"edit-target.txt"}' "$w_api")
 [ "$w_code" = "200" ] && grep -Fq '"content":"line one\nline two\n"' "$tmp/w-edit-load.out" && grep -q '"baseline":{"mtimeMs":' "$tmp/w-edit-load.out" && pass "edit api: loads text with its mtime+size baseline" || bad "edit api: loads text with its mtime+size baseline" "$w_code $(cat "$tmp/w-edit-load.out")"

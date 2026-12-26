@@ -171,6 +171,11 @@ describe("svgView", () => {
     expect(html).toContain("SVG");
     expect(html).not.toContain("<svg");
   });
+
+  test("a click on it opens the full-screen viewer", () => {
+    const html = svgView("icon.svg", "icon.svg").html;
+    expect(html).toContain('<button type="button" class="image-zoom" aria-label="Enlarge image: icon.svg">');
+  });
 });
 
 describe("downloadView", () => {
@@ -198,7 +203,8 @@ describe("downloadView", () => {
 describe("nativeView", () => {
   test("each native kind escapes its src and name", () => {
     expect(nativeView("image", "a&b.png", "x<y>.png")).toBe(
-      '<figure class="native-image"><img src="a&amp;b.png" alt="x&lt;y&gt;.png"></figure>',
+      '<figure class="native-image"><button type="button" class="image-zoom" aria-label="Enlarge image: x&lt;y&gt;.png">' +
+        '<img src="a&amp;b.png" alt="x&lt;y&gt;.png"></button></figure>',
     );
     expect(nativeView("video", "c.mp4", "c.mp4")).toContain('<video controls src="c.mp4"></video>');
     expect(nativeView("audio", "t.mp3", "t.mp3")).toContain('<audio controls src="t.mp3"></audio>');
@@ -222,6 +228,9 @@ describe("imageNavView", () => {
     expect(html).toContain('class="image-nav-next" href="/id/c.png"');
     expect(html).toContain('rel="next"');
     expect(html).toContain('aria-label="Next image: c.png"');
+    expect(html).toContain('<svg viewBox="0 0 16 16"');
+    expect(html).not.toContain("←");
+    expect(html).not.toContain("→");
     expect(html).toContain('<span class="image-counter">2 / 3</span>');
   });
 });

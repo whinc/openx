@@ -521,13 +521,10 @@ section.pane p.empty { margin: 0; padding: 16px 18px; border: 1px dashed var(--l
   text-decoration: none; cursor: pointer; }
 #openx-banner button.banner-link:hover, #openx-banner button.banner-link:focus-visible {
   background: none; text-decoration: underline; }
-/* svg wrapper: the file is referenced as an image, so it is centred and fits
-   the viewport instead of scrolling the page */
-figure.svg { display: flex; align-items: center; justify-content: center; margin-inline: 0 auto;
-  padding: 24px; min-height: 60vh; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 6px; }
-figure.svg img { max-width: 100%; max-height: 80vh; width: auto; height: auto; }
-p.svg-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+/* svg wrapper: the file is referenced as an image, so the shared image viewer
+   shows it like a raster image; only the security note differs */
+p.svg-note { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px);
+  margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
 /* download landing page: a file with no preview shows its icon, size and one way out */
 figure.download { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0;
   padding: 48px 24px; background: var(--surface); border: 1px solid var(--line);
@@ -566,17 +563,60 @@ div.cell img.output { display: block; margin: 8px 0 0; border: 1px solid var(--l
 div.cell details.fold { margin: 8px 0 0; }
 div.cell details.fold > summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 div.cell details.fold > summary:hover { color: var(--text); }
-/* browser-native file content inside the unified shell */
-figure.native-image { margin: 0; min-height: max(320px, calc(100dvh - 180px)); display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-figure.native-image img { display: block; max-width: 100%; max-height: calc(100dvh - 220px); width: auto; height: auto; }
-.image-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 12px; }
+/* image viewer: one fixed stage for every image, so switching never moves the
+   page chrome; the controls float above its bottom edge */
+.image-viewer { position: relative; width: 100%; height: max(320px, calc(100dvh - var(--bar-h, 48px) - 80px));
+  --image-nav-space: 64px; }
+figure.native-image, figure.svg { position: absolute; inset: 56px 16px var(--image-nav-space); margin: 0;
+  display: flex; align-items: center; justify-content: center; min-height: 0; }
+.image-zoom { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 0;
+  padding: 0; border: 0; border-radius: 6px; background: none; cursor: zoom-in; }
+.image-zoom:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.image-zoom img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.image-nav { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 2px; padding: 4px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--card); box-shadow: var(--shadow-banner); }
 .image-nav a { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
-  border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: var(--text);
-  font: 500 16px/1 ${PAGE_FONT}; text-decoration: none; }
-.image-nav a:hover { background: var(--btn-hover); }
-.image-nav a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.image-counter { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 3.5em; text-align: center; }
-@media (pointer: coarse) { .image-nav a { width: 44px; height: 44px; } }
+  border-radius: 999px; color: var(--muted); text-decoration: none; }
+.image-nav a:hover { background: var(--hover); color: var(--text); }
+.image-nav a:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.image-nav a svg { display: block; width: 16px; height: 16px; }
+.image-counter { min-width: 3em; padding: 0 2px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums;
+  text-align: center; }
+@media (pointer: coarse) { .image-viewer { --image-nav-space: 76px; } .image-nav a { width: 44px; height: 44px; } }
+/* full-screen image lightbox: a dark mask, the image stage, and quiet floating
+   controls for zooming; Escape and focus belong to the ui-sdk dialog */
+[data-slot="dialog-backdrop"].image-lightbox-backdrop { z-index: 59; background: rgba(1, 4, 9, .86); }
+[data-slot="dialog-content"].image-lightbox { position: fixed; inset: 0; z-index: 60; width: auto; height: auto;
+  max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; background: transparent;
+  box-shadow: none; color: #f0f6fc; pointer-events: none; }
+.image-lightbox-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
+.image-lightbox-stage { position: absolute; inset: 56px 16px 76px; display: flex; align-items: center;
+  justify-content: center; overflow: hidden; touch-action: none; pointer-events: auto; }
+.image-lightbox-stage.zoomed { cursor: grab; }
+.image-lightbox-stage.zoomed:active { cursor: grabbing; }
+.image-lightbox-stage img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none;
+  -webkit-user-drag: none; transform-origin: center center; will-change: transform; }
+.image-lightbox-close { position: absolute; top: 12px; right: 16px; z-index: 1; display: inline-flex; align-items: center;
+  justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 999px; background: rgba(22, 27, 34, .94); color: #f0f6fc; cursor: pointer; pointer-events: auto; }
+.image-lightbox-close:hover { background: rgba(48, 54, 61, .96); }
+.image-lightbox-close:focus-visible, .image-lightbox-tools button:focus-visible {
+  outline: 2px solid #fff; outline-offset: 2px; }
+.image-lightbox-close svg { width: 16px; height: 16px; }
+.image-lightbox-tools { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: inline-flex;
+  align-items: center; gap: 2px; padding: 4px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px;
+  background: rgba(22, 27, 34, .94); box-shadow: 0 8px 24px rgba(0, 0, 0, .4); pointer-events: auto; }
+.image-lightbox-tools button { display: inline-flex; align-items: center; justify-content: center; width: 36px;
+  height: 36px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #f0f6fc; cursor: pointer; }
+.image-lightbox-tools button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
+.image-lightbox-tools button:disabled { opacity: .4; cursor: default; }
+.image-lightbox-tools button svg { width: 16px; height: 16px; }
+.image-lightbox-tools button.image-lightbox-reset { width: auto; min-width: 4.5em; padding: 0 10px;
+  font: 500 13px/1 ${PAGE_FONT}; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .image-lightbox-close { width: 44px; height: 44px; }
+  .image-lightbox-tools button { width: 44px; height: 44px; } }
 figure.native-media { margin: 0; min-height: max(320px, calc(100dvh - 180px)); padding: 16px; display: flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 figure.native-media video { display: block; max-width: 100%; max-height: calc(100dvh - 220px); }
 figure.native-media.native-audio { min-height: 0; justify-content: flex-start; width: min(30rem, 100%); }

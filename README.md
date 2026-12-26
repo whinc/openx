@@ -21,7 +21,7 @@ http://127.0.0.1:8087/7p4wq8ze/dashboard.html?token=…
 |  | `.markdown` |  | [sample.markdown](examples/sample.markdown) | [![Markdown（.markdown）渲染页](examples/screenshots/markdown-ext.png)](examples/screenshots/markdown-ext.png) |
 | 目录 | 任意目录 | 左侧目录树、右侧所选文件：默认打开目录的 README，点文件夹名进入该目录页（默认打开它的 README），点文件夹图标或行其余位置就地展开，点文件换右侧内容，点目录树头部标题回到根目录，面包屑回到上层 | [tree/](examples/tree/) | [![目录页](examples/screenshots/directory.png)](examples/screenshots/directory.png) |
 | 网页 | `.html` | 按网页打开，自带样式与脚本照常执行，所以单文件报告和图表能用；页面里的相对链接也会跳转，点到 Markdown 时在预览里直接渲染（不带外壳） | [report.html](examples/report.html) | [![单文件 HTML 报告](examples/screenshots/html.png)](examples/screenshots/html.png) |
-| 图片 | `.png` | 就地显示，浏览器自己的图片视图；左右方向键或页内按钮切换同目录图片（含 SVG） | [chart.png](examples/chart.png) | [![图片（PNG）](examples/screenshots/png.png)](examples/screenshots/png.png) |
+| 图片 | `.png` | 固定尺寸适配查看器，点击全屏查看，可缩放、拖动；左右方向键或页内按钮切换同目录图片（含 SVG） | [chart.png](examples/chart.png) | [![图片（PNG）](examples/screenshots/png.png)](examples/screenshots/png.png) |
 |  | `.jpg` |  | [sample.jpg](examples/sample.jpg) | [![图片（JPEG）](examples/screenshots/jpg.png)](examples/screenshots/jpg.png) |
 |  | `.gif` |  | [sample.gif](examples/sample.gif) | [![图片（GIF）](examples/screenshots/gif.png)](examples/screenshots/gif.png) |
 |  | `.webp` |  | [sample.webp](examples/sample.webp) | [![图片（WebP）](examples/screenshots/webp.png)](examples/screenshots/webp.png) |
