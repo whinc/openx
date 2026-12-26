@@ -9,6 +9,7 @@ import { t } from "../i18n.ts";
 import { ConfirmHost } from "../client/confirm.tsx";
 import { FileInfoDialog } from "../client/file-info.tsx";
 import { HelpSheet } from "../client/help.tsx";
+import { ImageLightbox } from "../client/image-lightbox.tsx";
 import { MoveHost } from "../client/move.tsx";
 import { SettingsDialog } from "../client/settings.tsx";
 import { encodePath, type EntryKind } from "../browser-contract.ts";
@@ -276,6 +277,7 @@ export function TreeAside({
       ) : null}
       <HelpSheet />
       <FileInfoDialog />
+      <ImageLightbox />
       <SettingsDialog initialGitignore={gitignore} initialHideHidden={hideHidden} />
     </>
   );

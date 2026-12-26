@@ -188,6 +188,12 @@ export const en = {
   "image.nav": "Images in this folder",
   "image.previous": "Previous image: {{name}}",
   "image.next": "Next image: {{name}}",
+  "image.zoom": "Enlarge image: {{name}}",
+  "image.title": "Image viewer",
+  "image.close": "Close image view",
+  "image.zoomOut": "Zoom out",
+  "image.zoomIn": "Zoom in",
+  "image.zoomReset": "Reset zoom",
   "viewer.outputSummary_one": "Output ({{count}} line)",
   "viewer.outputSummary_other": "Output ({{count}} lines)",
 

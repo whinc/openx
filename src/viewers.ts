@@ -256,7 +256,8 @@ export async function* csvViewStream(file: string, delimiter: string): AsyncGene
 export function svgView(reference: string, name: string): { html: string } {
   return {
     html:
-      `<figure class="svg"><img src="${reference}" alt="${escapeHtml(name)}"></figure>` +
+      `<figure class="svg"><button type="button" class="image-zoom" aria-label="${escapeHtml(t("image.zoom", { name }))}">` +
+      `<img src="${reference}" alt="${escapeHtml(name)}"></button></figure>` +
       `<p class="svg-note">${escapeHtml(t("viewer.svgNote"))}</p>`,
   };
 }
@@ -307,7 +308,8 @@ export function downloadView({ name, size, href }: DownloadViewInput): string {
 /** The browser-native file's own markup, shared by the unified page. */
 export function nativeView(kind: NativeKind, src: string, name: string): string {
   return kind === "image"
-    ? `<figure class="native-image"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}"></figure>`
+    ? `<figure class="native-image"><button type="button" class="image-zoom" aria-label="${escapeHtml(t("image.zoom", { name }))}">` +
+        `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}"></button></figure>`
     : kind === "video"
       ? `<figure class="native-media"><video controls src="${escapeHtml(src)}"></video></figure>`
       : kind === "audio"
@@ -330,16 +332,17 @@ export interface ImageNavInput {
 
 /** Previous / next links across the images in one folder; the keys mirror them. */
 export function imageNavView({ previous, next, index, total }: ImageNavInput): string {
-  const link = (kind: "prev" | "next", label: string, href: string, glyph: string): string =>
+  const link = (kind: "prev" | "next", label: string, href: string, path: string): string =>
     `<a class="image-nav-${kind}" href="${escapeHtml(href)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" rel="${kind === "prev" ? "prev" : "next"}">` +
-    `<span aria-hidden="true">${glyph}</span></a>`;
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    `<path d="${path}"/></svg></a>`;
   return (
     '<nav class="image-nav" aria-label="' +
     escapeHtml(t("image.nav")) +
     '">' +
-    link("prev", t("image.previous", { name: previous.name }), previous.href, "←") +
+    link("prev", t("image.previous", { name: previous.name }), previous.href, "M9.5 3.5 5 8l4.5 4.5") +
     `<span class="image-counter">${index} / ${total}</span>` +
-    link("next", t("image.next", { name: next.name }), next.href, "→") +
+    link("next", t("image.next", { name: next.name }), next.href, "M6.5 3.5 11 8l-4.5 4.5") +
     "</nav>"
   );
 }

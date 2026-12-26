@@ -971,15 +971,14 @@ function serveFileTarget(
   // second shell, the same as `?shell=0`.
   const barePage =
     bare || (decision.renderer === "markdown" && !navigation && req.headers.get("sec-fetch-dest") === "iframe");
-  const imageNav =
-    !barePage && (decision.nativeKind === "image" || decision.renderer === "svg")
-      ? imageNavigation(entry, file, rel, filter, filters)
-      : null;
+  const imagePage = !barePage && (decision.nativeKind === "image" || decision.renderer === "svg");
+  const imageNav = imagePage ? imageNavigation(entry, file, rel, filter, filters) : null;
 
   if (decision.renderer !== undefined || (decision.nativeKind !== undefined && !bare)) {
     const chrome = barePage
       ? null
       : fileChrome(entry, file, stat, rel, filter, writable, filters, treeView, options);
+    const note = imagePage ? "" : (chrome?.note ?? "");
     const stream = streamScript({
       id: entry.id,
       path: encodePath(rel),
@@ -989,13 +988,17 @@ function serveFileTarget(
     const pageScript = [copyScript(), imageNav ? imageNavScript() : "", stream]
       .filter((part) => part !== "")
       .join("\n");
+    const viewer = (content: string): string =>
+      imagePage
+        ? '<div class="image-viewer">' + content + (imageNav ? imageNavView(imageNav) : "") + "</div>"
+        : content;
     const renderStatic = (
       content: string,
       pageOptions: { bodyClass?: string; frame?: boolean } = {},
     ): Response => {
       const html = generatedPage({
         title: name,
-        body: "<section class=\"pane\">" + (chrome?.note ?? "") + content + "</section>",
+        body: "<section class=\"pane\">" + note + content + "</section>",
         nonce,
         script: pageScript,
         assets: ["directory.js"],
@@ -1020,7 +1023,7 @@ function serveFileTarget(
         sessions: barePage ? undefined : sessions,
       });
       const body = (async function* () {
-        yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
+        yield parts.head + "<section class=\"pane\">" + note;
         yield* chunks;
         yield "</section>" + parts.tail;
       })();
@@ -1045,7 +1048,7 @@ function serveFileTarget(
             bar: chrome?.bar,
             sessions: barePage ? undefined : sessions,
           });
-          yield parts.head + "<section class=\"pane\">" + (chrome?.note ?? "");
+          yield parts.head + "<section class=\"pane\">" + note;
           yield* markdownChunks(file, transform);
           yield "</section>" + parts.tail;
         })();
@@ -1059,7 +1062,7 @@ function serveFileTarget(
         return renderStream(notebookViewStream(file), []);
       case "svg": {
         const reference = lastSegment(encodePath(rel));
-        return renderStatic((imageNav ? imageNavView(imageNav) : "") + svgView(reference, name).html);
+        return renderStatic(viewer(svgView(reference, name).html));
       }
       case "download": {
         const reference = lastSegment(encodePath(rel));
@@ -1069,7 +1072,7 @@ function serveFileTarget(
     const nativeKind = decision.nativeKind;
     if (nativeKind && !bare) {
       const src = lastSegment(encodePath(rel));
-      return renderStatic((imageNav ? imageNavView(imageNav) : "") + nativeView(nativeKind, src, name), {
+      return renderStatic(viewer(nativeView(nativeKind, src, name)), {
         bodyClass: `${pageClass} ${nativeKind === "frame" ? "native frame" : "native"}`,
         frame: nativeKind === "frame",
       });
