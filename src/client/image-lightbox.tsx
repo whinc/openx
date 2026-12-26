@@ -81,9 +81,80 @@ function LightboxBody({ image }: { image: LightboxImage }) {
   viewRef.current = view;
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const drag = useRef<{ id: number; startX: number; startY: number; baseX: number; baseY: number } | null>(null);
+  const pointers = useRef(new Map<string, { x: number; y: number }>());
+  const drag = useRef<{ id: string; startX: number; startY: number; baseX: number; baseY: number } | null>(null);
   const pinch = useRef<{ dist: number; midX: number; midY: number; zoom: number; x: number; y: number } | null>(null);
+
+  const start = (id: string, clientX: number, clientY: number): void => {
+    pointers.current.set(id, { x: clientX, y: clientY });
+    if (pointers.current.size === 1) {
+      const current = viewRef.current;
+      drag.current = { id, startX: clientX, startY: clientY, baseX: current.x, baseY: current.y };
+    } else if (pointers.current.size === 2) {
+      drag.current = null;
+      const [a, b] = [...pointers.current.values()];
+      const current = viewRef.current;
+      pinch.current = {
+        dist: Math.hypot(a!.x - b!.x, a!.y - b!.y),
+        midX: (a!.x + b!.x) / 2,
+        midY: (a!.y + b!.y) / 2,
+        zoom: current.zoom,
+        x: current.x,
+        y: current.y,
+      };
+    }
+  };
+
+  const move = (id: string, clientX: number, clientY: number): void => {
+    const stage = stageRef.current;
+    const img = imgRef.current;
+    const pointer = pointers.current.get(id);
+    if (stage === null || img === null || pointer === undefined) return;
+    pointer.x = clientX;
+    pointer.y = clientY;
+    if (pointers.current.size >= 2 && pinch.current !== null) {
+      const [a, b] = [...pointers.current.values()];
+      const initial = pinch.current;
+      if (a === undefined || b === undefined || initial.dist === 0) return;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const zoom = clampZoom(initial.zoom * (dist / initial.dist));
+      const rect = stage.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const ratio = zoom / initial.zoom;
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const x = midX - cx - (initial.midX - cx - initial.x) * ratio;
+      const y = midY - cy - (initial.midY - cy - initial.y) * ratio;
+      setView(clampView({ zoom, x, y }, stage, img));
+      return;
+    }
+    const active = drag.current;
+    const current = viewRef.current;
+    if (active === null || active.id !== id || current.zoom <= 1) return;
+    setView(
+      clampView(
+        {
+          zoom: current.zoom,
+          x: active.baseX + (clientX - active.startX),
+          y: active.baseY + (clientY - active.startY),
+        },
+        stage,
+        img,
+      ),
+    );
+  };
+
+  const end = (id: string): void => {
+    pointers.current.delete(id);
+    if (drag.current?.id === id) drag.current = null;
+    if (pointers.current.size < 2) pinch.current = null;
+    if (pointers.current.size === 1) {
+      const [remainingId, point] = [...pointers.current.entries()][0]!;
+      const current = viewRef.current;
+      drag.current = { id: remainingId, startX: point.x, startY: point.y, baseX: current.x, baseY: current.y };
+    }
+  };
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -114,6 +185,37 @@ function LightboxBody({ image }: { image: LightboxImage }) {
     return () => stage.removeEventListener("wheel", onWheel);
   }, []);
 
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (stage === null) return;
+    // Touch gestures use touch events instead of pointer events: iOS Safari
+    // cancels pointer events when it claims a drag or pinch for scrolling,
+    // which left a zoomed image stuck showing only part of itself.
+    const onTouchStart = (event: TouchEvent) => {
+      for (const touch of event.changedTouches) start(`t${touch.identifier}`, touch.clientX, touch.clientY);
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      event.preventDefault();
+      for (const touch of event.changedTouches) move(`t${touch.identifier}`, touch.clientX, touch.clientY);
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      for (const touch of event.changedTouches) end(`t${touch.identifier}`);
+    };
+    const prevent = (event: Event) => event.preventDefault();
+    stage.addEventListener("touchstart", onTouchStart);
+    stage.addEventListener("touchmove", onTouchMove, { passive: false });
+    stage.addEventListener("touchend", onTouchEnd);
+    stage.addEventListener("touchcancel", onTouchEnd);
+    for (const name of ["gesturestart", "gesturechange", "gestureend"]) stage.addEventListener(name, prevent);
+    return () => {
+      stage.removeEventListener("touchstart", onTouchStart);
+      stage.removeEventListener("touchmove", onTouchMove);
+      stage.removeEventListener("touchend", onTouchEnd);
+      stage.removeEventListener("touchcancel", onTouchEnd);
+      for (const name of ["gesturestart", "gesturechange", "gestureend"]) stage.removeEventListener(name, prevent);
+    };
+  }, []);
+
   const zoomAround = (target: number, clientX: number, clientY: number): void => {
     const stage = stageRef.current;
     const img = imgRef.current;
@@ -139,6 +241,7 @@ function LightboxBody({ image }: { image: LightboxImage }) {
   const reset = (): void => setView({ zoom: 1, x: 0, y: 0 });
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.pointerType === "touch") return;
     const stage = stageRef.current;
     if (stage === null) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -147,77 +250,19 @@ function LightboxBody({ image }: { image: LightboxImage }) {
     } catch {
       // a synthetic or already-released pointer cannot be captured
     }
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pointers.current.size === 1) {
-      const current = viewRef.current;
-      drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, baseX: current.x, baseY: current.y };
-      if (current.zoom > 1) event.preventDefault();
-    } else if (pointers.current.size === 2) {
-      drag.current = null;
-      const [a, b] = [...pointers.current.values()];
-      const current = viewRef.current;
-      pinch.current = {
-        dist: Math.hypot(a!.x - b!.x, a!.y - b!.y),
-        midX: (a!.x + b!.x) / 2,
-        midY: (a!.y + b!.y) / 2,
-        zoom: current.zoom,
-        x: current.x,
-        y: current.y,
-      };
-      event.preventDefault();
-    }
+    start(`p${event.pointerId}`, event.clientX, event.clientY);
+    if (viewRef.current.zoom > 1 || pointers.current.size >= 2) event.preventDefault();
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const stage = stageRef.current;
-    const img = imgRef.current;
-    const pointer = pointers.current.get(event.pointerId);
-    if (stage === null || img === null || pointer === undefined) return;
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-    if (pointers.current.size >= 2 && pinch.current !== null) {
-      const [a, b] = [...pointers.current.values()];
-      const start = pinch.current;
-      if (a === undefined || b === undefined || start.dist === 0) return;
-      const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      const zoom = clampZoom(start.zoom * (dist / start.dist));
-      const rect = stage.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const ratio = zoom / start.zoom;
-      const midX = (a.x + b.x) / 2;
-      const midY = (a.y + b.y) / 2;
-      const x = midX - cx - (start.midX - cx - start.x) * ratio;
-      const y = midY - cy - (start.midY - cy - start.y) * ratio;
-      setView(clampView({ zoom, x, y }, stage, img));
-      return;
-    }
-    const active = drag.current;
-    const current = viewRef.current;
-    if (active === null || active.id !== event.pointerId || current.zoom <= 1) return;
-    setView(
-      clampView(
-        {
-          zoom: current.zoom,
-          x: active.baseX + (event.clientX - active.startX),
-          y: active.baseY + (event.clientY - active.startY),
-        },
-        stage,
-        img,
-      ),
-    );
+    if (event.pointerType === "touch") return;
+    move(`p${event.pointerId}`, event.clientX, event.clientY);
   };
 
   const endPointer = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.pointerType === "touch") return;
     const stage = stageRef.current;
-    pointers.current.delete(event.pointerId);
-    if (drag.current?.id === event.pointerId) drag.current = null;
-    if (pointers.current.size < 2) pinch.current = null;
-    if (pointers.current.size === 1) {
-      const [id, point] = [...pointers.current.entries()][0]!;
-      const current = viewRef.current;
-      drag.current = { id, startX: point.x, startY: point.y, baseX: current.x, baseY: current.y };
-    }
+    end(`p${event.pointerId}`);
     if (stage !== null && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
   };
 

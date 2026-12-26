@@ -586,7 +586,8 @@ figure.native-image, figure.svg { position: absolute; inset: 56px 16px var(--ima
 @media (pointer: coarse) { .image-viewer { --image-nav-space: 76px; } .image-nav a { width: 44px; height: 44px; } }
 /* full-screen image lightbox: a dark mask, the image stage, and quiet floating
    controls for zooming; Escape and focus belong to the ui-sdk dialog */
-[data-slot="dialog-backdrop"].image-lightbox-backdrop { z-index: 59; background: rgba(1, 4, 9, .86); }
+[data-slot="dialog-backdrop"].image-lightbox-backdrop { z-index: 59; background: rgba(1, 4, 9, .86);
+  touch-action: none; overscroll-behavior: contain; }
 [data-slot="dialog-content"].image-lightbox { position: fixed; inset: 0; z-index: 60; width: auto; height: auto;
   max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; background: transparent;
   box-shadow: none; color: #f0f6fc; pointer-events: none; }
@@ -596,8 +597,9 @@ figure.native-image, figure.svg { position: absolute; inset: 56px 16px var(--ima
   justify-content: center; overflow: hidden; touch-action: none; pointer-events: auto; }
 .image-lightbox-stage.zoomed { cursor: grab; }
 .image-lightbox-stage.zoomed:active { cursor: grabbing; }
-.image-lightbox-stage img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none;
-  -webkit-user-drag: none; transform-origin: center center; will-change: transform; }
+.image-lightbox-stage img { display: block; width: 100%; height: 100%; object-fit: contain;
+  user-select: none; -webkit-user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none;
+  touch-action: none; transform-origin: center center; will-change: transform; }
 .image-lightbox-close { position: absolute; top: 12px; right: 16px; z-index: 1; display: inline-flex; align-items: center;
   justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid rgba(255, 255, 255, .18);
   border-radius: 999px; background: rgba(22, 27, 34, .94); color: #f0f6fc; cursor: pointer; pointer-events: auto; }
