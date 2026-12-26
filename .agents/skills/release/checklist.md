@@ -18,7 +18,7 @@ commands and recovery steps; this file is the consolidated release gate.
       lines; no other session's file is staged or carried into the commit.
 - [ ] The gate runs on the tagged tree: before the gate, `git status --short`
       shows only the four version files as modified or staged and no other
-      modified tracked file; after the release commit is pushed, `git status
+      modified tracked file; after the release PR is merged, `git status
       --short` reports no modified tracked file (untracked files stay unstaged
       and out of the release commit).
 - [ ] Real-daemon proof for user-visible changes: run `bun install -g --force .`
@@ -87,7 +87,10 @@ commands and recovery steps; this file is the consolidated release gate.
 
 ## Tag and push
 
-- [ ] After the release commit is pushed, `git show --name-only --format= HEAD`
+- [ ] The release branch `release/vX.Y.Z` was opened as a PR to `main`, the
+      required `verify` check passed, and it was squash merged with subject
+      `chore(release): X.Y.Z` and the edge-case ledger as the merge body.
+- [ ] After the release PR is merged, `git show --name-only --format= HEAD`
       lists only `package.json`, `tests/packaging.test.ts`, `README.md` and
       `README.en.md`, `main` equals `origin/main`, and `git status --short`
       reports no modified tracked file (untracked files stay out).
@@ -139,8 +142,9 @@ commands and recovery steps; this file is the consolidated release gate.
       `## This machine` block. Then copy the previous row's `Machine` cell into
       `docs/performance.md`, fill the four median cells (Binary warm/cold, npm
       warm/cold) from `sh tests/bench.sh --all > /tmp/openx-bench.txt || exit 1`,
-      push the row commit to `main` and confirm it is on `origin/main`; the
-      Release body still holds only the changelog.
+      open a PR with the row commit, merge it after `verify` passes, and confirm
+      the commit is on `origin/main`; the Release body still holds only the
+      changelog.
 - [ ] If this machine tested the release from the working tree, switch the local
       global install off the snapshot to the released channel with
       `bun install -g --force github:whinc/openx#vX.Y.Z` outside the write

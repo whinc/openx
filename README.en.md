@@ -156,7 +156,7 @@ hide_hidden = false
 To host a site, or to get HTTPS or cache headers, use `caddy` or `nginx`. openx only turns one
 local file into a link you can open.
 
-Design notes live in [docs/adr](docs/adr) and the vocabulary in [GLOSSARY.md](GLOSSARY.md).
+Design notes live in [docs/adr](docs/adr) and the vocabulary in [GLOSSARY.md](GLOSSARY.md). See [CONTRIBUTING.md](CONTRIBUTING.md) for the development and release flow.
 
 ## License
 

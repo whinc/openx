@@ -8,18 +8,20 @@ disable-model-invocation: true
 
 One tag is one release, provided it moves something the CLI is built from; Known states covers
 the other case. `.github/workflows/ci.yml` is the single full verification suite and runs on
-every push to `main`, so the tag is only cut after `ci` passes on the release commit. The tag
-starts `.github/workflows/release.yml`, whose jobs run `changes` → `version` → `gate` →
-`build` → `publish`: `gate` checks the tag names the `package.json` version, sits on `main`
-and its commit passed `ci`; then four compiled binaries, `SHA256SUMS`, `install.sh`, and an
-npm publish when the repository holds an `NPM_TOKEN` secret.
+every pull request and push to `main`, so the release commit lands through a release PR and
+the tag is only cut after `ci` passes on the merged `main` commit. The tag starts
+`.github/workflows/release.yml`, whose jobs run `changes` → `version` → `gate` → `build` →
+`publish`: `gate` checks the tag names the `package.json` version, sits on `main` and its
+commit passed `ci`; then four compiled binaries, `SHA256SUMS`, `install.sh`, and an npm
+publish when the repository holds an `NPM_TOKEN` secret.
 
 Run every command from the repository root, with Bun 1.5.0 (the version CI pins), `npm`,
 `git`, `gh` (authenticated) and `curl` on `PATH`. Step 3 installs the dev dependencies.
 
-This machine bumps the version, writes the bilingual changelog and pushes the tag; the
-workflow does the rest. Do not compile release artifacts or publish a Release locally — CI
-builds the four binaries and creates the Release from the pushed tag. After creating the Release, `publish` clones the Homebrew tap (`whinc/homebrew-tap`), runs its
+This machine bumps the version, writes the bilingual changelog, opens and merges the
+release PR and pushes the tag; the workflow does the rest. Do not compile release artifacts or
+publish a Release locally — CI builds the four binaries and creates the Release from the
+pushed tag. After creating the Release, `publish` clones the Homebrew tap (`whinc/homebrew-tap`), runs its
 `scripts/update.sh` and pushes the regenerated `Formula/openx.rb` with a deploy key; when the
 `HOMEBREW_TAP_DEPLOY_KEY` secret is absent the step is skipped, and
 `gh workflow run update.yml -R whinc/homebrew-tap` bumps it by hand.
@@ -94,7 +96,9 @@ instead of repeating e2e, packaging and channels. Do not compile binaries locall
 changing the workflow.
 
 `gate` also checks that the tag names the version in `package.json` and that its commit is on
-`main`; those cannot run before the tag exists, so step 5 runs them first.
+`main`; those cannot run before the tag exists, so step 5 runs them first. `main` protection
+requires the `verify` check on the release PR and on every push to `main`; step 5 waits for
+both.
 
 **Done when** every command exits 0.
 
@@ -146,18 +150,44 @@ openx X.Y.Z
 line) is non-empty, and every commit in the range is either represented or deliberately left
 out.
 
-## 5. Commit, push, wait for ci, then tag
+## 5. Open the release PR, wait for ci, then tag
 
 ```sh
 set -eu
-git switch main
-test "$(git rev-parse --abbrev-ref HEAD)" = main
 git fetch origin
+git switch -c release/vX.Y.Z origin/main
 test "$(head -n 1 /tmp/openx-changelog.md)" = "openx X.Y.Z"
 test -n "$(tail -n +2 /tmp/openx-changelog.md | tr -d '[:space:]')"
+cat > /tmp/openx-ledger.txt <<'EOF'
+<release evidence ledger>
+EOF
+test -s /tmp/openx-ledger.txt
+{
+  printf 'chore(release): X.Y.Z\n\n'
+  cat /tmp/openx-ledger.txt
+} > /tmp/openx-release-msg.txt
 git add package.json tests/packaging.test.ts README.md README.en.md
-git commit -m "chore(release): X.Y.Z" -m "<release evidence ledger>"
-git push origin main
+git commit -F /tmp/openx-release-msg.txt
+git push -u origin release/vX.Y.Z
+gh pr create --base main --head release/vX.Y.Z \
+  --title "chore(release): X.Y.Z" --body-file /tmp/openx-ledger.txt
+pr=$(gh pr view release/vX.Y.Z --json number --jq .number)
+n=0
+while :; do
+  buckets=$(gh pr checks "$pr" --required --json bucket --jq '.[].bucket' 2>/dev/null || true)
+  case $buckets in
+    pass) break ;;
+    *fail*|*cancel*|*error*)
+      gh pr checks "$pr" >&2
+      exit 1 ;;
+  esac
+  n=$((n + 1))
+  [ "$n" -lt 60 ] || { echo "verify on PR #$pr did not finish" >&2; exit 1; }
+  sleep 10
+done
+gh pr merge "$pr" --squash --subject "chore(release): X.Y.Z" --body-file /tmp/openx-ledger.txt
+git switch main
+git pull --ff-only origin main
 sha=$(git rev-parse HEAD)
 n=0
 while :; do
@@ -187,21 +217,25 @@ The two `/tmp/openx-changelog.md` assertions run before anything is committed or
 write that failed against the previous release's leftover file leaves that older text in
 place, and the stale body only surfaces once the release is public.
 
-`git push origin main` pushes the branch while `git tag` tags `HEAD`, so the first `test`
-pins the branch: from a feature branch the tag would ship an unmerged commit and every later
-check would still pass. The loop waits up to ten minutes for the `ci` run on that exact
-`main` commit to succeed and exits 1 on a failure, so a tag is never cut on a red commit;
-`gate` re-checks that same run from the tag side. The last `test` pins the tag to what
-`origin/main` holds after the push. `set -e` stops at the first failure, so a rejected push
-never reaches the tag.
+`main` is protected, so the release commit lands through a PR like any other change: push
+`release/vX.Y.Z`, wait for the required `verify` check to pass, then squash merge with the
+ledger as the commit body. The first loop waits up to ten minutes for that check and exits 1
+on a failure; if `gh pr merge` refuses because the branch fell behind `main`, run
+`gh pr update-branch "$pr"`, wait for `verify` again, and retry the merge. After the merge,
+`git pull --ff-only` moves the checkout to the squash commit; the second loop waits up to ten
+minutes for the `ci` run on that exact `main` commit to succeed and exits 1 on a failure, so
+a tag is never cut on a red commit; `gate` re-checks that same run from the tag side. The
+last `test` pins the tag to what `origin/main` holds after the merge and tag push. `set -e`
+stops at the first failure, so a rejected merge or push never reaches the tag.
 
 The explicit paths keep the release commit to the version bump; `git commit -a` would also
-carry any other modified tracked file into the release. The second `-m` carries the
-release's edge-case ledger from [checklist.md](checklist.md); it stays out of the tag
-message and changelog.
+carry any other modified tracked file into the release. `/tmp/openx-ledger.txt` carries the
+release's edge-case ledger from [checklist.md](checklist.md) into both the release commit
+message and the squash merge body; it stays out of the tag message and changelog.
 
-**Done when** `git status --short` reports no modified tracked file, `main` matches
-`origin/main`, and `git ls-remote --tags origin "refs/tags/vX.Y.Z"` prints the tag.
+**Done when** the release PR is merged, `git status --short` reports no modified tracked
+file, `main` matches `origin/main`, and `git ls-remote --tags origin "refs/tags/vX.Y.Z"`
+prints the tag.
 
 ## 6. Watch the run
 
@@ -285,12 +319,35 @@ machine is not that class, the rows are not comparable; then the four medians in
 `npm cold`. Leave `## This machine` alone. Then:
 
 ```sh
+set -eu
+git fetch origin
+git switch -c docs/performance-X.Y.Z origin/main
 git add docs/performance.md
 git commit -m "docs(performance): X.Y.Z medians"
-git push origin main
+git push -u origin docs/performance-X.Y.Z
+gh pr create --base main --head docs/performance-X.Y.Z \
+  --title "docs(performance): X.Y.Z medians" \
+  --body "Append the X.Y.Z release benchmark medians."
+pr=$(gh pr view docs/performance-X.Y.Z --json number --jq .number)
+n=0
+while :; do
+  buckets=$(gh pr checks "$pr" --required --json bucket --jq '.[].bucket' 2>/dev/null || true)
+  case $buckets in
+    pass) break ;;
+    *fail*|*cancel*|*error*)
+      gh pr checks "$pr" >&2
+      exit 1 ;;
+  esac
+  n=$((n + 1))
+  [ "$n" -lt 60 ] || { echo "verify on PR #$pr did not finish" >&2; exit 1; }
+  sleep 10
+done
+gh pr merge "$pr" --squash
+git switch main
+git pull --ff-only origin main
 ```
 
-The docs commit lands after the tag on purpose: the workflow runs on tags, so it starts no
+The docs PR lands after the tag on purpose: the workflow runs on tags, so it starts no
 build. The release page keeps the changelog it shipped with; the numbers live here, one row per
 release, so a regression is visible against the row above.
 
@@ -339,8 +396,12 @@ still answers 200.
 - **A job fails before `publish`**: `gh run view "$id" --log-failed`, reusing the block in
   step 6 to recover `id`. Fix on `main`, wait for `ci`, then move the tag — do not burn a
   version number on a broken run.
-- **The tag exists, and neither npm nor a release has `X.Y.Z`**: push `main` first so `HEAD`
-  is what `origin/main` holds, wait for `ci` on that commit to pass, then
+- **`gh pr merge` refuses the release PR**: a required check failed or the branch fell
+  behind `main`. Fix, push, or `gh pr update-branch "$pr"`, wait for `verify` again, then
+  retry the merge; never `--admin` past a red check.
+- **The tag exists, and neither npm nor a release has `X.Y.Z`**: merge the fixed release first
+  (or land the fix through the normal PR flow) so `HEAD` is what `origin/main` holds, wait
+  for `ci` on that commit to pass, then
   `git tag -f -a vX.Y.Z --cleanup=whitespace -F /tmp/openx-changelog.md HEAD` and
   `git push --force origin refs/tags/vX.Y.Z`. The tag message is the release body, so re-cut it
   from the current `/tmp/openx-changelog.md` rather than reusing the old message. Check three things first: `gh release view vX.Y.Z`

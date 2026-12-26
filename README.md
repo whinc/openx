@@ -135,7 +135,7 @@ hide_hidden = false
 
 要托管站点、HTTPS 或缓存头，用 `caddy` 或 `nginx`；openx 只把本机文件变成一条能打开的链接。
 
-设计取舍见 [docs/adr](docs/adr)，术语见 [GLOSSARY.md](GLOSSARY.md)。
+设计取舍见 [docs/adr](docs/adr)，术语见 [GLOSSARY.md](GLOSSARY.md)。参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可
 

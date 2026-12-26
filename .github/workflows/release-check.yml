@@ -1,0 +1,76 @@
+name: release-check
+
+# Periodic check that turns unreleased main changes into one release issue.
+on:
+  schedule:
+    # Mondays 01:00 UTC (09:00 Asia/Shanghai).
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Finding the previous tag and diffing against it needs history.
+          fetch-depth: 0
+      - name: Open or close the release issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            base=$prev
+          else
+            base=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+          fi
+          changed=$(git diff --name-only "$base" HEAD)
+          existing=$(gh issue list --label release --state open --json number --jq '.[0].number // empty')
+          if ! printf '%s\n' "$changed" | grep -Eq '^(src|bin|assets|scripts)/|^package\.json$|^bun\.lock$'; then
+            echo "No unreleased CLI changes since ${prev:-the first commit}." >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "No unreleased CLI changes remain since the last release."
+            fi
+            exit 0
+          fi
+
+          log=$(git log --no-merges --format='%s%n%b' "$base..HEAD")
+          bump=patch
+          if printf '%s\n' "$log" | grep -Eq '^[A-Za-z]+(\([^)]*\))?!:|^BREAKING[ -]CHANGE'; then
+            bump=major
+          elif printf '%s\n' "$log" | grep -Eq '^feat(\([^)]*\))?:'; then
+            bump=minor
+          fi
+          version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)
+          major=${version%%.*}
+          rest=${version#*.}
+          minor=${rest%%.*}
+          patch=${rest#*.}
+          case $bump in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          next="$major.$minor.$patch"
+
+          title="Release ready: changes since ${prev:-the first commit}"
+          body=$(mktemp)
+          {
+            printf 'Unreleased CLI changes on `main` since %s:\n\n' "${prev:-the first commit}"
+            git log --no-merges --format='- %h %s' "$base..HEAD"
+            printf '\nSuggested next version: `v%s` (%s bump).\n\n' "$next" "$bump"
+            printf 'Cut the release with the process in `CONTRIBUTING.md`; this issue closes itself on the next check after a release tag lands.\n'
+          } > "$body"
+          gh label create release --description "Release tracking" --color 0e8a16 --force >/dev/null 2>&1 || true
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --title "$title" --body-file "$body"
+            echo "Updated release issue #$existing for v$next." >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh issue create --title "$title" --body-file "$body" --label release
+          fi
