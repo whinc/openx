@@ -79,11 +79,15 @@ import {
   downloadView,
   DOWNLOAD_PARAM,
   DOWNLOAD_VALUE,
+  imageNavScript,
+  imageNavView,
+  type ImageNavInput,
+  type ImageNavLink,
   nativeView,
   notebookViewStream,
   svgView,
 } from "./viewers.ts";
-import { decide, needsSample } from "./render-policy.ts";
+import { decide, normalizeType, needsSample } from "./render-policy.ts";
 import { streamResponse } from "./stream.ts";
 import {
   STATE_FORMAT,
@@ -890,6 +894,44 @@ function serveDirectoryListing(
   return serveGenerated(req, headers, { nonce }, html);
 }
 
+function isImageFile(path: string): boolean {
+  return normalizeType(Bun.file(path).type || "").startsWith("image/");
+}
+
+/** Previous and next image in the same folder, in the tree's name order. */
+function imageNavigation(
+  entry: Entry,
+  file: string,
+  rel: string,
+  filter: string | null,
+  filters: TreeFilterPrefs,
+): ImageNavInput | null {
+  const dir = dirname(file);
+  let paths: string[];
+  try {
+    paths = childListing(dir, "", {
+      root: entry.root,
+      gitignore: filters.gitignore,
+      hideHidden: filters.hideHidden,
+      compactChains: false,
+    }).paths;
+  } catch {
+    return null;
+  }
+  const images = paths.filter((path) => !path.endsWith("/") && isImageFile(join(dir, path)));
+  const prefix = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/") + 1) : "";
+  const current = rel.slice(prefix.length);
+  const at = images.indexOf(current);
+  if (at === -1 || images.length < 2) return null;
+  const link = (name: string): ImageNavLink => ({ name, href: entryFileHref(entry.id, prefix + name, filter) });
+  return {
+    previous: link(images[(at - 1 + images.length) % images.length]!),
+    next: link(images[(at + 1) % images.length]!),
+    index: at + 1,
+    total: images.length,
+  };
+}
+
 function serveFileTarget(
   req: Request,
   headers: Headers,
@@ -929,6 +971,10 @@ function serveFileTarget(
   // second shell, the same as `?shell=0`.
   const barePage =
     bare || (decision.renderer === "markdown" && !navigation && req.headers.get("sec-fetch-dest") === "iframe");
+  const imageNav =
+    !barePage && (decision.nativeKind === "image" || decision.renderer === "svg")
+      ? imageNavigation(entry, file, rel, filter, filters)
+      : null;
 
   if (decision.renderer !== undefined || (decision.nativeKind !== undefined && !bare)) {
     const chrome = barePage
@@ -940,7 +986,9 @@ function serveFileTarget(
       index: false,
       writable,
     });
-    const pageScript = [copyScript(), stream].join("\n");
+    const pageScript = [copyScript(), imageNav ? imageNavScript() : "", stream]
+      .filter((part) => part !== "")
+      .join("\n");
     const renderStatic = (
       content: string,
       pageOptions: { bodyClass?: string; frame?: boolean } = {},
@@ -1011,7 +1059,7 @@ function serveFileTarget(
         return renderStream(notebookViewStream(file), []);
       case "svg": {
         const reference = lastSegment(encodePath(rel));
-        return renderStatic(svgView(reference, name).html);
+        return renderStatic((imageNav ? imageNavView(imageNav) : "") + svgView(reference, name).html);
       }
       case "download": {
         const reference = lastSegment(encodePath(rel));
@@ -1021,7 +1069,7 @@ function serveFileTarget(
     const nativeKind = decision.nativeKind;
     if (nativeKind && !bare) {
       const src = lastSegment(encodePath(rel));
-      return renderStatic(nativeView(nativeKind, src, name), {
+      return renderStatic((imageNav ? imageNavView(imageNav) : "") + nativeView(nativeKind, src, name), {
         bodyClass: `${pageClass} ${nativeKind === "frame" ? "native frame" : "native"}`,
         frame: nativeKind === "frame",
       });

@@ -315,6 +315,64 @@ export function nativeView(kind: NativeKind, src: string, name: string): string 
         : `<iframe class="native-frame" src="${escapeHtml(src)}" title="${escapeHtml(name)}"></iframe>`;
 }
 
+export interface ImageNavLink {
+  name: string;
+  href: string;
+}
+
+export interface ImageNavInput {
+  previous: ImageNavLink;
+  next: ImageNavLink;
+  /** 1-based position among the folder's images. */
+  index: number;
+  total: number;
+}
+
+/** Previous / next links across the images in one folder; the keys mirror them. */
+export function imageNavView({ previous, next, index, total }: ImageNavInput): string {
+  const link = (kind: "prev" | "next", label: string, href: string, glyph: string): string =>
+    `<a class="image-nav-${kind}" href="${escapeHtml(href)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" rel="${kind === "prev" ? "prev" : "next"}">` +
+    `<span aria-hidden="true">${glyph}</span></a>`;
+  return (
+    '<nav class="image-nav" aria-label="' +
+    escapeHtml(t("image.nav")) +
+    '">' +
+    link("prev", t("image.previous", { name: previous.name }), previous.href, "←") +
+    `<span class="image-counter">${index} / ${total}</span>` +
+    link("next", t("image.next", { name: next.name }), next.href, "→") +
+    "</nav>"
+  );
+}
+
+/** Arrow keys follow the nav's own links, leaving fields, dialogs and tree folders alone. */
+export function imageNavScript(): string {
+  return `addEventListener("DOMContentLoaded", function () {
+  var nav = document.querySelector(".image-nav");
+  if (!nav) return;
+  function blocked(active) {
+    if (!active || !active.closest) return false;
+    if (active.closest("input, textarea, select, [contenteditable], details.sessions-drawer")) return true;
+    if (!active.closest("aside.tree, .tree-host")) return false;
+    var inner = active.shadowRoot && active.shadowRoot.activeElement;
+    if (!inner) return false;
+    if (inner.matches("input, textarea, select, [contenteditable]")) return true;
+    var row = inner.closest("[data-item-path]");
+    return row !== null && (row.getAttribute("data-item-path") || "").endsWith("/");
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (blocked(document.activeElement)) return;
+    if (document.querySelector('[data-slot="dialog-content"], [data-slot="alert-dialog-content"]')) return;
+    var link = nav.querySelector(event.key === "ArrowLeft" ? "a.image-nav-prev" : "a.image-nav-next");
+    if (!link) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.location.assign(link.href);
+  }, true);
+});`;
+}
+
 interface NotebookCell {
   cell_type?: unknown;
   source?: unknown;

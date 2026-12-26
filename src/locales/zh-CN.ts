@@ -183,6 +183,9 @@ export const zhCN: Messages = {
   "viewer.notebookEmpty": "此笔记本没有单元格。",
   "viewer.svgNote": "SVG 图像 · 以图像方式显示，因此文件中的脚本不会运行。",
   "viewer.download": "下载",
+  "image.nav": "此文件夹中的图片",
+  "image.previous": "上一张图片：{{name}}",
+  "image.next": "下一张图片：{{name}}",
   "viewer.outputSummary_one": "输出（{{count}} 行）",
   "viewer.outputSummary_other": "输出（{{count}} 行）",
 

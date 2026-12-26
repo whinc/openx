@@ -8,6 +8,7 @@ import {
   csvViewStream,
   downloadHref,
   downloadView,
+  imageNavView,
   nativeView,
   notebookViewStream,
   svgView,
@@ -204,6 +205,24 @@ describe("nativeView", () => {
     expect(nativeView("frame", "r.pdf", "r<1>.pdf")).toContain(
       '<iframe class="native-frame" src="r.pdf" title="r&lt;1&gt;.pdf"></iframe>',
     );
+  });
+});
+
+describe("imageNavView", () => {
+  test("links the neighbours, names them and shows the position", () => {
+    const html = imageNavView({
+      previous: { name: "a<1>.png", href: "/id/a%3C1%3E.png" },
+      next: { name: "c.png", href: "/id/c.png" },
+      index: 2,
+      total: 3,
+    });
+    expect(html).toContain('<nav class="image-nav" aria-label="Images in this folder">');
+    expect(html).toContain('href="/id/a%3C1%3E.png"');
+    expect(html).toContain('aria-label="Previous image: a&lt;1&gt;.png"');
+    expect(html).toContain('class="image-nav-next" href="/id/c.png"');
+    expect(html).toContain('rel="next"');
+    expect(html).toContain('aria-label="Next image: c.png"');
+    expect(html).toContain('<span class="image-counter">2 / 3</span>');
   });
 });
 
