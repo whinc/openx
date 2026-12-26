@@ -569,6 +569,14 @@ div.cell details.fold > summary:hover { color: var(--text); }
 /* browser-native file content inside the unified shell */
 figure.native-image { margin: 0; min-height: max(320px, calc(100dvh - 180px)); display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 figure.native-image img { display: block; max-width: 100%; max-height: calc(100dvh - 220px); width: auto; height: auto; }
+.image-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 12px; }
+.image-nav a { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: var(--text);
+  font: 500 16px/1 ${PAGE_FONT}; text-decoration: none; }
+.image-nav a:hover { background: var(--btn-hover); }
+.image-nav a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.image-counter { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 3.5em; text-align: center; }
+@media (pointer: coarse) { .image-nav a { width: 44px; height: 44px; } }
 figure.native-media { margin: 0; min-height: max(320px, calc(100dvh - 180px)); padding: 16px; display: flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 figure.native-media video { display: block; max-width: 100%; max-height: calc(100dvh - 220px); }
 figure.native-media.native-audio { min-height: 0; justify-content: flex-start; width: min(30rem, 100%); }

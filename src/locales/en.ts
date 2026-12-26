@@ -185,6 +185,9 @@ export const en = {
   "viewer.notebookEmpty": "This notebook has no cells.",
   "viewer.svgNote": "SVG image · shown as an image, so any script inside the file does not run.",
   "viewer.download": "Download",
+  "image.nav": "Images in this folder",
+  "image.previous": "Previous image: {{name}}",
+  "image.next": "Next image: {{name}}",
   "viewer.outputSummary_one": "Output ({{count}} line)",
   "viewer.outputSummary_other": "Output ({{count}} lines)",
 

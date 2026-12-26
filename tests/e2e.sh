@@ -2823,6 +2823,15 @@ p_png_page=$(req -D - -o "$tmp/p-png.html" -H 'Sec-Fetch-Dest: document' -b "$p_
 printf '%s' "$p_png_page" | grep -qi '^content-type: text/html' \
   && grep -q '<img src="pic.png"' "$tmp/p-png.html" \
   && pass "png gets the native image page" || bad "png gets the native image page"
+grep -q 'class="image-nav"' "$tmp/p-png.html" \
+  && grep -q 'class="image-counter">2 / 3<' "$tmp/p-png.html" \
+  && grep -q 'href="/[^"]*icon\.svg"' "$tmp/p-png.html" \
+  && grep -q 'href="/[^"]*scripted\.svg"' "$tmp/p-png.html" \
+  && pass "an image page links the other images in its folder" \
+  || bad "an image page links the other images in its folder"
+grep -q 'class="image-nav"' "$tmp/p-md.html" \
+  && bad "markdown pages carry no image navigation" \
+  || pass "markdown pages carry no image navigation"
 p_pdf_bare=$(req -D - -o "$tmp/p-pdf-bare.out" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}doc.pdf?shell=0" | tr -d '\r')
 printf '%s' "$p_pdf_bare" | grep -qi '^content-type: application/pdf' && printf '%s' "$p_pdf_bare" | grep -qi '^content-disposition: inline' \
   && cmp -s "$tmp/parity/doc.pdf" "$tmp/p-pdf-bare.out" \
@@ -2841,6 +2850,8 @@ printf '%s' "$p_svg_headers" | grep -qi '^content-type: text/html' \
   && pass "svg is a page" || bad "svg is a page" "$(printf '%s' "$p_svg_headers" | grep -iE '^(content-type|content-disposition):')"
 grep -q '<img src="icon.svg"' "$tmp/p-svg.html" \
   && pass "svg page references the file as an image" || bad "svg page references the file as an image" "$(grep -o '<img[^>]*>' "$tmp/p-svg.html")"
+grep -q 'class="image-nav"' "$tmp/p-svg.html" && grep -q 'class="image-counter">1 / 3<' "$tmp/p-svg.html" \
+  && pass "svg pages carry the image navigation" || bad "svg pages carry the image navigation"
 p_svg_bare=$(req -D - -o "$tmp/p-svg-bare.html" -H 'Sec-Fetch-Dest: document' -b "$p_jar" "${p_dir_path}icon.svg?shell=0" | tr -d '\r')
 printf '%s' "$p_svg_bare" | grep -qi '^content-type: text/html' \
   && grep -q '<img src="icon.svg"' "$tmp/p-svg-bare.html" \
@@ -2851,6 +2862,9 @@ if grep -q '<header class="browser-bar"\|<aside class="tree"\|<file-tree-contain
 else
   pass "shell=0 svg carries no viewer shell"
 fi
+grep -q 'class="image-nav"' "$tmp/p-svg-bare.html" \
+  && bad "shell=0 svg carries no image navigation" \
+  || pass "shell=0 svg carries no image navigation"
 req -D - -o /dev/null -H 'Sec-Fetch-Dest: image' -b "$p_jar" "${p_dir_path}icon.svg" | grep -i '^content-type: image/svg+xml' >/dev/null \
   && pass "the svg image request keeps its type" || bad "the svg image request keeps its type"
 # the wrapper's own banner is the page's only script; the file's is left in the file
