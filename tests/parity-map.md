@@ -142,10 +142,12 @@ a machine behind a proxy.
    document navigation sends `Sec-Fetch-Dest: document`. The daemon distinguishes
    a navigation from a subresource; a bare curl would be classified as the
    latter and the type table would go untested.
-3. **The port is the OS's.** `free_port` asks the OS for a port, each daemon is
-   started with `--port`, and the bound port is read back from `server.json`
-   where the test needs it (the cookie name, for one). No assertion depends on
-   8087, so a developer's own daemon neither breaks the suite nor gets hit by it.
+3. **The port is the OS's.** `free_port` asks the OS for a port and claims it
+   in `OPENX_E2E_PORT_CLAIMS` so no other shard or channel suite is handed the
+   same one; each daemon is started with `--port`, and the bound port is read
+   back from `server.json` where the test needs it (the cookie name, for one).
+   No assertion depends on 8087, so a developer's own daemon neither breaks the
+   suite nor gets hit by it.
 4. **The channel is a parameter.** `OPENX_E2E_CLI` points the same file at the
    compiled binary or at an npm-tarball install (`tests/channels.sh`); nothing in
    the suite may call `src/main.ts` directly.

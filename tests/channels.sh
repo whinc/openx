@@ -19,6 +19,10 @@ tmp=$(mktemp -d)
 # Isolate HOME so a real ~/.openx/config.toml cannot change the asserted copy.
 mkdir -p "$tmp/e2e-home"
 export HOME="$tmp/e2e-home"
+# Both suites and the channel comparisons share one claim directory, so a port
+# released by free_port is never handed out to a second caller.
+export OPENX_E2E_PORT_CLAIMS="$tmp/port-claims"
+mkdir -p "$OPENX_E2E_PORT_CLAIMS"
 trap 'cleanup' EXIT INT TERM
 fail=0
 pass() { printf 'ok %s\n' "$1"; }
@@ -33,7 +37,17 @@ cleanup() {
 }
 
 free_port() {
-  "$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);'
+  i=0
+  while [ "$i" -lt 100 ]; do
+    p=$("$bun_bin" -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") }); console.log(s.port); s.stop(true);')
+    if mkdir "$OPENX_E2E_PORT_CLAIMS/$p" 2>/dev/null; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  echo "openx channels: no unclaimed port after 100 tries" >&2
+  return 1
 }
 
 req() { curl -sS --noproxy '*' --max-time 10 "$@"; }

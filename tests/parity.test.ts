@@ -256,4 +256,15 @@ describe("e2e.sh conditions", () => {
     );
     expect(offenders).toEqual([]);
   });
+
+  test("free_port claims ports so shards and channel suites never share one", () => {
+    // free_port closes the socket it bound before the CLI binds the port, so
+    // an unclaimed port can be handed to a second shard that then collides.
+    const channels = readFileSync(join(repo, "tests/channels.sh"), "utf8");
+    for (const source of [e2e, channels]) {
+      expect(source).toMatch(/free_port\(\) \{[\s\S]*?mkdir "\$OPENX_E2E_PORT_CLAIMS\/\$p" 2>\/dev\/null/);
+    }
+    expect(e2e).toContain("export OPENX_E2E_PORT_CLAIMS");
+    expect(channels).toContain('export OPENX_E2E_PORT_CLAIMS="$tmp/port-claims"');
+  });
 });
