@@ -905,9 +905,12 @@ grep -q "<a href=\"/$dir_id/%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/\"" "$tmp/cn
   && pass "the path bar percent-encodes Chinese and spaced folders" || bad "the path bar percent-encodes Chinese and spaced folders" "$(grep -o 'class="pane-dir"[^>]*>.*</span></span>' "$tmp/cn.out" | head -c 300)"
 grep -q '<span class="pane-dir-name">笔记 #1.md</span>' "$tmp/cn.out" \
   && pass "the path bar shows the decoded current file name" || bad "the path bar shows the decoded current file name"
-[ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/")" = "200" ] \
-  && [ "$(code -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/%E5%AD%90%E5%B1%82/")" = "200" ] \
-  && pass "path bar links open the linked folder listings" || bad "path bar links open the linked folder listings"
+got=$(req -o "$tmp/cn-dir1.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/")
+[ "$got" = "200" ] && grep -q 'data-relative="古诗 计划/"' "$tmp/cn-dir1.out" && grep -q '<h1>古诗 计划</h1>' "$tmp/cn-dir1.out" \
+  && pass "path bar links open the linked folder listing" || bad "path bar links open the linked folder listing" "got $got"
+got=$(req -o "$tmp/cn-dir2.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/%E5%AD%90%E5%B1%82/")
+[ "$got" = "200" ] && grep -q 'data-relative="古诗 计划/子层/"' "$tmp/cn-dir2.out" && grep -q '<h1>子层</h1>' "$tmp/cn-dir2.out" \
+  && pass "a nested path bar link opens its folder listing" || bad "a nested path bar link opens its folder listing" "got $got"
 
 got=$(req -o "$tmp/readme-dir.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}with-readme/")
 case $got in

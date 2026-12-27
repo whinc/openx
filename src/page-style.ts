@@ -420,7 +420,7 @@ body.tree-pinned .browser-bar { left: 280px; }
   color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; text-decoration: none; white-space: nowrap; }
 .browser-bar .pane-dir a { color: inherit; text-decoration: none; }
 .browser-bar .pane-dir a:hover { color: var(--text); text-decoration: underline; }
-.browser-bar .pane-dir a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 2px; }
+.browser-bar .pane-dir a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .browser-bar .pane-dir-prefix { min-width: 0; flex: 0 1 auto; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .browser-bar .pane-dir-name { flex: none; white-space: nowrap; }

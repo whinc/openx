@@ -1,4 +1,4 @@
-import { entryDirHref } from "../browser-contract.ts";
+import { entryDirHref, panePathParts } from "../browser-contract.ts";
 import { t } from "../i18n.ts";
 
 export function stripTrailingSlash(path: string): string {
@@ -43,6 +43,19 @@ export function directoryUrlFor(current: string, entry: string, folder: string):
   const url = new URL(current);
   const query = url.searchParams.get("q");
   return new URL(entryDirHref(entry, folder, query), url.origin).toString();
+}
+
+/** The pane path's folder links, each keeping the filter; the trailing name stays current. */
+export function panePathLinks(current: string, entry: string, path: string) {
+  const { dirs, name } = panePathParts(path);
+  return {
+    name,
+    links: dirs.map((dir) => ({
+      text: `${dir.name}/`,
+      href: directoryUrlFor(current, entry, dir.rel),
+      label: `${dir.rel}/ · ${t("shelf.backToFolder")}`,
+    })),
+  };
 }
 
 /** Tree-relative path for a served-root-relative path, or null when outside the page's folder. */

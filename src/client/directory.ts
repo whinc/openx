@@ -17,7 +17,6 @@ import {
   encodePath,
   entryDirHref,
   entryFileHref,
-  panePathParts,
   type TreeData,
 } from "../browser-contract.ts";
 import { mountAside, type AsideData } from "./aside.ts";
@@ -28,6 +27,7 @@ import {
   hiddenAfterKeep,
   isFolderLinkClick,
   joinRel,
+  panePathLinks,
   parentTreeDir,
   partitionChildLoad,
   remapEditableForDuplicate,
@@ -639,17 +639,17 @@ function boot(data: TreeData): void {
   };
 
   const setPathDisplay = (display: HTMLElement, value: string): void => {
-    const { dirs, name } = panePathParts(value);
+    const { name, links } = panePathLinks(window.location.href, data.entry, value);
     const before = display.querySelector<HTMLElement>(".pane-dir-prefix");
     const after = display.querySelector<HTMLElement>(".pane-dir-name");
     if (before !== null && after !== null) {
       before.replaceChildren(
-        ...dirs.map((dir) => {
-          const link = document.createElement("a");
-          link.href = dirUrl(dir.rel);
-          link.textContent = `${dir.name}/`;
-          link.setAttribute("aria-label", `${dir.rel}/ · ${t("shelf.backToFolder")}`);
-          return link;
+        ...links.map((link) => {
+          const anchor = document.createElement("a");
+          anchor.href = link.href;
+          anchor.textContent = link.text;
+          anchor.setAttribute("aria-label", link.label);
+          return anchor;
         }),
       );
       after.textContent = name;
