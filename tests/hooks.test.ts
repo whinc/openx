@@ -191,19 +191,29 @@ describe("CLI hooks", () => {
     writeFileSync(join(home, ".openx", "config.toml"), body);
   }
 
-  function spawnCli(args: string[]): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+  function spawnCli(
+    args: string[],
+    overrides: Record<string, string | undefined> = {},
+  ): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+    const env: Record<string, string> = {
+      HOME: home,
+      OPENX_RUNTIME_DIR: runtime,
+      OPENX_PORT: String(port),
+      OPENX_HOST: "127.0.0.1",
+      OPENX_IDLE: "600",
+      OPENX_NO_OPEN: "1",
+      NO_COLOR: "1",
+    };
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined && !(key in env)) env[key] = value;
+    }
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
     return Bun.spawn([process.execPath, join(repo, "src", "main.ts"), ...args], {
       cwd: repo,
-      env: {
-        ...process.env,
-        HOME: home,
-        OPENX_RUNTIME_DIR: runtime,
-        OPENX_PORT: String(port),
-        OPENX_HOST: "127.0.0.1",
-        OPENX_IDLE: "600",
-        OPENX_NO_OPEN: "1",
-        NO_COLOR: "1",
-      },
+      env,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -211,9 +221,10 @@ describe("CLI hooks", () => {
 
   async function runCli(
     args: string[],
+    overrides: Record<string, string | undefined> = {},
   ): Promise<{ code: number; stdout: string; stderr: string; elapsed: number }> {
     const started = performance.now();
-    const child = spawnCli(args);
+    const child = spawnCli(args, overrides);
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -447,6 +458,70 @@ describe("CLI hooks", () => {
     await new Response(child.stdout).text();
     await new Response(child.stderr).text();
   }, 15_000);
+
+  test("--attach with a URL or mixed targets never launches the browser", async () => {
+    const bin = join(cliRoot, "open-bin");
+    const opened = join(cliRoot, "attach-opened.txt");
+    mkdirSync(bin, { recursive: true });
+    const opener = `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`;
+    for (const name of ["open", "xdg-open"]) {
+      const path = join(bin, name);
+      writeFileSync(path, opener);
+      chmodSync(path, 0o755);
+    }
+    const env = {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      OPENX_NO_OPEN: undefined,
+    };
+
+    const urlOnly = await runCli(["--attach", "https://example.com/attach"], env);
+    await Bun.sleep(400);
+    expect(urlOnly.code).toBe(0);
+    expect(urls(urlOnly.stdout)).toEqual(["https://example.com/attach"]);
+    expect(existsSync(opened)).toBe(false);
+
+    const file = join(cliRoot, "attach-mixed.txt");
+    const marker = join(cliRoot, "attach-mixed-post.txt");
+    writeFileSync(file, "mixed\n");
+    writeConfig(
+      [
+        "[hooks]",
+        "[[hooks.post_open]]",
+        `command = "printf '%s\\n' \\"$OPENX_PATH\\" >> '${marker}'"`,
+      ].join("\n"),
+    );
+    const child = spawnCli(["--attach", "https://example.com/mixed", file], env);
+    expect(await waitForFile(marker, 6_000)).toBe(true);
+    await Bun.sleep(400);
+    expect(existsSync(opened)).toBe(false);
+    child.kill();
+    await child.exited;
+    await new Response(child.stdout).text();
+    await new Response(child.stderr).text();
+  }, 20_000);
+
+  test("a plain URL still launches the browser", async () => {
+    const bin = join(cliRoot, "url-open-bin");
+    const opened = join(cliRoot, "url-opened.txt");
+    mkdirSync(bin, { recursive: true });
+    const opener = `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`;
+    for (const name of ["open", "xdg-open"]) {
+      const path = join(bin, name);
+      writeFileSync(path, opener);
+      chmodSync(path, 0o755);
+    }
+
+    const target = "https://example.com/plain";
+    const result = await runCli([target], {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      OPENX_NO_OPEN: undefined,
+    });
+
+    expect(result.code).toBe(0);
+    expect(urls(result.stdout)).toEqual([target]);
+    expect(await waitForFile(opened, 2_000)).toBe(true);
+    expect(readFileSync(opened, "utf8")).toBe(`${target}\n`);
+  });
 
   test("subcommands do not trigger hooks", async () => {
     const log = join(cliRoot, "subcommand-log.txt");

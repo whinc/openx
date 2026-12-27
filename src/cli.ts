@@ -903,7 +903,7 @@ function logTail(logPath: string, lines: number): string[] {
 async function openTargets(targets: string[], parsed: Parsed): Promise<void> {
   for (const target of targets) {
     console.log(target);
-    if (!parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) await handoff(target);
+    if (!parsed.attach && !parsed.noOpen && (parsed.open || !noOpenEnv(process.env))) await handoff(target);
   }
 }
 
