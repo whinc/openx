@@ -101,7 +101,8 @@ describe("config", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("a bad hooks entry is skipped with a warning and the rest stay in force", () => {    writeConfig(
+  test("a bad hooks entry is skipped with a warning and the rest stay in force", () => {
+    writeConfig(
       [
         "[hooks]",
         'pre_open = ["good", 42, "", { command = "no match", match = 7 }, { command = "" }, { command = "bad timeout", timeout = -1 }]',

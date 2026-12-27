@@ -370,8 +370,9 @@ describe("CLI hooks", () => {
     expect(result.stdout).not.toContain("noisy-out");
     expect(result.stdout).not.toContain("noisy-err");
     expect(urls(result.stdout)[0]).toStartWith("http://127.0.0.1:");
-    expect(result.stderr).toContain("noisy-out");
-    expect(result.stderr).toContain("noisy-err");
+    const stderrLines = result.stderr.split("\n");
+    expect(stderrLines).toContain("noisy-out");
+    expect(stderrLines).toContain("noisy-err");
     expect(result.stderr).toContain("exited with code 7");
     expect(result.stderr).toContain("exited with code 127");
     expect(result.stderr).toContain("timed out after 0.2s");
@@ -433,13 +434,13 @@ describe("CLI hooks", () => {
         "[[hooks.pre_open]]",
         `command = "printf 'pre\\n' >> '${preLog}'"`,
         "[[hooks.post_open]]",
-        `command = "printf '%s' \\"$OPENX_PATH\\" > '${marker}'"`,
+        `command = "printf '%s\\n' \\"$OPENX_PATH\\" >> '${marker}'"`,
       ].join("\n"),
     );
 
     const child = spawnCli(["--attach", file]);
     expect(await waitForFile(marker, 4_000)).toBe(true);
-    expect(readFileSync(marker, "utf8")).toBe(file);
+    expect(readFileSync(marker, "utf8")).toBe(`${file}\n`);
     expect(readFileSync(preLog, "utf8")).toBe("pre\n");
     child.kill();
     await child.exited;

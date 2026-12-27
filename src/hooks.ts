@@ -140,6 +140,18 @@ async function runPreOpenHook(
   path: string,
   env: Record<string, string | undefined>,
 ): Promise<string | null> {
+  const running: { child?: Bun.Subprocess } = {};
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (running.child) killGroup(running.child);
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  const stopSignals = (): void => {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+
   let child: Bun.Subprocess;
   try {
     child = Bun.spawn(["/bin/sh", "-c", hook.command], {
@@ -149,24 +161,19 @@ async function runPreOpenHook(
       detached: true,
     });
   } catch (error) {
+    stopSignals();
     return `could not start: ${error instanceof Error ? error.message : String(error)}`;
   }
+  running.child = child;
 
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     killGroup(child);
   }, hook.timeout * 1000);
-  const onSignal = (signal: NodeJS.Signals): void => {
-    killGroup(child);
-    process.exit(signal === "SIGINT" ? 130 : 143);
-  };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
   const code = await child.exited;
   clearTimeout(timer);
-  process.off("SIGINT", onSignal);
-  process.off("SIGTERM", onSignal);
+  stopSignals();
   if (timedOut) return `timed out after ${hook.timeout}s`;
   if (code !== 0) return `exited with code ${code}`;
   return null;
