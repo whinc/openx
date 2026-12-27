@@ -653,11 +653,6 @@ function servedRel(entry: Entry, file: string): string {
   return relative(entry.root, file).split(sep).join("/");
 }
 
-/** The canonical URL of a directory under an entry, always with a trailing slash. */
-function entryDirHref(entry: Entry, rel: string, filter: string | null): string {
-  return contractEntryDirHref(entry.id, rel, filter);
-}
-
 /** The URL's last segment, already percent-encoded. */
 function lastSegment(encoded: string): string {
   return encoded.slice(encoded.lastIndexOf("/") + 1);
@@ -666,8 +661,6 @@ function lastSegment(encoded: string): string {
 interface FilePageOptions {
   /** Tree shell already built for a directory README, so the tree matches it. */
   tree?: BrowserTreeShell;
-  /** The folder back-link override, for a README rendered at a directory URL. */
-  backHref?: string;
   /** Prefix that resolves a Markdown document's relative links under a directory URL. */
   linkBase?: string;
   /** The inline disposition name; omitted when a README keeps the directory URL. */
@@ -713,14 +706,13 @@ function fileChrome(
   const reported = Bun.file(file).type || "";
   const meta = describeFile(file, reported, stat.size);
   const edit = writable ? editabilityOfServedPath(entry.root, entry.root, rel) : null;
-  const backDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-  const back = options.backHref ?? entryDirHref(entry, backDir, filter);
   const bar = browserHeader({
+    id: entry.id,
     relativePath: rel,
     absolutePath: file,
     name,
     meta,
-    back,
+    query: filter,
     writable,
     edit,
   });
@@ -815,7 +807,6 @@ function serveDirectoryTarget(
     const navigation = req.headers.get("sec-fetch-dest") !== "iframe";
     return serveFileTarget(req, headers, state, entry, readme, readmeStat, filter, writable, navigation, false, {
       tree,
-      backHref: entryDirHref(entry, dirRel, filter),
       linkBase,
     });
   }
@@ -854,15 +845,15 @@ function serveDirectoryListing(
         treeView,
       });
   const folder = basename(dir) || dir;
-  const parent = dirRel.slice(0, Math.max(0, dirRel.lastIndexOf("/")));
   const bar = bare
     ? ""
     : browserHeader({
+        id: entry.id,
         relativePath: dirRel === "" ? "/" : `${dirRel}/`,
         absolutePath: dir,
         name: folder,
         meta: "",
-        back: entryDirHref(entry, parent, filter),
+        query: filter,
         file: false,
       });
   const body = "<section class=\"pane\">" + directoryView({

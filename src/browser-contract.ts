@@ -88,6 +88,28 @@ export function entryRootHref(id: string, query: string | null = null): string {
   return entryDirHref(id, "", query);
 }
 
+export interface PanePathParts {
+  /** Ancestor directories in path order, each with its path relative to the root. */
+  dirs: { name: string; rel: string }[];
+  /** The trailing file or folder name, shown as the current item. */
+  name: string;
+}
+
+/** Splits a relative path into the directory levels that link and the trailing name. */
+export function panePathParts(value: string): PanePathParts {
+  if (value === "/") return { dirs: [], name: "/" };
+  const trailing = value.endsWith("/");
+  const clean = trailing ? value.slice(0, -1) : value;
+  const names = clean.split("/");
+  const name = names.pop() ?? "";
+  let rel = "";
+  const dirs = names.map((part) => {
+    rel = rel === "" ? part : `${rel}/${part}`;
+    return { name: part, rel };
+  });
+  return { dirs, name: name + (trailing ? "/" : "") };
+}
+
 /** The origin followed by an entry href and the token query parameter. */
 export function withToken(origin: string, href: string, token: string): string {
   return `${origin}${href}${href.includes("?") ? "&" : "?"}token=${token}`;

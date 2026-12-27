@@ -16,6 +16,7 @@ import {
   entryDirHref,
   entryFileHref,
   entryRootHref,
+  panePathParts,
   type EntryKind,
   type TreeData,
 } from "../browser-contract.ts";
@@ -249,19 +250,6 @@ export function copyScript(): string {
 });`;
 }
 
-/** Split a path into the directory prefix and the trailing name kept visible when truncating. */
-function splitPathLabel(value: string): { prefix: string; name: string } {
-  if (value === "/") return { prefix: "", name: "/" };
-  const trailing = value.endsWith("/");
-  const clean = trailing ? value.slice(0, -1) : value;
-  const cut = clean.lastIndexOf("/");
-  if (cut === -1) return { prefix: "", name: clean + (trailing ? "/" : "") };
-  return {
-    prefix: clean.slice(0, cut + 1),
-    name: clean.slice(cut + 1) + (trailing ? "/" : ""),
-  };
-}
-
 function PathActions(): ReactElement {
   return (
     <>
@@ -276,14 +264,14 @@ function PathActions(): ReactElement {
 }
 
 export interface BrowserHeaderInput {
+  id: string;
   /** The open file's path relative to the served root, decoded. */
   relativePath: string;
   /** The open file's absolute path. */
   absolutePath: string;
   name: string;
   meta: string;
-  /** The folder this file lives in, as the page URL with a trailing slash. */
-  back: string;
+  query: string | null;
   /** True for a file or README page; false for a directory listing with its own heading. */
   file?: boolean;
   writable?: boolean;
@@ -291,16 +279,17 @@ export interface BrowserHeaderInput {
 }
 
 export function browserHeader({
+  id,
   relativePath,
   absolutePath,
   name,
   meta,
-  back,
+  query,
   file = true,
   writable = false,
   edit = null,
 }: BrowserHeaderInput): string {
-  const { prefix, name: displayName } = splitPathLabel(relativePath);
+  const { dirs, name: displayName } = panePathParts(relativePath);
   const header = (
     <header className="browser-bar">
       <div
@@ -318,15 +307,20 @@ export function browserHeader({
             <span className="pane-meta">{meta}</span>
           </span>
         ) : null}
-        <a
-          className="pane-dir"
-          href={back}
-          title={relativePath}
-          aria-label={`${relativePath} · ${t("shelf.backToFolder")}`}
-        >
-          <span className="pane-dir-prefix">{prefix}</span>
+        <span className="pane-dir" title={relativePath}>
+          <span className="pane-dir-prefix">
+            {dirs.map((dir) => (
+              <a
+                key={dir.rel}
+                href={entryDirHref(id, dir.rel, query)}
+                aria-label={`${dir.rel}/ · ${t("shelf.backToFolder")}`}
+              >
+                {dir.name}/
+              </a>
+            ))}
+          </span>
           <span className="pane-dir-name">{displayName}</span>
-        </a>
+        </span>
         <span className="pane-path-actions">
           <PathActions />
         </span>

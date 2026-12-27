@@ -17,6 +17,7 @@ import {
   encodePath,
   entryDirHref,
   entryFileHref,
+  panePathParts,
   type TreeData,
 } from "../browser-contract.ts";
 import { mountAside, type AsideData } from "./aside.ts";
@@ -638,21 +639,19 @@ function boot(data: TreeData): void {
   };
 
   const setPathDisplay = (display: HTMLElement, value: string): void => {
-    let prefix = "";
-    let name = value;
-    if (value !== "/") {
-      const trailing = value.endsWith("/");
-      const clean = trailing ? value.slice(0, -1) : value;
-      const cut = clean.lastIndexOf("/");
-      if (cut >= 0) {
-        prefix = clean.slice(0, cut + 1);
-        name = clean.slice(cut + 1) + (trailing ? "/" : "");
-      }
-    }
+    const { dirs, name } = panePathParts(value);
     const before = display.querySelector<HTMLElement>(".pane-dir-prefix");
     const after = display.querySelector<HTMLElement>(".pane-dir-name");
     if (before !== null && after !== null) {
-      before.textContent = prefix;
+      before.replaceChildren(
+        ...dirs.map((dir) => {
+          const link = document.createElement("a");
+          link.href = dirUrl(dir.rel);
+          link.textContent = `${dir.name}/`;
+          link.setAttribute("aria-label", `${dir.rel}/ · ${t("shelf.backToFolder")}`);
+          return link;
+        }),
+      );
       after.textContent = name;
     } else {
       display.textContent = value;
@@ -695,12 +694,7 @@ function boot(data: TreeData): void {
       pathRow.dataset.infoName = base;
       if (meta !== null) pathRow.dataset.infoMeta = meta.textContent ?? "";
       const display = pathRow.querySelector<HTMLElement>(".pane-dir");
-      if (display !== null) {
-        setPathDisplay(display, relative);
-        const cut = relative.lastIndexOf("/");
-        const parent = cut === -1 ? "" : relative.slice(0, cut);
-        display.setAttribute("href", dirUrl(parent));
-      }
+      if (display !== null) setPathDisplay(display, relative);
     }
     const encoded = encodePath(newSelected);
     for (const media of document.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLIFrameElement>(
