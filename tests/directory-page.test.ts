@@ -213,13 +213,9 @@ describe("browserHeader", () => {
     expect(html).toContain(`title="projects/古诗/it&#x27;s #1/dashboard.html"`);
     const start = html.indexOf('<span class="pane-dir"');
     const paneDir = html.slice(start, html.indexOf('<span class="pane-path-actions"', start));
-    const text = paneDir
-      .replace(/<[^>]+>/g, "")
-      .replace(/&#x27;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&amp;/g, "&");
+    const text = [...paneDir.matchAll(/>([^<]+)</g)]
+      .map((match) => match[1]!.replace(/&#x27;/g, "'"))
+      .join("");
     expect(text).toBe(path);
   });
 
