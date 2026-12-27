@@ -103,7 +103,7 @@ stdout 只输出 URL，一行一条，可直接喂给脚本；警告写到 stder
 
 ## 配置
 
-配置文件是可选的 TOML，位于 `~/.openx/config.toml`；不存在时全部使用默认值。修改后执行 `openx restart` 生效。
+配置文件是可选的 TOML，位于 `~/.openx/config.toml`；不存在时全部使用默认值。修改后执行 `openx restart` 生效（`[hooks]` 由 CLI 每次打开时读取，改完即生效）。
 
 ```toml
 idle = 600
@@ -124,6 +124,32 @@ hide_hidden = false
 | `hide_hidden` | 隐藏以 `.` 开头的文件和文件夹；与 `gitignore` 独立，可在目录树「设置」里单独开关 | `false` |
 
 `--idle` 和 `OPENX_IDLE` 优先于配置文件；配置值非法时在 stderr 提示并回退默认值。守护进程启动时读取配置，改完执行 `openx restart` 生效。
+
+### 打开钩子
+
+在 `[hooks]` 里声明 `pre_open` / `post_open` 命令，每次 `openx <路径>` 打开本地路径时触发；子命令和 URL 参数不触发，未配置时行为与之前完全一致。命令经 `/bin/sh -c` 执行，目标路径通过环境变量 `$OPENX_PATH` 传入。
+
+```toml
+[hooks]
+# 打开前同步执行：可在浏览器打开前调整文件内容
+pre_open = ["bun ~/scripts/render.ts \"$OPENX_PATH\""]
+
+[[hooks.pre_open]]
+command = "prettier --write \"$OPENX_PATH\""
+match = "*.md"
+timeout = 5
+
+[[hooks.post_open]]
+command = "echo opened \"$OPENX_PATH\" >> /tmp/openx.log"
+```
+
+| 字段 | 描述 | 默认值 |
+| --- | --- | --- |
+| `command` | 经 `/bin/sh -c` 执行的命令；目标路径在 `$OPENX_PATH` | 必填 |
+| `match` | 可选 glob：不含 `/` 时匹配文件名（如 `*.md`），含 `/` 时匹配完整路径（如 `**/docs/*.md`）；不匹配则跳过这条钩子 | 匹配所有路径 |
+| `timeout` | `pre_open` 单条命令的超时秒数，超时后终止该命令并继续打开 | `10` |
+
+每条钩子可以写成纯命令字符串，也可以写成带 `command`、`match`、`timeout` 的表（`[[hooks.pre_open]]` 或内联表）。多条按声明顺序逐条执行，多路径时按参数顺序为每个路径匹配执行。`pre_open` 在路径校验后、登记会话与打印 URL 之前同步执行，失败（非零退出码、超时、命令不存在）只在 stderr 提示并继续打开；`post_open` 在打印 URL 并拉起浏览器之后后台执行，不阻塞 CLI 返回，其输出全部丢弃。`pre_open` 的输出转到 stderr，CLI 的 stdout 始终只有 URL。配置非法时在 stderr 提示并跳过该条或回退默认值。
 
 ## 要知道的
 

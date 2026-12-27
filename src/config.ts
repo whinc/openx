@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from "./language.ts";
+import { DEFAULT_HOOKS, parseHooks, type Hooks } from "./hooks.ts";
 import { DEFAULT_IDLE } from "./shared.ts";
 import { DEFAULT_TREE_FILTERS } from "./tree-prefs.ts";
 
@@ -24,6 +25,8 @@ export interface Config {
   gitignore: boolean;
   /** Hide dotfiles and dotfolders in the tree and folder listing; off unless opted into. */
   hideHidden: boolean;
+  /** Optional commands run by the CLI before and after opening a path. */
+  hooks: Hooks;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -32,6 +35,7 @@ export const DEFAULT_CONFIG: Config = {
   language: DEFAULT_LANGUAGE,
   write: false,
   ...DEFAULT_TREE_FILTERS,
+  hooks: DEFAULT_HOOKS,
 };
 
 export function configFileFor(env: NodeJS.ProcessEnv = process.env): string {
@@ -137,5 +141,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ConfigRead {
     }
   }
 
-  return { config: { idle, theme, language, write, gitignore, hideHidden }, warnings };
+  const { hooks, warnings: hookWarnings } = parseHooks(raw.hooks, file);
+  warnings.push(...hookWarnings);
+
+  return { config: { idle, theme, language, write, gitignore, hideHidden, hooks }, warnings };
 }

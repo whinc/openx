@@ -56,6 +56,7 @@ import {
   type PersistedState,
 } from "./state.ts";
 import { loadConfig } from "./config.ts";
+import { runPreOpenHooks, startPostOpenHooks } from "./hooks.ts";
 import { installChannel, installedMatchesTag, isNewer, tagFromLocation } from "./upgrade.ts";
 
 export interface Parsed {
@@ -102,13 +103,18 @@ Options:
   --version         print the version
   --help            print this help
 
-Config (~/.openx/config.toml, read at daemon start; edits need openx restart):
+Config (~/.openx/config.toml, read at daemon start; edits need openx restart; [hooks] is read on each open):
   idle = 600        release sessions after this long with no activity (0 disables)
   theme = "auto"    light, dark or auto
   language = "en"   interface language: en or zh-CN
   write = false       enable file-tree writes on directory entries
   gitignore = false   hide entries matched by .gitignore rules
   hide_hidden = false hide dotfiles and dotfolders
+  [hooks]             optional pre_open / post_open commands run around opening a path:
+                      [[hooks.pre_open]]
+                      command = "script $OPENX_PATH"   # run through /bin/sh -c
+                      match = "*.md"                  # optional file-name glob
+                      timeout = 10                    # optional seconds (pre_open)
 
 Subcommands:
   status            daemon state plus one line per entry
@@ -265,6 +271,13 @@ export async function main(argv: string[]): Promise<number> {
     absolute.push(real);
   }
 
+  // pre_open hooks run after every path validated and before anything is
+  // registered, so a script can rewrite the file the URL will serve. A failure
+  // is reported on stderr and never stops the open.
+  for (const path of absolute) {
+    await runPreOpenHooks(preferences.config.hooks, path, note, runtimeEnv);
+  }
+
   // Mixed targets open only after every local path validated, so one bad path
   // still aborts without any side effect.
   if (targets.length > 0) await openTargets(targets, parsed);
@@ -351,6 +364,7 @@ export async function main(argv: string[]): Promise<number> {
   if (parsed.attach) return followLog(paths, started.started);
   const openBrowser = !parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv));
   if (openBrowser) await Promise.all(entries.map((entry) => handoff(entry.url)));
+  for (const path of absolute) startPostOpenHooks(preferences.config.hooks, path, runtimeEnv);
   return 0;
 }
 

@@ -111,7 +111,7 @@ stdout carries only URLs, one per line, so it feeds a script directly; warnings 
 
 ## Configuration
 
-The optional TOML config file lives at `~/.openx/config.toml`; when it is absent every setting uses its default. Run `openx restart` after editing it.
+The optional TOML config file lives at `~/.openx/config.toml`; when it is absent every setting uses its default. Run `openx restart` after editing it (`[hooks]` is read by the CLI on each open, so edits apply immediately).
 
 ```toml
 idle = 600
@@ -132,6 +132,32 @@ hide_hidden = false
 | `hide_hidden` | Hide dotfiles and dotfolders; independent of `gitignore`, toggled separately in the tree Settings dialog | `false` |
 
 `--idle` and `OPENX_IDLE` take precedence over the config file; an invalid value is reported on stderr and falls back to the default. The daemon reads the config at start-up, so run `openx restart` after editing it.
+
+### Open hooks
+
+Declare `pre_open` / `post_open` commands under `[hooks]` to run them whenever `openx <path>` opens a local path. Subcommands and URL arguments never trigger hooks, and with no `[hooks]` table behaviour is unchanged. Commands run through `/bin/sh -c` with the target path in `$OPENX_PATH`.
+
+```toml
+[hooks]
+# Synchronous before opening: adjust the file before the browser sees it
+pre_open = ["bun ~/scripts/render.ts \"$OPENX_PATH\""]
+
+[[hooks.pre_open]]
+command = "prettier --write \"$OPENX_PATH\""
+match = "*.md"
+timeout = 5
+
+[[hooks.post_open]]
+command = "echo opened \"$OPENX_PATH\" >> /tmp/openx.log"
+```
+
+| Key | Description | Default |
+| --- | --- | --- |
+| `command` | Command run through `/bin/sh -c`; the target path is in `$OPENX_PATH` | required |
+| `match` | Optional glob: without `/` it matches the file name (e.g. `*.md`), with `/` it matches the full path (e.g. `**/docs/*.md`); a non-match skips the hook | every path |
+| `timeout` | Seconds a `pre_open` command may run before it is killed and the open continues | `10` |
+
+Each hook is either a bare command string or a table with `command`, `match` and `timeout` (`[[hooks.pre_open]]` or inline). Hooks run in declaration order, and with several paths each path matches in argument order. `pre_open` runs synchronously after path validation and before registration, URL printing and the browser handoff; a failure (non-zero exit, timeout, missing command) is only reported on stderr and never stops the open. `post_open` runs detached after the URL is printed and the browser handoff, never blocks the CLI's return, and its output is discarded. `pre_open` output goes to stderr; CLI stdout always carries only URLs. An invalid entry is reported on stderr and skipped or falls back to its default.
 
 ## Worth knowing
 
