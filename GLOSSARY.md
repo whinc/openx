@@ -89,6 +89,14 @@ the root directory's `.gitignore` files in both the tree and folder listing, and
 the Banner explaining it, and both views show how many entries the filters hid. It replaced
 the `ls -al` index (ADR 0004).
 
+**Hook** — An optional command declared under `[hooks]` in `~/.openx/config.toml` and run
+by the CLI when a local path is opened: `pre_open` synchronously after validation and
+before registration, with the path in `$OPENX_PATH`, failing open on a non-zero exit, a
+missing command or a timeout; `post_open` detached in the background after the URL is
+printed and the browser handoff, with its streams discarded. A `match` glob filters by file
+name (or full path when it contains `/`). Hooks never run for subcommands or URL
+arguments, never change the exit code, and never write to stdout (ADR 0005).
+
 **Idle window** — The period with no activity after which an entry is released, 600 s by
 default, tracked per entry. Activity is an open event stream on that entry, a held attach
 connection, or an authorised response still being written; read-only subcommands do not

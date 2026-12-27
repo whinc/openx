@@ -49,8 +49,101 @@ describe("config", () => {
       write: true,
       gitignore: true,
       hideHidden: true,
+      hooks: { preOpen: [], postOpen: [] },
     });
     expect(warnings).toEqual([]);
+  });
+
+  test("hooks default to empty lists without a warning", () => {
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.hooks).toEqual({ preOpen: [], postOpen: [] });
+    expect(warnings).toEqual([]);
+  });
+
+  test("hooks read string commands and tables with match and timeout", () => {
+    writeConfig(
+      [
+        "[hooks]",
+        'pre_open = ["first $OPENX_PATH", { command = "second", match = "*.html", timeout = 2.5 }]',
+        "",
+        "[[hooks.post_open]]",
+        'command = "after"',
+        "",
+      ].join("\n"),
+    );
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.hooks).toEqual({
+      preOpen: [
+        { command: "first $OPENX_PATH", timeout: 10 },
+        { command: "second", match: "*.html", timeout: 2.5 },
+      ],
+      postOpen: [{ command: "after", timeout: 10 }],
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  test("the array-of-tables form reads several hooks in order", () => {
+    writeConfig(
+      [
+        "[[hooks.pre_open]]",
+        'command = "one"',
+        'match = "*.md"',
+        "[[hooks.pre_open]]",
+        'command = "two"',
+        "",
+      ].join("\n"),
+    );
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.hooks.preOpen).toEqual([
+      { command: "one", match: "*.md", timeout: 10 },
+      { command: "two", timeout: 10 },
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  test("a bad hooks entry is skipped with a warning and the rest stay in force", () => {
+    writeConfig(
+      [
+        "[hooks]",
+        'pre_open = ["good", 42, "", { command = "no match", match = 7 }, { command = "" }, { command = "bad timeout", timeout = -1 }]',
+        "post_open = true",
+      ].join("\n"),
+    );
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.hooks).toEqual({
+      preOpen: [
+        { command: "good", timeout: 10 },
+        { command: "bad timeout", timeout: 10 },
+      ],
+      postOpen: [],
+    });
+    expect(warnings.length).toBe(6);
+    expect(warnings.every((line) => line.includes("hooks") || line.includes("timeout"))).toBe(true);
+    expect(warnings.some((line) => line.includes("post_open"))).toBe(true);
+  });
+
+  test("a non-table hooks value is ignored with a warning", () => {
+    writeConfig('hooks = ["pre_open"]\n');
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config).toEqual(DEFAULT_CONFIG);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("hooks");
+  });
+
+  test("timeout is only read on pre_open; a post_open timeout is ignored with a warning", () => {
+    writeConfig(
+      [
+        "[hooks]",
+        "[[hooks.post_open]]",
+        'command = "echo after"',
+        "timeout = 5",
+      ].join("\n"),
+    );
+    const { config, warnings } = loadConfig({ HOME: home } as NodeJS.ProcessEnv);
+    expect(config.hooks.postOpen).toEqual([{ command: "echo after", timeout: 10 }]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("post_open");
+    expect(warnings[0]).toContain("timeout");
   });
 
   test("English is the default language and only en and zh-CN are accepted", () => {
