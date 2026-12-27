@@ -80,11 +80,15 @@ export function parseHooks(raw: unknown, file: string): { hooks: Hooks; warnings
       }
       let timeout = DEFAULT_HOOK_TIMEOUT;
       if ("timeout" in entry) {
-        const value = entry.timeout;
-        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-          timeout = value;
+        if (field !== "preOpen") {
+          warnings.push(`openx: ignoring timeout in ${where} in ${file}: timeout only applies to pre_open`);
         } else {
-          warnings.push(`openx: ignoring timeout in ${where} in ${file}: expected a positive number of seconds`);
+          const value = entry.timeout;
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+            timeout = value;
+          } else {
+            warnings.push(`openx: ignoring timeout in ${where} in ${file}: expected a positive number of seconds`);
+          }
         }
       }
       hooks[field].push(match === undefined ? { command, timeout } : { command, match, timeout });
@@ -153,8 +157,16 @@ async function runPreOpenHook(
     timedOut = true;
     killGroup(child);
   }, hook.timeout * 1000);
+  const onSignal = (signal: NodeJS.Signals): void => {
+    killGroup(child);
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   const code = await child.exited;
   clearTimeout(timer);
+  process.off("SIGINT", onSignal);
+  process.off("SIGTERM", onSignal);
   if (timedOut) return `timed out after ${hook.timeout}s`;
   if (code !== 0) return `exited with code ${code}`;
   return null;

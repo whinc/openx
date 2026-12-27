@@ -361,10 +361,11 @@ export async function main(argv: string[]): Promise<number> {
 
   // A follower is watching the log, not the page, so --attach takes the place
   // of the browser handoff rather than adding to it.
-  if (parsed.attach) return followLog(paths, started.started);
-  const openBrowser = !parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv));
+  const openBrowser =
+    !parsed.attach && !parsed.noOpen && (parsed.open || !noOpenEnv(runtimeEnv));
   if (openBrowser) await Promise.all(entries.map((entry) => handoff(entry.url)));
   for (const path of absolute) startPostOpenHooks(preferences.config.hooks, path, runtimeEnv);
+  if (parsed.attach) return followLog(paths, started.started);
   return 0;
 }
 

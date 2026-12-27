@@ -191,11 +191,8 @@ describe("CLI hooks", () => {
     writeFileSync(join(home, ".openx", "config.toml"), body);
   }
 
-  async function runCli(
-    args: string[],
-  ): Promise<{ code: number; stdout: string; stderr: string; elapsed: number }> {
-    const started = performance.now();
-    const child = Bun.spawn([process.execPath, join(repo, "src", "main.ts"), ...args], {
+  function spawnCli(args: string[]): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+    return Bun.spawn([process.execPath, join(repo, "src", "main.ts"), ...args], {
       cwd: repo,
       env: {
         ...process.env,
@@ -210,6 +207,13 @@ describe("CLI hooks", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
+  }
+
+  async function runCli(
+    args: string[],
+  ): Promise<{ code: number; stdout: string; stderr: string; elapsed: number }> {
+    const started = performance.now();
+    const child = spawnCli(args);
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -350,7 +354,7 @@ describe("CLI hooks", () => {
       [
         "[hooks]",
         "[[hooks.pre_open]]",
-        'command = "exit 7"',
+        'command = "echo noisy-out; echo noisy-err >&2; exit 7"',
         "[[hooks.pre_open]]",
         'command = "/nonexistent-openx-hook-command"',
         "[[hooks.pre_open]]",
@@ -363,11 +367,104 @@ describe("CLI hooks", () => {
 
     expect(result.code).toBe(0);
     expect(urls(result.stdout)).toHaveLength(1);
+    expect(result.stdout).not.toContain("noisy-out");
+    expect(result.stdout).not.toContain("noisy-err");
     expect(urls(result.stdout)[0]).toStartWith("http://127.0.0.1:");
+    expect(result.stderr).toContain("noisy-out");
+    expect(result.stderr).toContain("noisy-err");
     expect(result.stderr).toContain("exited with code 7");
     expect(result.stderr).toContain("exited with code 127");
     expect(result.stderr).toContain("timed out after 0.2s");
     expect(result.elapsed).toBeLessThan(3_000);
+  });
+
+  test("SIGINT and SIGTERM stop a running pre_open hook group with the CLI", async () => {
+    for (const [signal, code] of [
+      ["SIGINT", 130],
+      ["SIGTERM", 143],
+    ] as const) {
+      const file = join(cliRoot, `signal-${signal}.txt`);
+      const pidFile = join(cliRoot, `signal-${signal}.pid`);
+      writeFileSync(file, "ok\n");
+      writeConfig(
+        [
+          "[hooks]",
+          "[[hooks.pre_open]]",
+          `command = "echo $$ > '${pidFile}'; sleep 30"`,
+          "timeout = 30",
+        ].join("\n"),
+      );
+
+      const child = spawnCli(["--no-open", file]);
+      expect(await waitForFile(pidFile, 3_000)).toBe(true);
+      const hookPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(hookPid).toBeGreaterThan(0);
+
+      const started = performance.now();
+      child.kill(signal);
+      expect(await child.exited).toBe(code);
+      expect(performance.now() - started).toBeLessThan(2_000);
+
+      const until = Date.now() + 2_000;
+      let alive = true;
+      while (Date.now() < until) {
+        try {
+          process.kill(hookPid, 0);
+          await Bun.sleep(25);
+        } catch {
+          alive = false;
+          break;
+        }
+      }
+      expect(alive).toBe(false);
+      await new Response(child.stdout).text();
+      await new Response(child.stderr).text();
+    }
+  }, 20_000);
+
+  test("--attach with a path still runs pre_open and starts post_open", async () => {
+    const file = join(cliRoot, "attach.txt");
+    const marker = join(cliRoot, "attach-post.txt");
+    const preLog = join(cliRoot, "attach-pre.txt");
+    writeFileSync(file, "attach\n");
+    writeConfig(
+      [
+        "[hooks]",
+        "[[hooks.pre_open]]",
+        `command = "printf 'pre\\n' >> '${preLog}'"`,
+        "[[hooks.post_open]]",
+        `command = "printf '%s' \\"$OPENX_PATH\\" > '${marker}'"`,
+      ].join("\n"),
+    );
+
+    const child = spawnCli(["--attach", file]);
+    expect(await waitForFile(marker, 4_000)).toBe(true);
+    expect(readFileSync(marker, "utf8")).toBe(file);
+    expect(readFileSync(preLog, "utf8")).toBe("pre\n");
+    child.kill();
+    await child.exited;
+    await new Response(child.stdout).text();
+    await new Response(child.stderr).text();
+  }, 15_000);
+
+  test("subcommands do not trigger hooks", async () => {
+    const log = join(cliRoot, "subcommand-log.txt");
+    writeConfig(
+      [
+        "[hooks]",
+        "[[hooks.pre_open]]",
+        `command = "printf 'pre\\n' >> '${log}'"`,
+        "[[hooks.post_open]]",
+        `command = "printf 'post\\n' >> '${log}'"`,
+      ].join("\n"),
+    );
+
+    for (const command of ["status", "ls"]) {
+      const result = await runCli([command]);
+      expect(result.code).toBe(0);
+    }
+    await Bun.sleep(100);
+    expect(existsSync(log)).toBe(false);
   });
 
   test("URL arguments do not trigger hooks", async () => {

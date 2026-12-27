@@ -149,7 +149,7 @@ command = "echo opened \"$OPENX_PATH\" >> /tmp/openx.log"
 | `match` | 可选 glob：不含 `/` 时匹配文件名（如 `*.md`），含 `/` 时匹配完整路径（如 `**/docs/*.md`）；不匹配则跳过这条钩子 | 匹配所有路径 |
 | `timeout` | `pre_open` 单条命令的超时秒数，超时后终止该命令并继续打开 | `10` |
 
-每条钩子可以写成纯命令字符串，也可以写成带 `command`、`match`、`timeout` 的表（`[[hooks.pre_open]]` 或内联表）。多条按声明顺序逐条执行，多路径时按参数顺序为每个路径匹配执行。`pre_open` 在路径校验后、登记会话与打印 URL 之前同步执行，失败（非零退出码、超时、命令不存在）只在 stderr 提示并继续打开；`post_open` 在打印 URL 并拉起浏览器之后后台执行，不阻塞 CLI 返回，其输出全部丢弃。`pre_open` 的输出转到 stderr，CLI 的 stdout 始终只有 URL。配置非法时在 stderr 提示并跳过该条或回退默认值。
+每条钩子可以写成纯命令字符串，也可以写成带 `command`、`match`、`timeout` 的表（`[[hooks.pre_open]]` 或内联表）；`timeout` 只对 `pre_open` 生效，写在 `post_open` 上会提示并忽略。多条按声明顺序逐条执行，多路径时按参数顺序为每个路径匹配执行。`pre_open` 在路径校验后、登记会话与打印 URL 之前同步执行，失败（非零退出码、超时、命令不存在）只在 stderr 提示并继续打开；`post_open` 在打印 URL 并拉起浏览器之后后台执行，不阻塞 CLI 返回，其输出全部丢弃。`pre_open` 的输出转到 stderr，CLI 的 stdout 始终只有 URL。配置非法时在 stderr 提示并跳过该条或回退默认值。
 
 ## 要知道的
 
