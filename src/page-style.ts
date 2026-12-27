@@ -418,7 +418,9 @@ body.tree-pinned .browser-bar { left: 280px; }
   word-break: normal; overflow-wrap: anywhere; }
 .browser-bar .pane-dir { display: flex; align-items: baseline; min-width: 0; flex: 0 1 auto;
   color: var(--muted); font: 400 12px/1.5 ${PAGE_MONO}; text-decoration: none; white-space: nowrap; }
-.browser-bar .pane-dir:hover { color: var(--text); text-decoration: underline; }
+.browser-bar .pane-dir a { color: inherit; text-decoration: none; }
+.browser-bar .pane-dir a:hover { color: var(--text); text-decoration: underline; }
+.browser-bar .pane-dir a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .browser-bar .pane-dir-prefix { min-width: 0; flex: 0 1 auto; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .browser-bar .pane-dir-name { flex: none; white-space: nowrap; }
@@ -473,6 +475,7 @@ section.pane > div > h2:first-child { font-size: 32px; line-height: 1.25; }
     min-height: 44px; min-width: 44px;
   }
   .browser-bar .pane-dir { align-items: center; min-height: 44px; }
+  .browser-bar .pane-dir a { display: inline-flex; align-items: center; min-height: 44px; }
   .browser-bar button.edit { padding: 0 12px; }
   section.pane .editor-bar button, section.pane .editor-conflict button { min-height: 44px; }
   a.download-button { min-height: 44px; }

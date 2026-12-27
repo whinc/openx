@@ -159,18 +159,19 @@ describe("browserTree", () => {
 describe("browserHeader", () => {
   test("shows the complete path, copy path and view info, without removed actions", () => {
     const html = browserHeader({
+      id: ID,
       relativePath: "a/note.md",
       absolutePath: join(root, "a", "note.md"),
       name: "note.md",
       meta: "Markdown · 4 B",
-      back: `/${ID}/a/`,
+      query: null,
       writable: false,
     });
     expect(html).toContain('<header class="browser-bar">');
     expect(html).toContain('data-relative="a/note.md"');
     expect(html).toContain(`data-absolute="${join(root, "a", "note.md")}"`);
     expect(html).toContain(
-      `<a class="pane-dir" href="/${ID}/a/" title="a/note.md" aria-label="a/note.md · Back to the folder"><span class="pane-dir-prefix">a/</span><span class="pane-dir-name">note.md</span></a>`,
+      `<span class="pane-dir" title="a/note.md"><span class="pane-dir-prefix"><a href="/${ID}/a/" aria-label="a/ · Back to the folder">a/</a></span><span class="pane-dir-name">note.md</span></span>`,
     );
     expect(html).toContain('class="pane-title" id="pane-title" title="a/note.md"');
     expect(html).toContain('class="pane-path-copy"');
@@ -188,13 +189,86 @@ describe("browserHeader", () => {
     expect(html).not.toContain(">?</button>");
   });
 
+  test("links every ancestor folder and leaves the trailing file name non-clickable", () => {
+    const path = "projects/古诗/it's #1/dashboard.html";
+    const html = browserHeader({
+      id: ID,
+      relativePath: path,
+      absolutePath: join(root, path),
+      name: "dashboard.html",
+      meta: "HTML · 1 B",
+      query: "草稿",
+      writable: false,
+    });
+    const q = "?q=%E8%8D%89%E7%A8%BF";
+    expect(html).toContain(`<a href="/${ID}/projects/${q}" aria-label="projects/ · Back to the folder">projects/</a>`);
+    expect(html).toContain(
+      `<a href="/${ID}/projects/%E5%8F%A4%E8%AF%97/${q}" aria-label="projects/古诗/ · Back to the folder">古诗/</a>`,
+    );
+    expect(html).toContain(
+      `<a href="/${ID}/projects/%E5%8F%A4%E8%AF%97/it%27s%20%231/${q}" aria-label="projects/古诗/it&#x27;s #1/ · Back to the folder">it&#x27;s #1/</a>`,
+    );
+    expect(html).toContain('<span class="pane-dir-name">dashboard.html</span>');
+    expect(html).not.toContain(">dashboard.html</a>");
+    expect(html).toContain(`title="projects/古诗/it&#x27;s #1/dashboard.html"`);
+    const start = html.indexOf('<span class="pane-dir"');
+    const paneDir = html.slice(start, html.indexOf('<span class="pane-path-actions"', start));
+    const text = [...paneDir.matchAll(/>([^<]+)</g)]
+      .map((match) => match[1]!.replace(/&#x27;/g, "'"))
+      .join("");
+    expect(text).toBe(path);
+  });
+
+  test("root and single-level paths render no folder links", () => {
+    const rootHtml = browserHeader({
+      id: ID,
+      relativePath: "/",
+      absolutePath: root,
+      name: basename(root),
+      meta: "",
+      query: null,
+      file: false,
+    });
+    expect(rootHtml).toContain(
+      '<span class="pane-dir" title="/"><span class="pane-dir-prefix"></span><span class="pane-dir-name">/</span></span>',
+    );
+    expect(rootHtml).not.toContain("<a ");
+    const single = browserHeader({
+      id: ID,
+      relativePath: "note.md",
+      absolutePath: join(root, "note.md"),
+      name: "note.md",
+      meta: "Markdown · 4 B",
+      query: "a b",
+    });
+    expect(single).toContain('<span class="pane-dir-name">note.md</span>');
+    expect(single).not.toContain("<a ");
+  });
+
+  test("a nested directory page links its ancestor folders and not itself", () => {
+    const html = browserHeader({
+      id: ID,
+      relativePath: "docs/guide/",
+      absolutePath: join(root, "docs", "guide"),
+      name: "guide",
+      meta: "",
+      query: null,
+      file: false,
+    });
+    expect(html).toContain(
+      `<span class="pane-dir" title="docs/guide/"><span class="pane-dir-prefix"><a href="/${ID}/docs/" aria-label="docs/ · Back to the folder">docs/</a></span><span class="pane-dir-name">guide/</span></span>`,
+    );
+    expect(html).not.toContain(`href="/${ID}/docs/guide/"`);
+  });
+
   test("a writable page offers Edit only for editable files and explains ineligible ones", () => {
     const base = {
+      id: ID,
       relativePath: "note.txt",
       absolutePath: join(root, "note.txt"),
       name: "note.txt",
       meta: "txt · 5 B",
-      back: `/${ID}/`,
+      query: null,
       writable: true,
     };
     const editable = browserHeader({ ...base, edit: { editable: true } });
@@ -216,11 +290,12 @@ describe("browserHeader", () => {
 
   test("a directory listing's bar keeps only path actions and no file-only controls", () => {
     const html = browserHeader({
+      id: ID,
       relativePath: "docs/",
       absolutePath: join(root, "docs"),
       name: "docs",
       meta: "",
-      back: `/${ID}/`,
+      query: null,
       file: false,
     });
     expect(html).toContain('<header class="browser-bar">');

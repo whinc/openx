@@ -6,6 +6,7 @@ import {
   isFolderLinkClick,
   joinRel,
   movePathProblem,
+  panePathLinks,
   parentTreeDir,
   partitionChildLoad,
   relativeToPage,
@@ -35,6 +36,33 @@ describe("directory client helpers", () => {
     expect(directoryUrlFor("http://127.0.0.1:1/abcd1234/a%20b/", "abcd1234", "a b/c d/deep/")).toBe(
       "http://127.0.0.1:1/abcd1234/a%20b/c%20d/deep/",
     );
+  });
+
+  test("pane path links keep every ancestor folder, encode the filter and leave the trailing name current", () => {
+    const path = panePathLinks(
+      "http://127.0.0.1:1/abcd1234/projects/%E5%8F%A4%E8%AF%97/dashboard.html?q=%E8%8D%89%E7%A8%BF",
+      "abcd1234",
+      "projects/古诗/dashboard.html",
+    );
+    expect(path).toEqual({
+      name: "dashboard.html",
+      links: [
+        {
+          text: "projects/",
+          href: "http://127.0.0.1:1/abcd1234/projects/?q=%E8%8D%89%E7%A8%BF",
+          label: "projects/ · Back to the folder",
+        },
+        {
+          text: "古诗/",
+          href: "http://127.0.0.1:1/abcd1234/projects/%E5%8F%A4%E8%AF%97/?q=%E8%8D%89%E7%A8%BF",
+          label: "projects/古诗/ · Back to the folder",
+        },
+      ],
+    });
+    expect(panePathLinks("http://127.0.0.1:1/abcd1234/note.md?q=a%20b", "abcd1234", "note.md")).toEqual({
+      name: "note.md",
+      links: [],
+    });
   });
 
   test("hidden counts subtract kept rows the page did not apply, once per row", () => {

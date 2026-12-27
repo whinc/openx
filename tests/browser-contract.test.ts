@@ -6,6 +6,7 @@ import {
   entryDirHref,
   entryFileHref,
   entryRootHref,
+  panePathParts,
   querySuffix,
   withToken,
 } from "../src/browser-contract.ts";
@@ -47,5 +48,28 @@ describe("entry URLs", () => {
     expect(withToken("http://127.0.0.1:8087", "/id1/?q=a", "tok")).toBe(
       "http://127.0.0.1:8087/id1/?q=a&token=tok",
     );
+  });
+});
+
+describe("panePathParts", () => {
+  test("splits a relative path into linked directories and the trailing name", () => {
+    expect(panePathParts("/")).toEqual({ dirs: [], name: "/" });
+    expect(panePathParts("note.md")).toEqual({ dirs: [], name: "note.md" });
+    expect(panePathParts("docs/")).toEqual({ dirs: [], name: "docs/" });
+    expect(panePathParts("a/b/note.md")).toEqual({
+      dirs: [
+        { name: "a", rel: "a" },
+        { name: "b", rel: "a/b" },
+      ],
+      name: "note.md",
+    });
+    expect(panePathParts("a/b/")).toEqual({ dirs: [{ name: "a", rel: "a" }], name: "b/" });
+    expect(panePathParts("projects/古诗/dashboard.html")).toEqual({
+      dirs: [
+        { name: "projects", rel: "projects" },
+        { name: "古诗", rel: "projects/古诗" },
+      ],
+      name: "dashboard.html",
+    });
   });
 });

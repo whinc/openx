@@ -832,11 +832,12 @@ grep -q 'Mermaid render failed' "$tmp/diagram.out" \
   && pass "a broken diagram has a failure notice" || bad "a broken diagram has a failure notice"
 
 # --- directory index ------------------------------------------------------
-mkdir -p "$tmp/work/tree/sub" "$tmp/work/tree/chain/one/two" "$tmp/work/tree/with-readme"
+mkdir -p "$tmp/work/tree/sub" "$tmp/work/tree/chain/one/two" "$tmp/work/tree/with-readme" "$tmp/work/tree/古诗 计划/子层"
 printf '# Framed README\n' >"$tmp/work/tree/with-readme/README.md"
 printf 'a\n' >"$tmp/work/tree/a.txt"
 printf 'inner\n' >"$tmp/work/tree/sub/inner.txt"
 printf 'deep\n' >"$tmp/work/tree/chain/one/two/deep.txt"
+printf '中文\n' >"$tmp/work/tree/古诗 计划/子层/笔记 #1.md"
 printf 'hidden\n' >"$tmp/work/tree/.hidden"
 real_tree=$(cd "$tmp/work/tree" && pwd -P)
 
@@ -881,6 +882,35 @@ got=$(req -o "$tmp/sub.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: docu
 grep -q '<h1>sub</h1>' "$tmp/sub.out" && pass "a subdirectory names itself" || bad "a subdirectory names itself"
 grep -q 'data-relative="sub/"' "$tmp/sub.out" && pass "a subdirectory bar names its relative path" || bad "a subdirectory bar names its relative path"
 grep -q "<a href=\"/$dir_id/sub/inner.txt\">inner.txt</a>" "$tmp/sub.out" && pass "the subdirectory lists its own children" || bad "the subdirectory lists its own children"
+
+got=$(req -o "$tmp/deep.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}chain/one/two/deep.txt")
+[ "$got" = "200" ] && pass "a deep file page is 200" || bad "a deep file page is 200" "got $got"
+grep -q "<a href=\"/$dir_id/chain/\"" "$tmp/deep.out" \
+  && grep -q "<a href=\"/$dir_id/chain/one/\"" "$tmp/deep.out" \
+  && grep -q "<a href=\"/$dir_id/chain/one/two/\"" "$tmp/deep.out" \
+  && pass "the path bar links every ancestor folder" || bad "the path bar links every ancestor folder" "$(grep -o 'class="pane-dir"[^>]*>.*</span></span>' "$tmp/deep.out" | head -c 300)"
+grep -q '<span class="pane-dir-name">deep.txt</span>' "$tmp/deep.out" \
+  && pass "the path bar keeps the file name as the current item" || bad "the path bar keeps the file name as the current item"
+if grep -q '>deep.txt</a>' "$tmp/deep.out"; then
+  bad "the path bar never links the file name"
+else
+  pass "the path bar never links the file name"
+fi
+
+cn_path="${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/%E5%AD%90%E5%B1%82/%E7%AC%94%E8%AE%B0%20%231.md"
+got=$(req -o "$tmp/cn.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "$cn_path")
+[ "$got" = "200" ] && pass "a Chinese folder file page is 200" || bad "a Chinese folder file page is 200" "got $got"
+grep -q "<a href=\"/$dir_id/%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/\"" "$tmp/cn.out" \
+  && grep -q "<a href=\"/$dir_id/%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/%E5%AD%90%E5%B1%82/\"" "$tmp/cn.out" \
+  && pass "the path bar percent-encodes Chinese and spaced folders" || bad "the path bar percent-encodes Chinese and spaced folders" "$(grep -o 'class="pane-dir"[^>]*>.*</span></span>' "$tmp/cn.out" | head -c 300)"
+grep -q '<span class="pane-dir-name">笔记 #1.md</span>' "$tmp/cn.out" \
+  && pass "the path bar shows the decoded current file name" || bad "the path bar shows the decoded current file name"
+got=$(req -o "$tmp/cn-dir1.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/")
+[ "$got" = "200" ] && grep -q 'data-relative="古诗 计划/"' "$tmp/cn-dir1.out" && grep -q '<h1>古诗 计划</h1>' "$tmp/cn-dir1.out" \
+  && pass "path bar links open the linked folder listing" || bad "path bar links open the linked folder listing" "got $got"
+got=$(req -o "$tmp/cn-dir2.out" -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}%E5%8F%A4%E8%AF%97%20%E8%AE%A1%E5%88%92/%E5%AD%90%E5%B1%82/")
+[ "$got" = "200" ] && grep -q 'data-relative="古诗 计划/子层/"' "$tmp/cn-dir2.out" && grep -q '<h1>子层</h1>' "$tmp/cn-dir2.out" \
+  && pass "a nested path bar link opens its folder listing" || bad "a nested path bar link opens its folder listing" "got $got"
 
 got=$(req -o "$tmp/readme-dir.out" -w '%{http_code} %{content_type}' -b "$jar" -H 'Sec-Fetch-Dest: document' "${dir_path}with-readme/")
 case $got in
